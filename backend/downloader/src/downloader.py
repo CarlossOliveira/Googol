@@ -11,6 +11,11 @@ Threads: one orchestrator thread owns the two queues and hands each URL to a wor
 least MIN workers alive, spawns more (up to MAX) while URLs are waiting and every worker is busy, and
 workers above MIN end after sitting idle for IDLE seconds.
 
+Recovery: the orchestrator keeps, for every worker, the URL it is processing. If a worker dies or fails (an
+unexpected exception ends its thread), the orchestrator notices within CHECK_EVERY seconds, puts that URL back on
+the queue it came from (at the front, so it keeps its priority) and starts a replacement worker. A URL that kills
+its worker MAX_ATTEMPTS times is dropped. Dead links and unparsable pages are not failures: they are just skipped.
+
 Crawl: recursive. A worker fetches a page, publishes it to the barrels and puts every new link it found
 back on its orchestrator's queue (add_urls), where the orchestrator hands it to a worker in turn.
 
@@ -30,6 +35,8 @@ from bs4 import BeautifulSoup
 from Pyro5.errors import CommunicationError
 
 IDLE = 5  # seconds an idle worker above min_workers lingers before ending
+CHECK_EVERY = 1  # seconds between the orchestrator's looks for dead workers when nothing else wakes it
+MAX_ATTEMPTS = 3  # times a URL is tried when its worker keeps dying on it, then it is dropped
 
 
 def fetch(url):
@@ -80,7 +87,9 @@ class Downloader:
         self.max_workers = max_workers
         self.stuck_after = stuck_after  # seconds on one URL before a worker counts as stuck
         self.workers = {}  # worker thread -> monotonic time its current URL started, None when idle
-        self.cond = threading.Condition()  # guards the two queues, workers, live, idle
+        self.current = {}  # worker thread -> (url, requested_by_user) it is processing: re-queued if it dies
+        self.attempts = {}  # url -> times a worker died on it
+        self.cond = threading.Condition()  # guards the two queues, workers, current, attempts, live, idle
         self.requested_urls = deque()  # URLs a user asked for: always taken first
         self.found_urls = deque()  # links found while crawling pages
         self.work = queue.Queue()  # orchestrator -> workers hand-off
@@ -161,17 +170,39 @@ class Downloader:
         self.workers[t] = None
         t.start()
 
+    def _recover_dead_workers(self):  # call with self.cond held (it is re-entrant, so _enqueue can take it again)
+        """A worker that died or failed leaves its URL in `current`: put it back on the queue it came from."""
+        for worker in list(self.workers):
+            if worker.is_alive():
+                continue
+            if self.workers[worker] is None:
+                self.idle -= 1  # it was counted as free
+            del self.workers[worker]
+            self.live -= 1
+            item = self.current.pop(worker, None)
+            if item is None:
+                continue
+            url, _ = item
+            self.attempts[url] = self.attempts.get(url, 0) + 1
+            if self.attempts[url] >= MAX_ATTEMPTS:
+                print("giving up on", url, "after", MAX_ATTEMPTS, "attempts")
+            else:
+                self._enqueue([item], front=True)
+        while self.live < self.min_workers:
+            self._spawn()
+
     def _orchestrate(self):
         while True:
             with self.cond:
                 # Wait for a free worker AND a URL, then take the URL under the same lock: one that a user asks for
                 # while everyone is busy still goes before the found ones, nothing is held back waiting.
                 while True:
+                    self._recover_dead_workers()
                     worker_available = self.idle or self.live < self.max_workers
                     url_waiting = self.requested_urls or self.found_urls
                     if worker_available and url_waiting:
                         break
-                    self.cond.wait()
+                    self.cond.wait(timeout=CHECK_EVERY)
                 if self.requested_urls:
                     item = (self.requested_urls.popleft(), True)
                 else:
@@ -197,9 +228,12 @@ class Downloader:
                 continue
             with self.cond:
                 self.workers[me] = time.monotonic()  # busy: what health() uses to spot a stuck worker
+                self.current[me] = item  # if this thread dies, the orchestrator puts the URL back
             self._crawl(item)
             with self.cond:
                 self.workers[me] = None
+                del self.current[me]
+                self.attempts.pop(item[0], None)  # processed without dying
                 self.idle += 1
                 self.cond.notify_all()
 

@@ -29,6 +29,7 @@ Os Downloaders e o Gateway correm no mesmo processo, arrancado por `backend/main
 ### Failover e health checks
 
 - **Barrels:** o Gateway tenta um Barrel (escolhido aleatoriamente); se falhar a ligação, retira-o e repete o pedido noutro. Um Barrel que volte a arrancar tem de chamar `register_barrel`.
+- **Workers que morrem ou falham:** a orquestradora sabe qual URL cada worker está a processar. Se o worker morrer, devolve o URL à fila de onde veio (pedidos de utilizadores continuam com prioridade), arranca outro worker e tenta de novo, até 3 vezes por URL.
 - **Orquestradoras e workers:** cada orquestradora reporta o seu estado e o de cada worker (`idle`, `busy`, `stuck` se passar de `STUCK_AFTER` segundos num URL, `dead`). O Gateway verifica-as a cada `HEALTH_INTERVAL` segundos; só encaminha URLs para as saudáveis e passa a fila de uma não saudável para as outras.
 - **Gateway:** `health()` devolve o estado do conjunto (Barrels ativos e relatório de cada orquestradora).
 
