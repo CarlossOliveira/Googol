@@ -1,5 +1,8 @@
 # Googol: motor de pesquisa de páginas Web
 
+[![CI](https://github.com/CarlossOliveira/Googol/actions/workflows/CI.yml/badge.svg?event=project_card)](https://github.com/CarlossOliveira/Googol/actions/workflows/CI.yml)
+[![Python 3.14](https://img.shields.io/badge/python-3.14-blue.svg)](https://www.python.org/)
+
 Projeto de Sistemas Distribuídos 2026/27, Meta 1. Um motor de pesquisa com crawler automático e pesquisa sobre um índice invertido, em arquitetura distribuída com RMI (Pyro5), redundância e failover. O enunciado está em [docs/Enunciado_Meta_1.pdf](docs/Enunciado_Meta_1.pdf).
 
 > **Estado:** Gateway e Downloaders implementados. Em falta: Index Storage Barrels (com reliable multicast), cliente RMI e stop words distribuídas.
@@ -14,12 +17,12 @@ Cliente --RMI--> Gateway --RMI--> Index Storage Barrels (réplicas do índice)
              Downloaders (N orquestradoras, cada uma com workers) ---> Web
 ```
 
-| Componente | Função |
-|---|---|
-| **Gateway** | Única porta de entrada dos clientes, sem dados próprios. Escolhe um Barrel para cada pesquisa e faz failover para outro se falhar. Entrega os URLs sugeridos aos Downloaders e verifica a saúde das orquestradoras. |
-| **Downloader** | Uma orquestradora com a sua fila de URLs. Cria threads *worker* conforme chegam URLs (entre um mínimo e um máximo) e remove-as quando ficam paradas. Cada worker descarrega a página, analisa-a com BeautifulSoup, envia-a aos Barrels e junta os links encontrados à fila (crawl recursivo). |
-| **Index Storage Barrel** | *(por fazer)* Réplicas do índice invertido, persistentes. |
-| **Cliente RMI** | *(por fazer)* Interface simples que invoca o Gateway. |
+| Componente                     | Função                                                                                                                                                                                                                                                                                            |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Gateway**              | Única porta de entrada dos clientes, sem dados próprios. Escolhe um Barrel para cada pesquisa e faz failover para outro se falhar. Entrega os URLs sugeridos aos Downloaders e verifica a saúde das orquestradoras.                                                                              |
+| **Downloader**           | Uma orquestradora com a sua fila de URLs. Cria threads *worker* conforme chegam URLs (entre um mínimo e um máximo) e remove-as quando ficam paradas. Cada worker descarrega a página, analisa-a com BeautifulSoup, envia-a aos Barrels e junta os links encontrados à fila (crawl recursivo). |
+| **Index Storage Barrel** | *(por fazer)* Réplicas do índice invertido, persistentes.                                                                                                                                                                                                                                       |
+| **Cliente RMI**          | *(por fazer)* Interface simples que invoca o Gateway.                                                                                                                                                                                                                                             |
 
 Os Downloaders e o Gateway correm no mesmo processo, arrancado por `backend/main.py`. Um `Downloader` corresponde a uma orquestradora, e o número de orquestradoras é configurável.
 
@@ -45,14 +48,14 @@ cp .env.example .env     # ajustar se necessário
 
 ## Configuração (`backend/.env`)
 
-| Variável | Significado | Exemplo |
-|---|---|---|
-| `GATEWAY_HOST` / `GATEWAY_PORT` | Onde o Gateway fica à escuta | `localhost` / `9090` |
-| `BARRELS` | URIs Pyro dos Barrels, separados por vírgula | `PYRO:barrel1@localhost:9101,PYRO:barrel2@localhost:9102` |
-| `ORCHESTRATORS` | Número de orquestradoras (Downloaders) | `2` |
-| `MIN_WORKERS` / `MAX_WORKERS` | Workers por orquestradora | `1` / `8` |
-| `STUCK_AFTER` | Segundos num URL até um worker contar como preso | `60` |
-| `HEALTH_INTERVAL` | Segundos entre verificações de saúde | `5` |
+| Variável                           | Significado                                       | Exemplo                                                     |
+| ----------------------------------- | ------------------------------------------------- | ----------------------------------------------------------- |
+| `GATEWAY_HOST` / `GATEWAY_PORT` | Onde o Gateway fica à escuta                     | `localhost` / `9090`                                    |
+| `BARRELS`                         | URIs Pyro dos Barrels, separados por vírgula     | `PYRO:barrel1@localhost:9101,PYRO:barrel2@localhost:9102` |
+| `ORCHESTRATORS`                   | Número de orquestradoras (Downloaders)           | `2`                                                       |
+| `MIN_WORKERS` / `MAX_WORKERS`   | Workers por orquestradora                         | `1` / `8`                                               |
+| `STUCK_AFTER`                     | Segundos num URL até um worker contar como preso | `60`                                                      |
+| `HEALTH_INTERVAL`                 | Segundos entre verificações de saúde           | `5`                                                       |
 
 Variáveis de ambiente reais têm prioridade sobre o ficheiro, por exemplo `GATEWAY_PORT=9095 python main.py`.
 
@@ -80,25 +83,25 @@ gateway.stats()                            # pesquisas mais comuns, Barrels e te
 gateway.health()                           # estado de saúde do backend
 ```
 
-| Método | Devolve |
-|---|---|
-| `index_url(url)` | `bool`: `False` se o URL é inválido (só `http`/`https`) ou já conhecido |
+| Método                   | Devolve                                                                                        |
+| ------------------------- | ---------------------------------------------------------------------------------------------- |
+| `index_url(url)`        | `bool`: `False` se o URL é inválido (só `http`/`https`) ou já conhecido            |
 | `search(query, page=0)` | lista de `{url, title, snippet}`, 10 por página, só páginas com **todos** os termos |
-| `inlinks(url)` | lista de URLs que ligam para `url` |
-| `stats()` | `{top_searches: [...], barrels: [{uri, size, avg_ds}]}` (`avg_ds` em décimas de segundo) |
-| `health()` | `{healthy, barrels, downloaders: [...]}` |
-| `register_barrel(uri)` | regista (ou volta a registar) um Barrel |
+| `inlinks(url)`          | lista de URLs que ligam para `url`                                                           |
+| `stats()`               | `{top_searches: [...], barrels: [{uri, size, avg_ds}]}` (`avg_ds` em décimas de segundo)  |
+| `health()`              | `{healthy, barrels, downloaders: [...]}`                                                     |
+| `register_barrel(uri)`  | regista (ou volta a registar) um Barrel                                                        |
 
 ## Contrato dos Index Storage Barrels
 
 Os Barrels têm de expor por Pyro:
 
-| Método | Descrição |
-|---|---|
+| Método                      | Descrição                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `search(terms: list[str])` | lista de `{url, title, snippet}` com todos os termos, ordenada por ligações recebidas (decrescente) |
-| `inlinks(url: str)` | lista de URLs que ligam para `url` |
-| `size()` | tamanho do índice (`int`) |
-| `index_page(page: dict)` | recebe `{url, title, snippet, words, links}` de um Downloader |
+| `inlinks(url: str)`        | lista de URLs que ligam para `url`                                                                    |
+| `size()`                   | tamanho do índice (`int`)                                                                            |
+| `index_page(page: dict)`   | recebe `{url, title, snippet, words, links}` de um Downloader                                         |
 
 ## Estrutura do código
 

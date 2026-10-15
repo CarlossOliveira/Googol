@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guia para agentes e sessões futuras. Para instalação e execução ver [README.md](README.md); o enunciado está em [docs/Enunciado_Meta_1.pdf](docs/Enunciado_Meta_1.pdf).
+Guia para agentes e sessões futuras. Para instalação e execução ver [README.md](../README.md); o enunciado está em [docs/Enunciado_Meta_1.pdf](../docs/Enunciado_Meta_1.pdf).
 
 ## O que é
 
@@ -11,7 +11,7 @@ Estado: **Gateway** e **Downloaders** feitos. **Faltam**: Index Storage Barrels 
 ## Stack e requisitos
 
 - Python 3.14 (venv em `backend/.venv`, ignorado pelo git).
-- `Pyro5` (RMI), `beautifulsoup4` (parsing de HTML, equivalente ao jsoup do enunciado). Download do HTML com `urllib` da biblioteca padrão. Ver [backend/requirements.txt](backend/requirements.txt).
+- `Pyro5` (RMI), `beautifulsoup4` (parsing de HTML, equivalente ao jsoup do enunciado). Download do HTML com `urllib` da biblioteca padrão. Ver [backend/requirements.txt](../backend/requirements.txt).
 - O venv tem os scripts `pip` com um caminho antigo: usar `backend/.venv/bin/python -m pip ...`.
 - Todo o código, nomes e comentários em inglês; documentação em português.
 
@@ -40,11 +40,11 @@ Cliente --RMI--> Gateway --RMI--> Barrels (réplicas do índice)
               Downloaders (N orquestradoras, cada uma com workers) --> Web
 ```
 
-- **Gateway** ([gateway.py](backend/gateway/src/gateway.py)): única porta de entrada dos clientes, sem dados próprios. API RMI: `search(query, page=0)` (10 por página), `inlinks(url)`, `index_url(url)`, `stats()`, `health()`, `register_barrel(uri)`.
+- **Gateway** ([gateway.py](../backend/gateway/src/gateway.py)): única porta de entrada dos clientes, sem dados próprios. API RMI: `search(query, page=0)` (10 por página), `inlinks(url)`, `index_url(url)`, `stats()`, `health()`, `register_barrel(uri)`.
   - Escolhe um Barrel começando num aleatório; se der `CommunicationError` retira-o da lista e tenta o seguinte; sem Barrels, `RuntimeError("no active barrels")`. Um Barrel retirado só volta com `register_barrel`.
   - Recolhe estatísticas: 10 pesquisas mais comuns, Barrels ativos com tamanho do índice e tempo médio de resposta em décimas de segundo.
   - Uma thread faz *health sweeps* das orquestradoras a cada `HEALTH_INTERVAL` s. `index_url` só encaminha para as saudáveis e a fila de uma não saudável é movida para as outras (`drain()`).
-- **Downloader** ([downloader.py](backend/downloader/src/downloader.py)): **um objeto = uma orquestradora**; N orquestradoras = N objetos (`ORCHESTRATORS`).
+- **Downloader** ([downloader.py](../backend/downloader/src/downloader.py)): **um objeto = uma orquestradora**; N orquestradoras = N objetos (`ORCHESTRATORS`).
   - A thread orquestradora é dona da fila de URLs (`urls`) e entrega cada URL a um worker (`work`). Mantém pelo menos `MIN_WORKERS` workers, cria mais até `MAX_WORKERS` quando há URLs à espera e todos estão ocupados, e os workers acima do mínimo terminam após `IDLE` s parados. Contadores `live`/`idle` protegidos pela `Condition` `cond`; `idle` conta workers livres e ainda não prometidos a um URL.
   - O worker faz `fetch` → `parse` (BeautifulSoup) → `_publish` aos Barrels (`index_page`) → `add_urls` com os links encontrados (crawl recursivo). Link morto: ignora. Nenhum Barrel acessível: recoloca o URL na fila após 1 s.
   - `health()` devolve o estado da orquestradora e de cada worker (`idle`/`busy`/`stuck`/`dead`). Não saudável se a orquestradora morreu, há um worker morto, ou todos os workers estão presos já no `MAX_WORKERS`.
@@ -63,6 +63,7 @@ Só via `.env` (variáveis de ambiente reais têm prioridade): `GATEWAY_HOST`, `
 - Proxies Pyro não são partilháveis entre threads: criar um `Pyro5.api.Proxy` por chamada, em `with`.
 - Atalhos deliberados estão marcados com `# ponytail:` e o limite conhecido. Procurar com `grep -rn "ponytail:" backend --include="*.py"` antes de mexer.
 - Validar URLs (só `http`/`https`) em qualquer entrada: Gateway e `Downloader.add_urls`.
+- **CI** ([.github/workflows/CI.yml](../.github/workflows/CI.yml)): em cada push para `main` corre `ruff check backend` e `ruff format --check backend` (regras em `backend/ruff.toml`). Antes de fazer commit, correr `ruff format backend` e `ruff check backend` para não partir o build.
 - **Sem testes de unidade no repo**, por decisão do autor (foram removidos). Não os voltar a criar sem pedido. Para verificar, usar scripts descartáveis fora do repo (scratchpad) ou arrancar o `main.py` e chamar o Gateway com um `Pyro5.api.Proxy("PYRO:gateway@localhost:9090")`.
 - Sem Barrels acessíveis, os Downloaders ficam a repetir `_publish` (1 s) em cada URL: é o comportamento esperado, não um bug.
 
