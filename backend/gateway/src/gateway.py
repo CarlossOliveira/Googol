@@ -8,6 +8,8 @@ Barrel contract (what the Gateway calls on each Index Storage Barrel):
     size()                   -> int          # index size, for the stats page
 A restarted barrel can come back with Gateway.register_barrel(uri).
 Client-suggested URLs are handed to a Downloader (add_urls); the URL queues live in the Downloaders.
+A background thread health-checks every Downloader (orchestrator + its workers); index_url only routes to
+healthy ones and the queue of an unhealthy/dead one is moved to the healthy ones (automatic failover).
 """
 import random
 import threading
@@ -23,12 +25,50 @@ PAGE_SIZE = 10
 
 @Pyro5.api.expose
 class Gateway:
-    def __init__(self, barrels=(), downloaders=()):
+    def __init__(self, barrels=(), downloaders=(), health_interval=5):
         self.barrels = list(barrels)  # Pyro URIs of active barrels
-        self.downloaders = list(downloaders)  # in-process Downloader objects
+        self.downloaders = list(downloaders)  # in-process Downloader objects (one per orchestrator)
         self.lock = threading.Lock()
         self.searches = Counter()
         self.resp = {}  # barrel uri -> [total seconds, calls]
+        self.healthy = []  # downloaders that passed the last health sweep: the only ones index_url routes to
+        self.reports = []  # last health report of each downloader
+        self._sweep()
+        threading.Thread(target=self._watch, args=(health_interval,), name="health", daemon=True).start()
+
+    def _watch(self, interval):
+        while True:
+            time.sleep(interval)
+            self._sweep()
+
+    def _sweep(self):
+        """Health-check every orchestrator; stop routing to the unhealthy/dead ones and move their queued URLs."""
+        reports = []
+        for d in self.downloaders:
+            try:
+                reports.append(d.health())
+            except Exception as e:  # a check that blows up counts as dead
+                reports.append({"healthy": False, "error": repr(e)})
+        healthy = [d for d, r in zip(self.downloaders, reports) if r["healthy"]]
+        self.healthy, self.reports = healthy, reports
+        if healthy:
+            for d in self.downloaders:
+                if d not in healthy:
+                    try:
+                        for url in d.drain():  # failover: its queue would otherwise sit there unprocessed
+                            random.choice(healthy).add_urls([url])
+                    except Exception:
+                        pass  # ponytail: URLs still queued in a broken orchestrator are lost if drain itself fails
+
+    def health(self):
+        """Wellness of the whole backend, as of the last sweep."""
+        with self.lock:
+            barrels = len(self.barrels)
+        return {
+            "healthy": barrels > 0 and bool(self.healthy),
+            "barrels": barrels,
+            "downloaders": self.reports,
+        }
 
     def register_barrel(self, uri):
         with self.lock:
@@ -78,9 +118,10 @@ class Gateway:
         """Client suggestion, handed to a Downloader. True if it was new."""
         if urlparse(url).scheme not in ("http", "https"):
             return False
-        if not self.downloaders:
-            raise RuntimeError("no downloaders")
-        return random.choice(self.downloaders).add_urls([url]) == 1
+        healthy = self.healthy  # snapshot; _sweep swaps in a new list
+        if not healthy:
+            raise RuntimeError("no healthy downloaders")
+        return random.choice(healthy).add_urls([url]) == 1
 
     def stats(self):
         with self.lock:

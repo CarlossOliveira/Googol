@@ -47,12 +47,14 @@ def parse(url, html):
 
 
 class Downloader:
-    def __init__(self, barrels, min_workers=1, max_workers=8):
+    def __init__(self, barrels, min_workers=1, max_workers=8, stuck_after=60):
         if not 0 <= min_workers <= max_workers or max_workers < 1:
             raise ValueError("need 0 <= min_workers <= max_workers and max_workers >= 1")
         self.barrels = list(barrels)  # Pyro URIs
         self.min_workers = min_workers
         self.max_workers = max_workers
+        self.stuck_after = stuck_after  # seconds on one URL before a worker counts as stuck
+        self.workers = {}  # worker thread -> monotonic time its current URL started, None when idle
         self.cond = threading.Condition()  # guards seen, live, idle
         self.urls = queue.Queue()  # this orchestrator's URL queue
         self.work = queue.Queue()  # orchestrator -> workers hand-off
@@ -62,7 +64,41 @@ class Downloader:
         with self.cond:
             for _ in range(min_workers):
                 self._spawn()
-        threading.Thread(target=self._orchestrate, daemon=True).start()
+        self.orchestrator = threading.Thread(target=self._orchestrate, name="orchestrator", daemon=True)
+        self.orchestrator.start()
+
+    def health(self):
+        """Wellness check of this orchestrator and of each of its workers."""
+        with self.cond:
+            workers = dict(self.workers)
+        now = time.monotonic()
+        states = []
+        for t, since in workers.items():
+            if not t.is_alive():
+                states.append({"state": "dead"})
+            elif since is None:
+                states.append({"state": "idle"})
+            else:
+                busy = now - since
+                states.append({"state": "stuck" if busy > self.stuck_after else "busy", "busy_for": round(busy, 1)})
+        count = lambda s: sum(w["state"] == s for w in states)
+        # Stuck workers only hurt once none is left and no new one can be spawned.
+        no_capacity = len(states) >= self.max_workers and count("stuck") == len(states)
+        return {
+            "healthy": self.orchestrator.is_alive() and not count("dead") and not no_capacity,
+            "orchestrator_alive": self.orchestrator.is_alive(),
+            "workers": states,
+            "queued": self.urls.qsize(),
+        }
+
+    def drain(self):
+        """Take out the URLs still waiting in the queue, so the Gateway can hand them to another orchestrator."""
+        urls = []
+        try:
+            while True:
+                urls.append(self.urls.get_nowait())
+        except queue.Empty:
+            return urls
 
     def add_urls(self, urls):
         """Queue new http(s) URLs. Returns how many were new."""
@@ -81,7 +117,9 @@ class Downloader:
     def _spawn(self):  # call with self.cond held
         self.live += 1
         self.idle += 1
-        threading.Thread(target=self._worker, name="worker", daemon=True).start()
+        t = threading.Thread(target=self._worker, name="worker", daemon=True)
+        self.workers[t] = None
+        t.start()
 
     def _orchestrate(self):
         while True:
@@ -94,6 +132,7 @@ class Downloader:
             self.work.put(url)
 
     def _worker(self):
+        me = threading.current_thread()
         while True:
             try:
                 url = self.work.get(timeout=IDLE)
@@ -102,11 +141,15 @@ class Downloader:
                     if self.live > self.min_workers and self.idle:  # surplus, and not needed by a pending URL
                         self.live -= 1
                         self.idle -= 1
+                        del self.workers[me]
                         self.cond.notify_all()
                         return
                 continue
+            with self.cond:
+                self.workers[me] = time.monotonic()  # busy: what health() uses to spot a stuck worker
             self._crawl(url)
             with self.cond:
+                self.workers[me] = None
                 self.idle += 1
                 self.cond.notify_all()
 
