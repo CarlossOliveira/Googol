@@ -16,6 +16,10 @@ unexpected exception ends its thread), the orchestrator notices within CHECK_EVE
 the queue it came from (at the front, so it keeps its priority) and starts a replacement worker. A URL that kills
 its worker MAX_ATTEMPTS times is dropped. Dead links and unparsable pages are not failures: they are just skipped.
 
+Barrels down or erroring: not the worker's fault, so it never kills a worker and never counts as an attempt.
+The URL goes back to the front of its queue and the orchestrator pauses (1 s, 2 s, 4 s ... BARREL_WAIT_MAX),
+then sends a single URL as a probe; the first page a barrel accepts ends the pause. Nothing is lost meanwhile.
+
 Crawl: recursive. A worker fetches a page, publishes it to the barrels and puts every new link it found
 back on its orchestrator's queue (add_urls), where the orchestrator hands it to a worker in turn.
 
@@ -32,11 +36,11 @@ from urllib.request import Request, urlopen
 
 import Pyro5.api
 from bs4 import BeautifulSoup
-from Pyro5.errors import CommunicationError
 
 IDLE = 5  # seconds an idle worker above min_workers lingers before ending
 CHECK_EVERY = 1  # seconds between the orchestrator's looks for dead workers when nothing else wakes it
 MAX_ATTEMPTS = 3  # times a URL is tried when its worker keeps dying on it, then it is dropped
+BARREL_WAIT_MAX = 30  # seconds: longest pause between tries while no barrel accepts pages
 
 
 def fetch(url):
@@ -96,6 +100,8 @@ class Downloader:
         self.seen = seen if seen is not None else Seen()  # pass the same Seen to every Downloader
         self.live = 0  # worker threads alive
         self.idle = 0  # workers free to take a URL (not already promised to one)
+        self.barrels_wait = 0  # seconds to pause after the barrels failed (doubles each time), 0 = they are fine
+        self.barrels_retry_at = 0.0  # monotonic time before which nothing is dispatched while the barrels are down
         with self.cond:
             for _ in range(min_workers):
                 self._spawn()
@@ -107,6 +113,7 @@ class Downloader:
         with self.cond:
             workers = dict(self.workers)
             queued = len(self.requested_urls) + len(self.found_urls)
+            barrels_wait = self.barrels_wait
         now = time.monotonic()
         states = []
         for t, since in workers.items():
@@ -127,6 +134,7 @@ class Downloader:
             "orchestrator_alive": alive,
             "workers": states,
             "queued": queued,
+            "barrels_wait": barrels_wait,  # > 0: paused because no barrel accepts pages (not a downloader fault)
         }
 
     def drain(self):
@@ -200,7 +208,11 @@ class Downloader:
                     self._recover_dead_workers()
                     worker_available = self.idle or self.live < self.max_workers
                     url_waiting = self.requested_urls or self.found_urls
-                    if worker_available and url_waiting:
+                    if self.barrels_wait == 0:
+                        barrels_ready = True
+                    else:  # barrels are down: after the pause send ONE URL as a probe, not a burst
+                        barrels_ready = time.monotonic() >= self.barrels_retry_at and self.idle == self.live
+                    if worker_available and url_waiting and barrels_ready:
                         break
                     self.cond.wait(timeout=CHECK_EVERY)
                 if self.requested_urls:
@@ -247,11 +259,28 @@ class Downloader:
         except Exception as e:  # dead link, bad HTML...: skip it, the worker must survive
             print("skip", url, e)
             return
-        if not self._publish(page):  # no barrel reachable: retry, an accepted URL must not be lost
-            time.sleep(1)
-            self._enqueue([item], front=True)  # back to its own queue, at the front: keeps its priority and place
+        if self._publish(page) == 0:
+            # The barrels are the problem, not this URL or this worker: put it back (own queue, front, so it keeps
+            # its priority) without counting an attempt, free the worker, and pause before the next try.
+            self._barrels_failed()
+            self._enqueue([item], front=True)
             return
+        self._barrels_ok()
         self.add_urls(page["links"])
+
+    def _barrels_failed(self):
+        with self.cond:
+            now = time.monotonic()
+            if now >= self.barrels_retry_at:  # workers that were already in flight do not lengthen the pause again
+                self.barrels_wait = min(self.barrels_wait * 2, BARREL_WAIT_MAX) if self.barrels_wait else 1
+                self.barrels_retry_at = now + self.barrels_wait
+
+    def _barrels_ok(self):
+        with self.cond:
+            if self.barrels_wait:
+                self.barrels_wait = 0
+                self.barrels_retry_at = 0.0
+                self.cond.notify_all()  # the orchestrator can go back to full speed
 
     def _fetch(self, url):
         return fetch(url)
@@ -265,6 +294,6 @@ class Downloader:
                 with Pyro5.api.Proxy(uri) as b:
                     b.index_page(page)
                 ok += 1
-            except CommunicationError:
-                pass
+            except Exception as e:  # unreachable OR answered with an error: either way the barrel's problem, not ours
+                print("barrel", uri, "failed:", repr(e))
         return ok

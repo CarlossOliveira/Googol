@@ -69,7 +69,7 @@ A partir de `backend/`:
 # Gateway at PYRO:gateway@localhost:9090
 ```
 
-Sem Barrels acessíveis o Gateway arranca, mas as pesquisas falham com `no active barrels` e os Downloaders vão repetindo o envio das páginas até haver um Barrel.
+Sem Barrels acessíveis o Gateway arranca, mas as pesquisas falham com `no active barrels` e os Downloaders pausam e voltam a tentar com um URL de cada vez, com intervalos crescentes (1 s até 30 s), sem perder nenhum URL nem sobrecarregar os sites. Quando um Barrel volta, o envio retoma de imediato. O mesmo vale para um Barrel que responda com erros.
 
 ## API do Gateway (RMI)
 
