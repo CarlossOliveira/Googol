@@ -20,7 +20,7 @@ Cliente --RMI--> Gateway --RMI--> Index Storage Barrels (réplicas do índice)
 | Componente                     | Função                                                                                                                                                                                                                                                                                            |
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Gateway**              | Única porta de entrada dos clientes, sem dados próprios. Escolhe um Barrel para cada pesquisa e faz failover para outro se falhar. Entrega os URLs sugeridos aos Downloaders e verifica a saúde das orquestradoras.                                                                              |
-| **Downloader**           | Uma orquestradora com a sua fila de URLs. Cria threads *worker* conforme chegam URLs (entre um mínimo e um máximo) e remove-as quando ficam paradas. Cada worker descarrega a página, analisa-a com BeautifulSoup, envia-a aos Barrels e junta os links encontrados à fila (crawl recursivo). |
+| **Downloader**           | Uma orquestradora com a sua fila de URLs de dois níveis (primeiro os pedidos dos utilizadores, depois os links encontrados nas páginas). Cria threads *worker* conforme chegam URLs (entre um mínimo e um máximo) e remove-as quando ficam paradas. Cada worker descarrega a página, analisa-a com BeautifulSoup, envia-a aos Barrels e junta os links encontrados à fila (crawl recursivo). |
 | **Index Storage Barrel** | *(por fazer)* Réplicas do índice invertido, persistentes.                                                                                                                                                                                                                                       |
 | **Cliente RMI**          | *(por fazer)* Interface simples que invoca o Gateway.                                                                                                                                                                                                                                             |
 
@@ -119,5 +119,5 @@ Os atalhos deliberados estão assinalados no código com comentários `ponytail:
 ## Limitações conhecidas
 
 - O envio das páginas aos Barrels é um simples *one-to-many*; o reliable multicast do enunciado vai substituí-lo.
-- Cada orquestradora guarda os seus URLs já vistos em memória, por isso duas orquestradoras podem indexar o mesmo URL.
+- Os URLs já vistos (partilhados por todas as orquestradoras) ficam só em memória. Um URL que já esteja em fila como link encontrado não passa à frente se um utilizador o pedir depois.
 - As estatísticas são pedidas pelo cliente, não enviadas quando mudam.

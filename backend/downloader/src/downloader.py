@@ -1,12 +1,18 @@
 """Googol Downloader: crawls pages and pushes them to the barrels over RMI (Pyro5).
 
-Not a server: main.py builds Downloader(barrel_uris, min_workers, max_workers) objects and hands them
-to the Gateway. One Downloader = one orchestrator, so main.py starts as many orchestrators as it wants
-by creating that many Downloaders.
+Not a server: main.py builds Downloader(barrel_uris, min_workers, max_workers, stuck_after, seen) objects and
+hands them to the Gateway. One Downloader = one orchestrator, so main.py starts as many orchestrators as it
+wants by creating that many Downloaders, all sharing one Seen so no URL is crawled twice.
 
-Threads: one orchestrator thread owns the URL queue and hands each URL to a worker thread. It keeps at
+Queues: two per orchestrator. requested_urls (URLs a user asked for) is always emptied before found_urls
+(links workers found in crawled pages); each one is first come, first served.
+
+Threads: one orchestrator thread owns the two queues and hands each URL to a worker thread. It keeps at
 least MIN workers alive, spawns more (up to MAX) while URLs are waiting and every worker is busy, and
 workers above MIN end after sitting idle for IDLE seconds.
+
+Crawl: recursive. A worker fetches a page, publishes it to the barrels and puts every new link it found
+back on its orchestrator's queue (add_urls), where the orchestrator hands it to a worker in turn.
 
 Barrel contract: index_page(page: dict) with {url, title, snippet, words, links}.
 """
@@ -15,6 +21,7 @@ import queue
 import re
 import threading
 import time
+from collections import deque
 from urllib.parse import urldefrag, urljoin, urlparse
 from urllib.request import Request, urlopen
 
@@ -38,17 +45,34 @@ def parse(url, html):
         tag.decompose()
     text = " ".join(soup.get_text(" ").split())
     links = {urldefrag(urljoin(url, a["href"]))[0] for a in soup.select("a[href]")}
+    me = urldefrag(url)[0]  # "#anchor" and home links resolve to the page itself; only links from OTHER pages count
     return {
         "url": url,
         "title": soup.title.string.strip() if soup.title and soup.title.string else url,
         "snippet": text[:200],
         "words": sorted(set(re.findall(r"\w+", text.lower()))),
-        "links": sorted(l for l in links if urlparse(l).scheme in ("http", "https")),
+        "links": sorted(l for l in links if l != me and urlparse(l).scheme in ("http", "https")),
     }
 
 
+class Seen:
+    """Thread-safe set of URLs already accepted, shared by all Downloaders so no URL is crawled twice."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.urls = set()  # ponytail: unbounded in-memory dedupe, a Bloom filter if the crawl gets huge
+
+    def add(self, url):
+        """True if the URL was not there yet."""
+        with self.lock:
+            if url in self.urls:
+                return False
+            self.urls.add(url)
+            return True
+
+
 class Downloader:
-    def __init__(self, barrels, min_workers=1, max_workers=8, stuck_after=60):
+    def __init__(self, barrels, min_workers=1, max_workers=8, stuck_after=60, seen=None):
         if not 0 <= min_workers <= max_workers or max_workers < 1:
             raise ValueError("need 0 <= min_workers <= max_workers and max_workers >= 1")
         self.barrels = list(barrels)  # Pyro URIs
@@ -56,12 +80,11 @@ class Downloader:
         self.max_workers = max_workers
         self.stuck_after = stuck_after  # seconds on one URL before a worker counts as stuck
         self.workers = {}  # worker thread -> monotonic time its current URL started, None when idle
-        self.cond = threading.Condition()  # guards seen, live, idle
-        self.urls = queue.Queue()  # this orchestrator's URL queue
+        self.cond = threading.Condition()  # guards the two queues, workers, live, idle
+        self.requested_urls = deque()  # URLs a user asked for: always taken first
+        self.found_urls = deque()  # links found while crawling pages
         self.work = queue.Queue()  # orchestrator -> workers hand-off
-        self.seen = (
-            set()
-        )  # ponytail: unbounded in-memory dedupe, and per Downloader: two Downloaders may crawl the same URL
+        self.seen = seen if seen is not None else Seen()  # pass the same Seen to every Downloader
         self.live = 0  # worker threads alive
         self.idle = 0  # workers free to take a URL (not already promised to one)
         with self.cond:
@@ -74,6 +97,7 @@ class Downloader:
         """Wellness check of this orchestrator and of each of its workers."""
         with self.cond:
             workers = dict(self.workers)
+            queued = len(self.requested_urls) + len(self.found_urls)
         now = time.monotonic()
         states = []
         for t, since in workers.items():
@@ -84,38 +108,51 @@ class Downloader:
             else:
                 busy = now - since
                 states.append({"state": "stuck" if busy > self.stuck_after else "busy", "busy_for": round(busy, 1)})
-        count = lambda s: sum(w["state"] == s for w in states)
+        dead = sum(1 for w in states if w["state"] == "dead")
+        stuck = sum(1 for w in states if w["state"] == "stuck")
+        alive = self.orchestrator.is_alive()
         # Stuck workers only hurt once none is left and no new one can be spawned.
-        no_capacity = len(states) >= self.max_workers and count("stuck") == len(states)
+        no_capacity = len(states) >= self.max_workers and stuck == len(states)
         return {
-            "healthy": self.orchestrator.is_alive() and not count("dead") and not no_capacity,
-            "orchestrator_alive": self.orchestrator.is_alive(),
+            "healthy": alive and dead == 0 and not no_capacity,
+            "orchestrator_alive": alive,
             "workers": states,
-            "queued": self.urls.qsize(),
+            "queued": queued,
         }
 
     def drain(self):
-        """Take out the URLs still waiting in the queue, so the Gateway can hand them to another orchestrator."""
-        urls = []
-        try:
-            while True:
-                urls.append(self.urls.get_nowait())
-        except queue.Empty:
-            return urls
+        """Take out the (url, requested_by_user) pairs still waiting, so the Gateway can hand them to another orchestrator."""
+        with self.cond:
+            items = [(u, True) for u in self.requested_urls] + [(u, False) for u in self.found_urls]
+            self.requested_urls.clear()
+            self.found_urls.clear()
+        return items
 
-    def add_urls(self, urls):
-        """Queue new http(s) URLs. Returns how many were new."""
-        added = 0
+    def add_urls(self, urls, user=False):
+        """Queue new http(s) URLs that no Downloader has accepted yet (user=True: asked for by a user, goes first).
+        Returns how many were new."""
+        # ponytail: a URL already in found_urls is not bumped up when a user asks for it afterwards
+        new = []
         for u in urls:
-            if urlparse(u).scheme not in ("http", "https"):
-                continue
-            with self.cond:
-                if u in self.seen:
-                    continue
-                self.seen.add(u)
-            self.urls.put(u)
-            added += 1
-        return added
+            u = urldefrag(u)[0]  # "page#a" and "page" are the same page
+            if urlparse(u).scheme in ("http", "https") and self.seen.add(u):
+                new.append((u, user))
+        self._enqueue(new)
+        return len(new)
+
+    def requeue(self, items):
+        """Queue (url, requested_by_user) pairs already accepted, so add_urls would refuse them: the Gateway's failover."""
+        self._enqueue(items)
+
+    def _enqueue(self, items, front=False):
+        with self.cond:
+            for url, user in items:
+                queue_ = self.requested_urls if user else self.found_urls
+                if front:
+                    queue_.appendleft(url)
+                else:
+                    queue_.append(url)
+            self.cond.notify_all()  # wakes the orchestrator
 
     def _spawn(self):  # call with self.cond held
         self.live += 1
@@ -126,19 +163,29 @@ class Downloader:
 
     def _orchestrate(self):
         while True:
-            url = self.urls.get()
             with self.cond:
-                self.cond.wait_for(lambda: self.idle or self.live < self.max_workers)  # all busy at max: URLs wait
+                # Wait for a free worker AND a URL, then take the URL under the same lock: one that a user asks for
+                # while everyone is busy still goes before the found ones, nothing is held back waiting.
+                while True:
+                    worker_available = self.idle or self.live < self.max_workers
+                    url_waiting = self.requested_urls or self.found_urls
+                    if worker_available and url_waiting:
+                        break
+                    self.cond.wait()
+                if self.requested_urls:
+                    item = (self.requested_urls.popleft(), True)
+                else:
+                    item = (self.found_urls.popleft(), False)
                 if not self.idle:
                     self._spawn()
                 self.idle -= 1  # promise a worker to this URL
-            self.work.put(url)
+            self.work.put(item)
 
     def _worker(self):
         me = threading.current_thread()
         while True:
             try:
-                url = self.work.get(timeout=IDLE)
+                item = self.work.get(timeout=IDLE)
             except queue.Empty:
                 with self.cond:
                     if self.live > self.min_workers and self.idle:  # surplus, and not needed by a pending URL
@@ -150,13 +197,14 @@ class Downloader:
                 continue
             with self.cond:
                 self.workers[me] = time.monotonic()  # busy: what health() uses to spot a stuck worker
-            self._crawl(url)
+            self._crawl(item)
             with self.cond:
                 self.workers[me] = None
                 self.idle += 1
                 self.cond.notify_all()
 
-    def _crawl(self, url):
+    def _crawl(self, item):
+        url, _ = item
         try:
             html = self._fetch(url)
             if html is None:
@@ -167,7 +215,7 @@ class Downloader:
             return
         if not self._publish(page):  # no barrel reachable: retry, an accepted URL must not be lost
             time.sleep(1)
-            self.urls.put(url)
+            self._enqueue([item], front=True)  # back to its own queue, at the front: keeps its priority and place
             return
         self.add_urls(page["links"])
 

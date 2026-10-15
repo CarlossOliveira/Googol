@@ -8,7 +8,7 @@ from pathlib import Path
 
 import Pyro5.api
 
-from downloader.src.downloader import Downloader
+from downloader.src.downloader import Downloader, Seen
 from gateway.src.gateway import Gateway
 
 
@@ -25,9 +25,14 @@ if __name__ == "__main__":
     load_env(Path(__file__).with_name(".env"))
     barrels = [b.strip() for b in os.environ["BARRELS"].split(",") if b.strip()]
     Pyro5.config.COMMTIMEOUT = 5  # a hung barrel counts as failed -> failover
+    seen = Seen()  # shared by every orchestrator: a URL is crawled once, whichever orchestrator finds it first
     downloaders = [
         Downloader(
-            barrels, int(os.environ["MIN_WORKERS"]), int(os.environ["MAX_WORKERS"]), float(os.environ["STUCK_AFTER"])
+            barrels,
+            int(os.environ["MIN_WORKERS"]),
+            int(os.environ["MAX_WORKERS"]),
+            float(os.environ["STUCK_AFTER"]),
+            seen,
         )
         for _ in range(int(os.environ["ORCHESTRATORS"]))
     ]

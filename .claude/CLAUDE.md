@@ -43,10 +43,11 @@ Cliente --RMI--> Gateway --RMI--> Barrels (réplicas do índice)
 - **Gateway** ([gateway.py](../backend/gateway/src/gateway.py)): única porta de entrada dos clientes, sem dados próprios. API RMI: `search(query, page=0)` (10 por página), `inlinks(url)`, `index_url(url)`, `stats()`, `health()`, `register_barrel(uri)`.
   - Escolhe um Barrel começando num aleatório; se der `CommunicationError` retira-o da lista e tenta o seguinte; sem Barrels, `RuntimeError("no active barrels")`. Um Barrel retirado só volta com `register_barrel`.
   - Recolhe estatísticas: 10 pesquisas mais comuns, Barrels ativos com tamanho do índice e tempo médio de resposta em décimas de segundo.
-  - Uma thread faz *health sweeps* das orquestradoras a cada `HEALTH_INTERVAL` s. `index_url` só encaminha para as saudáveis e a fila de uma não saudável é movida para as outras (`drain()`).
+  - Uma thread faz *health sweeps* das orquestradoras a cada `HEALTH_INTERVAL` s. `index_url` só encaminha para as saudáveis e a fila de uma não saudável é movida para as outras (`drain()` → `requeue()`, que mantém o nível e ignora o dedupe, porque esses URLs já estão no `Seen`).
 - **Downloader** ([downloader.py](../backend/downloader/src/downloader.py)): **um objeto = uma orquestradora**; N orquestradoras = N objetos (`ORCHESTRATORS`).
-  - A thread orquestradora é dona da fila de URLs (`urls`) e entrega cada URL a um worker (`work`). Mantém pelo menos `MIN_WORKERS` workers, cria mais até `MAX_WORKERS` quando há URLs à espera e todos estão ocupados, e os workers acima do mínimo terminam após `IDLE` s parados. Contadores `live`/`idle` protegidos pela `Condition` `cond`; `idle` conta workers livres e ainda não prometidos a um URL.
-  - O worker faz `fetch` → `parse` (BeautifulSoup) → `_publish` aos Barrels (`index_page`) → `add_urls` com os links encontrados (crawl recursivo). Link morto: ignora. Nenhum Barrel acessível: recoloca o URL na fila após 1 s.
+  - **Duas filas** por orquestradora (duas `deque` guardadas pela `Condition` `cond`): `requested_urls` (pedidos por utilizadores: `index_url` → `add_urls(..., user=True)`) é sempre esvaziada antes de `found_urls` (links encontrados nas páginas); cada uma por ordem de chegada. A orquestradora espera por "worker livre **e** URL disponível" e tira o URL no mesmo lock. `drain()`/`requeue()` trocam pares `(url, pedido_por_utilizador)`. Todas as orquestradoras partilham um `Seen` (criado no `main.py`) para um URL ser rastreado uma só vez; `#fragmento` é ignorado.
+  - A thread orquestradora é dona da fila de URLs (`urls`) e entrega cada URL a um worker (`work`), e só tira o URL da fila quando já há um worker disponível (senão um pedido do utilizador ficava atrás de um URL já retido). Mantém pelo menos `MIN_WORKERS` workers, cria mais até `MAX_WORKERS` quando há URLs à espera e todos estão ocupados, e os workers acima do mínimo terminam após `IDLE` s parados. Contadores `live`/`idle` protegidos pela `Condition` `cond`; `idle` conta workers livres e ainda não prometidos a um URL.
+  - O worker faz `fetch` → `parse` (BeautifulSoup) → `_publish` aos Barrels (`index_page`) → `add_urls` com os links encontrados, que voltam à fila da sua orquestradora (crawl recursivo). Auto-ligações (`#âncora`, link para a própria página) são descartadas em `parse`: só contam ligações vindas de *outras* páginas. Link morto: ignora. Nenhum Barrel acessível: recoloca o URL na fila após 1 s.
   - `health()` devolve o estado da orquestradora e de cada worker (`idle`/`busy`/`stuck`/`dead`). Não saudável se a orquestradora morreu, há um worker morto, ou todos os workers estão presos já no `MAX_WORKERS`.
 - **Contrato dos Barrels** (ainda por implementar, é o que Gateway e Downloader chamam):
   - `search(terms: list[str]) -> list[dict]`: `{url, title, snippet}`, já ordenado por ligações recebidas (desc), todos os termos presentes.
@@ -61,6 +62,7 @@ Só via `.env` (variáveis de ambiente reais têm prioridade): `GATEWAY_HOST`, `
 
 - **`@Pyro5.api.expose` na classe `Gateway` expõe todos os métodos públicos.** Qualquer método auxiliar tem de começar por `_`. O `Downloader` não é exposto de propósito (o `_fetch` seria um SSRF remoto): fala-se com ele por objeto, dentro do processo.
 - Proxies Pyro não são partilháveis entre threads: criar um `Pyro5.api.Proxy` por chamada, em `with`.
+- **Código simples e direto** (preferência do autor): sem `lambda`s, abstrações ou truques para encurtar. Preferir `if/else`, ciclos `while` e variáveis com nome claras, mesmo que fiquem mais linhas.
 - Atalhos deliberados estão marcados com `# ponytail:` e o limite conhecido. Procurar com `grep -rn "ponytail:" backend --include="*.py"` antes de mexer.
 - Validar URLs (só `http`/`https`) em qualquer entrada: Gateway e `Downloader.add_urls`.
 - **CI** ([.github/workflows/CI.yml](../.github/workflows/CI.yml)): em cada push para `main` corre `ruff check backend` e `ruff format --check backend` (regras em `backend/ruff.toml`). Antes de fazer commit, correr `ruff format backend` e `ruff check backend` para não partir o build.
@@ -70,7 +72,7 @@ Só via `.env` (variáveis de ambiente reais têm prioridade): `GATEWAY_HOST`, `
 ## Limitações conhecidas
 
 - Envio dos Downloaders aos Barrels é um *one-to-many* simples: se só alguns Barrels estiverem ativos, as réplicas divergem. O reliable multicast do enunciado substitui isto.
-- Dedupe de URLs (`seen`) por orquestradora, em memória e sem limite: duas orquestradoras podem indexar o mesmo URL (partilhar um `seen` resolveria).
+- O `Seen` (dedupe) vive em memória e não tem limite. Um URL já em fila como `FOUND` não sobe de nível se um utilizador o pedir depois: `index_url` devolve `False`.
 - Se uma orquestradora morre perde-se o URL que já tinha retirado da fila. Um worker morto não é substituído (a orquestradora fica não saudável). Entre dois *sweeps* o Gateway pode ainda enviar um URL a uma orquestradora que acabou de falhar; é recuperado no *sweep* seguinte.
 - `health()` do Gateway conta os Barrels configurados até uma chamada a um deles falhar (não há health check aos Barrels): pode dizer `healthy` com todos os Barrels em baixo.
 - Estatísticas são pedidas pelo cliente (*pull*); o enunciado quer atualização só quando há alterações (exigiria callbacks).

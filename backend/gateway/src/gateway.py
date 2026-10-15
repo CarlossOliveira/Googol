@@ -56,8 +56,8 @@ class Gateway:
             for d in self.downloaders:
                 if d not in healthy:
                     try:
-                        for url in d.drain():  # failover: its queue would otherwise sit there unprocessed
-                            random.choice(healthy).add_urls([url])
+                        for item in d.drain():  # failover: its queue would otherwise sit there unprocessed
+                            random.choice(healthy).requeue([item])  # already "seen": skips the dedupe, keeps the level
                     except Exception:
                         pass  # ponytail: URLs still queued in a broken orchestrator are lost if drain itself fails
 
@@ -122,7 +122,7 @@ class Gateway:
         healthy = self.healthy  # snapshot; _sweep swaps in a new list
         if not healthy:
             raise RuntimeError("no healthy downloaders")
-        return random.choice(healthy).add_urls([url]) == 1
+        return random.choice(healthy).add_urls([url], user=True) == 1  # user level: goes before crawled links
 
     def stats(self):
         with self.lock:
