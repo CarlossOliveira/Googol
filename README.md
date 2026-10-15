@@ -1,6 +1,6 @@
 # Googol: motor de pesquisa de páginas Web
 
-[![CI](https://github.com/CarlossOliveira/Googol/actions/workflows/CI.yml/badge.svg?event=project_card)](https://github.com/CarlossOliveira/Googol/actions/workflows/CI.yml)
+[![CI](https://github.com/CarlossOliveira/Googol/actions/workflows/CI.yml/badge.svg)](https://github.com/CarlossOliveira/Googol/actions/workflows/CI.yml)
 [![Python 3.14](https://img.shields.io/badge/python-3.14-blue.svg)](https://www.python.org/)
 
 Projeto de Sistemas Distribuídos 2026/27, Meta 1. Um motor de pesquisa com crawler automático e pesquisa sobre um índice invertido, em arquitetura distribuída com RMI (Pyro5), redundância e failover. O enunciado está em [docs/Enunciado_Meta_1.pdf](docs/Enunciado_Meta_1.pdf).
