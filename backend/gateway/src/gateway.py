@@ -11,6 +11,7 @@ Client-suggested URLs are handed to a Downloader (add_urls); the URL queues live
 A background thread health-checks every Downloader (orchestrator + its workers); index_url only routes to
 healthy ones and the queue of an unhealthy/dead one is moved to the healthy ones (automatic failover).
 """
+
 import random
 import threading
 import time
@@ -109,7 +110,7 @@ class Gateway:
             return []
         with self.lock:
             self.searches[" ".join(terms)] += 1
-        return self._call("search", terms)[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
+        return self._call("search", terms)[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
 
     def inlinks(self, url):
         return self._call("inlinks", url)

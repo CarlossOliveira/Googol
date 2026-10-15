@@ -10,6 +10,7 @@ workers above MIN end after sitting idle for IDLE seconds.
 
 Barrel contract: index_page(page: dict) with {url, title, snippet, words, links}.
 """
+
 import queue
 import re
 import threading
@@ -58,7 +59,9 @@ class Downloader:
         self.cond = threading.Condition()  # guards seen, live, idle
         self.urls = queue.Queue()  # this orchestrator's URL queue
         self.work = queue.Queue()  # orchestrator -> workers hand-off
-        self.seen = set()  # ponytail: unbounded in-memory dedupe, and per Downloader: two Downloaders may crawl the same URL
+        self.seen = (
+            set()
+        )  # ponytail: unbounded in-memory dedupe, and per Downloader: two Downloaders may crawl the same URL
         self.live = 0  # worker threads alive
         self.idle = 0  # workers free to take a URL (not already promised to one)
         with self.cond:

@@ -1,0 +1,80 @@
+# CLAUDE.md
+
+Guia para agentes e sessões futuras. Para instalação e execução ver [README.md](README.md); o enunciado está em [docs/Enunciado_Meta_1.pdf](docs/Enunciado_Meta_1.pdf).
+
+## O que é
+
+**Googol**: motor de pesquisa de páginas Web (Sistemas Distribuídos 2026/27, Meta 1). Crawler + índice invertido + pesquisa ordenada pelo número de ligações recebidas por cada página. Comunicação entre componentes por **RMI/RPC** (Pyro5), com redundância e failover.
+
+Estado: **Gateway** e **Downloaders** feitos. **Faltam**: Index Storage Barrels (com reliable multicast), cliente RMI, stop words distribuídas (só grupos de 3), relatório (~1200 palavras) e o ZIP de entrega. A Meta 2 (Web em HTML/Spring + API REST externa) virá depois e vai usar a API RMI do Gateway.
+
+## Stack e requisitos
+
+- Python 3.14 (venv em `backend/.venv`, ignorado pelo git).
+- `Pyro5` (RMI), `beautifulsoup4` (parsing de HTML, equivalente ao jsoup do enunciado). Download do HTML com `urllib` da biblioteca padrão. Ver [backend/requirements.txt](backend/requirements.txt).
+- O venv tem os scripts `pip` com um caminho antigo: usar `backend/.venv/bin/python -m pip ...`.
+- Todo o código, nomes e comentários em inglês; documentação em português.
+
+## Estrutura
+
+```text
+backend/
+  main.py                      único ponto de entrada: lê o .env, cria Downloaders + Gateway, serve o Gateway por Pyro
+  .env / .env.example          configuração (.env é ignorado pelo git; .env.example é o modelo)
+  gateway/src/gateway.py       Gateway (classe exposta por RMI)
+  downloader/src/downloader.py Downloader (uma orquestradora + workers), NÃO exposto por RMI
+docs/                          enunciado
+```
+
+Não há `__init__.py`: `gateway` e `downloader` são *namespace packages*, por isso **tudo corre a partir de `backend/`** (`from gateway.src.gateway import Gateway`).
+
+## Arquitetura
+
+Um só processo (`main.py`) com tudo o que é lógica própria. Os Barrels são processos externos, falados por RMI.
+
+```text
+Cliente --RMI--> Gateway --RMI--> Barrels (réplicas do índice)
+                    |                 ^
+                    | objeto Python   | RMI index_page
+                    v                 |
+              Downloaders (N orquestradoras, cada uma com workers) --> Web
+```
+
+- **Gateway** ([gateway.py](backend/gateway/src/gateway.py)): única porta de entrada dos clientes, sem dados próprios. API RMI: `search(query, page=0)` (10 por página), `inlinks(url)`, `index_url(url)`, `stats()`, `health()`, `register_barrel(uri)`.
+  - Escolhe um Barrel começando num aleatório; se der `CommunicationError` retira-o da lista e tenta o seguinte; sem Barrels, `RuntimeError("no active barrels")`. Um Barrel retirado só volta com `register_barrel`.
+  - Recolhe estatísticas: 10 pesquisas mais comuns, Barrels ativos com tamanho do índice e tempo médio de resposta em décimas de segundo.
+  - Uma thread faz *health sweeps* das orquestradoras a cada `HEALTH_INTERVAL` s. `index_url` só encaminha para as saudáveis e a fila de uma não saudável é movida para as outras (`drain()`).
+- **Downloader** ([downloader.py](backend/downloader/src/downloader.py)): **um objeto = uma orquestradora**; N orquestradoras = N objetos (`ORCHESTRATORS`).
+  - A thread orquestradora é dona da fila de URLs (`urls`) e entrega cada URL a um worker (`work`). Mantém pelo menos `MIN_WORKERS` workers, cria mais até `MAX_WORKERS` quando há URLs à espera e todos estão ocupados, e os workers acima do mínimo terminam após `IDLE` s parados. Contadores `live`/`idle` protegidos pela `Condition` `cond`; `idle` conta workers livres e ainda não prometidos a um URL.
+  - O worker faz `fetch` → `parse` (BeautifulSoup) → `_publish` aos Barrels (`index_page`) → `add_urls` com os links encontrados (crawl recursivo). Link morto: ignora. Nenhum Barrel acessível: recoloca o URL na fila após 1 s.
+  - `health()` devolve o estado da orquestradora e de cada worker (`idle`/`busy`/`stuck`/`dead`). Não saudável se a orquestradora morreu, há um worker morto, ou todos os workers estão presos já no `MAX_WORKERS`.
+- **Contrato dos Barrels** (ainda por implementar, é o que Gateway e Downloader chamam):
+  - `search(terms: list[str]) -> list[dict]`: `{url, title, snippet}`, já ordenado por ligações recebidas (desc), todos os termos presentes.
+  - `inlinks(url) -> list[str]`, `size() -> int`.
+  - `index_page(page: dict)`: `{url, title, snippet, words, links}` (`words` = palavras únicas em minúsculas).
+
+## Configuração
+
+Só via `.env` (variáveis de ambiente reais têm prioridade): `GATEWAY_HOST`, `GATEWAY_PORT`, `BARRELS` (URIs Pyro separados por vírgula), `ORCHESTRATORS`, `MIN_WORKERS`, `MAX_WORKERS`, `STUCK_AFTER` (s), `HEALTH_INTERVAL` (s). Faltar uma chave dá `KeyError`. Ao acrescentar uma, atualizar `.env`, `.env.example` e `main.py`.
+
+## Convenções e armadilhas
+
+- **`@Pyro5.api.expose` na classe `Gateway` expõe todos os métodos públicos.** Qualquer método auxiliar tem de começar por `_`. O `Downloader` não é exposto de propósito (o `_fetch` seria um SSRF remoto): fala-se com ele por objeto, dentro do processo.
+- Proxies Pyro não são partilháveis entre threads: criar um `Pyro5.api.Proxy` por chamada, em `with`.
+- Atalhos deliberados estão marcados com `# ponytail:` e o limite conhecido. Procurar com `grep -rn "ponytail:" backend --include="*.py"` antes de mexer.
+- Validar URLs (só `http`/`https`) em qualquer entrada: Gateway e `Downloader.add_urls`.
+- **Sem testes de unidade no repo**, por decisão do autor (foram removidos). Não os voltar a criar sem pedido. Para verificar, usar scripts descartáveis fora do repo (scratchpad) ou arrancar o `main.py` e chamar o Gateway com um `Pyro5.api.Proxy("PYRO:gateway@localhost:9090")`.
+- Sem Barrels acessíveis, os Downloaders ficam a repetir `_publish` (1 s) em cada URL: é o comportamento esperado, não um bug.
+
+## Limitações conhecidas
+
+- Envio dos Downloaders aos Barrels é um *one-to-many* simples: se só alguns Barrels estiverem ativos, as réplicas divergem. O reliable multicast do enunciado substitui isto.
+- Dedupe de URLs (`seen`) por orquestradora, em memória e sem limite: duas orquestradoras podem indexar o mesmo URL (partilhar um `seen` resolveria).
+- Se uma orquestradora morre perde-se o URL que já tinha retirado da fila. Um worker morto não é substituído (a orquestradora fica não saudável). Entre dois *sweeps* o Gateway pode ainda enviar um URL a uma orquestradora que acabou de falhar; é recuperado no *sweep* seguinte.
+- `health()` do Gateway conta os Barrels configurados até uma chamada a um deles falhar (não há health check aos Barrels): pode dizer `healthy` com todos os Barrels em baixo.
+- Estatísticas são pedidas pelo cliente (*pull*); o enunciado quer atualização só quando há alterações (exigiria callbacks).
+- Não há cache de resultados no Gateway.
+
+## Entrega (enunciado)
+
+ZIP no InforEstudante com o código, o relatório (MD/HTML/Javadoc/Sphinx/Docstrings, estrutura do enunciado §5.2) e um README com instruções de instalação/execução sem a presença dos alunos. Projetos que não compilem ou não executem não são avaliados.
