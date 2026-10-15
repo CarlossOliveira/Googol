@@ -1,6 +1,13 @@
 DS_Store
-
 MACOSX/
+
 
 *.gitignore.*
 !/.gitignore
+
+
+.env.*
+!.env.*.example
+
+.env
+!.env.example
