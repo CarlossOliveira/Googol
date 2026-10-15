@@ -1,0 +1,5 @@
+beautifulsoup4==4.15.0
+Pyro5==5.17
+serpent==1.43
+soupsieve==3.0.3
+typing_extensions==4.16.0
