@@ -22,7 +22,8 @@ backend/
   main.py                      único ponto de entrada: lê o .env, cria Downloaders + Gateway, serve o Gateway por Pyro
   .env / .env.example          configuração (.env é ignorado pelo git; .env.example é o modelo)
   gateway/src/gateway.py       Gateway (classe exposta por RMI)
-  downloader/src/downloader.py Downloader (uma orquestradora + workers), NÃO exposto por RMI
+  downloader/src/downloader.py Downloader (a orquestradora: filas, pool de workers, recuperação), NÃO exposto por RMI
+  downloader/src/worker.py     Worker (thread que descarrega, faz parse e publica nos Barrels) + fetch/parse
 docs/                          enunciado
 ```
 
