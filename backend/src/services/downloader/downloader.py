@@ -1,8 +1,12 @@
 """Googol Downloader: the orchestrator of a pool of crawler workers (see worker.py).
 
-Not a server: main.py builds Downloader(barrel_uris, min_workers, max_workers, stuck_after, seen) objects and
-hands them to the Gateway. One Downloader = one orchestrator, so main.py starts as many orchestrators as it
-wants by creating that many Downloaders, all sharing one Seen so no URL is crawled twice.
+Not a server: crawler.py builds Downloader(barrel_addresses, min_workers, max_workers, stuck_after, seen, barrel_timeout,
+fetch_timeout, heartbeat, heartbeat_interval) objects. One Downloader = one orchestrator, so crawler.py starts as many
+orchestrators as it wants by creating that many Downloaders, all sharing one Seen so no URL is crawled twice.
+
+Heartbeat: the orchestrator thread calls heartbeat(self, self.health()) (the Gateway's method) every
+heartbeat_interval seconds, from its own loop, so a dead or hung orchestrator simply goes silent and the Gateway
+stops using it and moves its queue. Called with the Downloader's lock held, so heartbeat must not call back into it.
 
 Queues: two per orchestrator. requested_urls (URLs a user asked for) is always emptied before found_urls
 (links workers found in crawled pages); each one is first come, first served.
@@ -31,7 +35,10 @@ import time
 from collections import deque
 from urllib.parse import urldefrag, urlparse
 
-from downloader.src.worker import Worker
+import grpc
+
+from services.downloader.worker import Worker
+from stubs.proto import googol_pb2_grpc
 
 CHECK_EVERY = 1  # seconds between the orchestrator's looks for dead workers when nothing else wakes it
 MAX_ATTEMPTS = 3  # times a URL is tried when its worker keeps dying on it, then it is dropped
@@ -55,12 +62,26 @@ class Seen:
 
 
 class Downloader:
-    def __init__(self, barrels, min_workers=1, max_workers=8, stuck_after=60, seen=None):
+    def __init__(
+        self,
+        barrels,
+        min_workers=1,
+        max_workers=8,
+        stuck_after=60,
+        seen=None,
+        barrel_timeout=5,
+        fetch_timeout=10,
+        heartbeat=None,
+        heartbeat_interval=5,
+    ):
         if not 0 <= min_workers <= max_workers or max_workers < 1:
             raise ValueError("need 0 <= min_workers <= max_workers and max_workers >= 1")
-        self.barrels = list(barrels)  # Pyro URIs
+        # host:port -> BarrelStub (gRPC channels are thread-safe, so every worker shares them)
+        self.barrels = {address: googol_pb2_grpc.BarrelStub(grpc.insecure_channel(address)) for address in barrels}
         self.min_workers = min_workers
         self.max_workers = max_workers
+        self.barrel_timeout = barrel_timeout  # seconds a barrel may take to accept a page before it counts as failed
+        self.fetch_timeout = fetch_timeout  # seconds a web server may take to answer before the link counts as dead
         self.stuck_after = stuck_after  # seconds on one URL before a worker counts as stuck
         self.workers = set()  # the Worker threads; each one holds its own busy_since and item
         self.attempts = {}  # url -> times a worker died on it
@@ -73,16 +94,19 @@ class Downloader:
         self.idle = 0  # workers free to take a URL (not already promised to one)
         self.barrels_wait = 0  # seconds to pause after the barrels failed (doubles each time), 0 = they are fine
         self.barrels_retry_at = 0.0  # monotonic time before which nothing is dispatched while the barrels are down
+        self.heartbeat = heartbeat  # callable(downloader, report), None = no heartbeats
+        self.heartbeat_interval = heartbeat_interval  # seconds between heartbeats
+        self.next_beat = 0.0  # monotonic time of the next heartbeat: 0 = right away
         with self.cond:
             for _ in range(min_workers):
                 self._spawn()
         self.orchestrator = threading.Thread(target=self._orchestrate, name="orchestrator", daemon=True)
         self.orchestrator.start()
 
-    # --- API used by the Gateway ---
+    # --- API used by the Gateway (it receives the heartbeats, see __init__) ---
 
     def health(self):
-        """Wellness check of this orchestrator and of each of its workers."""
+        """Report on this orchestrator and each of its workers: the payload of every heartbeat."""
         with self.cond:
             workers = [(w, w.busy_since) for w in self.workers]
             queued = len(self.requested_urls) + len(self.found_urls)
@@ -219,6 +243,9 @@ class Downloader:
                 # while everyone is busy still goes before the found ones, nothing is held back waiting.
                 while True:
                     self._recover_dead_workers()
+                    if self.heartbeat and time.monotonic() >= self.next_beat:
+                        self.heartbeat(self, self.health())
+                        self.next_beat = time.monotonic() + self.heartbeat_interval
                     worker_available = self.idle or self.live < self.max_workers
                     url_waiting = self.requested_urls or self.found_urls
                     if self.barrels_wait == 0:
@@ -227,7 +254,7 @@ class Downloader:
                         barrels_ready = time.monotonic() >= self.barrels_retry_at and self.idle == self.live
                     if worker_available and url_waiting and barrels_ready:
                         break
-                    self.cond.wait(timeout=CHECK_EVERY)
+                    self.cond.wait(timeout=min(CHECK_EVERY, self.heartbeat_interval))
                 if self.requested_urls:
                     item = (self.requested_urls.popleft(), True)
                 else:

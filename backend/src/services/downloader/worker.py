@@ -1,5 +1,5 @@
 """Googol Worker: one thread that takes URLs from its orchestrator (Downloader), downloads and parses the page,
-publishes it to the barrels over RMI (Pyro5) and gives the links it found back to the orchestrator.
+publishes it to the barrels over gRPC and gives the links it found back to the orchestrator.
 
 A Worker never decides what to crawl or how many workers exist: that is the Downloader's job. It only talks to
 it through a few methods (work, job_started, job_done, retire, add_urls, requeue, barrels_failed, barrels_ok).
@@ -7,7 +7,7 @@ it through a few methods (work, job_started, job_done, retire, add_urls, requeue
 Barrels down or erroring: not the worker's fault, so it never kills the worker and never counts as an attempt.
 The URL goes back to the front of its queue, the worker is free again and the orchestrator pauses the dispatch.
 
-Barrel contract: index_page(page: dict) with {url, title, snippet, words, links}.
+Barrel contract: the IndexPage RPC (proto/googol.proto) with a Page {url, title, snippet, words, links}.
 """
 
 import queue
@@ -16,14 +16,16 @@ import threading
 from urllib.parse import urldefrag, urljoin, urlparse
 from urllib.request import Request, urlopen
 
-import Pyro5.api
 from bs4 import BeautifulSoup
 
+from stubs.proto import googol_pb2
+
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"  # sent to every site the workers download from
 IDLE = 5  # seconds an idle worker above min_workers lingers before ending
 
 
-def fetch(url):
-    with urlopen(Request(url, headers={"User-Agent": "Googol"}), timeout=10) as r:
+def fetch(url, timeout):
+    with urlopen(Request(url, headers={"User-Agent": USER_AGENT}), timeout=timeout) as r:
         if "html" not in r.headers.get("Content-Type", ""):
             return None
         return r.read(2_000_000).decode(r.headers.get_content_charset() or "utf-8", "replace")
@@ -67,7 +69,7 @@ class Worker(threading.Thread):
     def _crawl(self, item):
         url, _ = item
         try:
-            html = fetch(url)
+            html = fetch(url, self.owner.fetch_timeout)
             if html is None:
                 return
             page = parse(url, html)
@@ -87,11 +89,11 @@ class Worker(threading.Thread):
         """Send the page to every barrel; returns how many accepted it."""
         # ponytail: plain one-to-many, replicas diverge if only some barrels are up; replace with reliable multicast
         ok = 0
-        for uri in self.owner.barrels:
+        request = googol_pb2.Page(**page)
+        for address, stub in self.owner.barrels.items():
             try:
-                with Pyro5.api.Proxy(uri) as b:
-                    b.index_page(page)
+                stub.IndexPage(request, timeout=self.owner.barrel_timeout)
                 ok += 1
             except Exception as e:  # unreachable OR answered with an error: either way the barrel's problem, not ours
-                print("barrel", uri, "failed:", repr(e))
+                print("barrel", address, "failed:", repr(e))
         return ok

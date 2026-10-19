@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package googol;
+
+import "google/protobuf/empty.proto";
+import "google/protobuf/struct.proto";
+
+// Clients talk to the Gateway; the Gateway and the Downloaders talk to the Barrels.
+// Regenerate the Python code (from backend/) with src/stubs/proto/generate.sh after editing this file.
+
+service Gateway {
+    rpc IndexUrl (UrlRequest) returns (IndexUrlResponse);
+    rpc Search (SearchRequest) returns (SearchResponse);
+    rpc Inlinks (UrlRequest) returns (InlinksResponse);
+    rpc Stats (google.protobuf.Empty) returns (StatsResponse);
+    rpc Health (google.protobuf.Empty) returns (google.protobuf.Struct);
+    rpc RegisterBarrel (RegisterBarrelRequest) returns (google.protobuf.Empty);  // also the barrel's heartbeat: call it every few seconds
+}
+
+service Barrel {
+    rpc Search (BarrelSearchRequest) returns (SearchResponse);
+    rpc Inlinks (UrlRequest) returns (InlinksResponse);
+    rpc Size (google.protobuf.Empty) returns (SizeResponse);
+    rpc IndexPage (Page) returns (google.protobuf.Empty);
+}
+
+message UrlRequest {
+    string url = 1;
+}
+
+message IndexUrlResponse {
+    bool is_new = 1;
+}
+
+message SearchRequest {
+    string query = 1;
+    int32 page = 2;
+}
+
+// Terms are already lower-cased; the Barrel returns pages with ALL of them, most inbound links first.
+message BarrelSearchRequest {
+    repeated string terms = 1;
+}
+
+message Result {
+    string url = 1;
+    string title = 2;
+    string snippet = 3;
+}
+
+message SearchResponse {
+    repeated Result results = 1;
+}
+
+message InlinksResponse {
+    repeated string urls = 1;
+}
+
+message SizeResponse {
+    int64 size = 1;
+}
+
+// A crawled page; words = unique lower-case words, links = outgoing http(s) links to OTHER pages.
+message Page {
+    string url = 1;
+    string title = 2;
+    string snippet = 3;
+    repeated string words = 4;
+    repeated string links = 5;
+}
+
+message RegisterBarrelRequest {
+    string address = 1;  // host:port
+}
+
+message BarrelStats {
+    string address = 1;
+    int64 size = 2;
+    double avg_ds = 3;  // average response time in deciseconds
+}
+
+message StatsResponse {
+    repeated string top_searches = 1;
+    repeated BarrelStats barrels = 2;
+}

@@ -1,5 +1,6 @@
 beautifulsoup4==4.15.0
-Pyro5==5.17
-serpent==1.43
+grpcio==1.84.0
+grpcio-tools==1.84.0
+protobuf==7.36.2
 soupsieve==3.0.3
 typing_extensions==4.16.0
