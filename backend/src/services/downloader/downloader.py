@@ -37,28 +37,17 @@ from urllib.parse import urldefrag, urlparse
 
 import grpc
 
+from services.common.structures.beat import Beat
+from services.downloader.structures.limits import Limits
+from services.downloader.structures.pause import Pause
+from services.downloader.structures.pool import Pool
+from services.downloader.structures.seen import Seen
 from services.downloader.worker import Worker
 from stubs.proto import googol_pb2_grpc
 
 CHECK_EVERY = 1  # seconds between the orchestrator's looks for dead workers when nothing else wakes it
 MAX_ATTEMPTS = 3  # times a URL is tried when its worker keeps dying on it, then it is dropped
 BARREL_WAIT_MAX = 30  # seconds: longest pause between tries while no barrel accepts pages
-
-
-class Seen:
-    """Thread-safe set of URLs already accepted, shared by all Downloaders so no URL is crawled twice."""
-
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.urls = set()  # ponytail: unbounded in-memory dedupe, a Bloom filter if the crawl gets huge
-
-    def add(self, url):
-        """True if the URL was not there yet."""
-        with self.lock:
-            if url in self.urls:
-                return False
-            self.urls.add(url)
-            return True
 
 
 class Downloader:
@@ -78,25 +67,15 @@ class Downloader:
             raise ValueError("need 0 <= min_workers <= max_workers and max_workers >= 1")
         # host:port -> BarrelStub (gRPC channels are thread-safe, so every worker shares them)
         self.barrels = {address: googol_pb2_grpc.BarrelStub(grpc.insecure_channel(address)) for address in barrels}
-        self.min_workers = min_workers
-        self.max_workers = max_workers
-        self.barrel_timeout = barrel_timeout  # seconds a barrel may take to accept a page before it counts as failed
-        self.fetch_timeout = fetch_timeout  # seconds a web server may take to answer before the link counts as dead
-        self.stuck_after = stuck_after  # seconds on one URL before a worker counts as stuck
-        self.workers = set()  # the Worker threads; each one holds its own busy_since and item
-        self.attempts = {}  # url -> times a worker died on it
-        self.cond = threading.Condition()  # guards the two queues, workers (and their fields), attempts, live, idle
+        self.limits = Limits(min_workers, max_workers, stuck_after, barrel_timeout, fetch_timeout)
+        self.cond = threading.Condition()  # guards the two queues, pool and pause
         self.requested_urls = deque()  # URLs a user asked for: always taken first
         self.found_urls = deque()  # links found while crawling pages
         self.work = queue.Queue()  # orchestrator -> workers hand-off
         self.seen = seen if seen is not None else Seen()  # pass the same Seen to every Downloader
-        self.live = 0  # worker threads alive
-        self.idle = 0  # workers free to take a URL (not already promised to one)
-        self.barrels_wait = 0  # seconds to pause after the barrels failed (doubles each time), 0 = they are fine
-        self.barrels_retry_at = 0.0  # monotonic time before which nothing is dispatched while the barrels are down
-        self.heartbeat = heartbeat  # callable(downloader, report), None = no heartbeats
-        self.heartbeat_interval = heartbeat_interval  # seconds between heartbeats
-        self.next_beat = 0.0  # monotonic time of the next heartbeat: 0 = right away
+        self.pool = Pool()
+        self.pause = Pause()
+        self.beat = Beat(heartbeat, heartbeat_interval)
         with self.cond:
             for _ in range(min_workers):
                 self._spawn()
@@ -108,9 +87,9 @@ class Downloader:
     def health(self):
         """Report on this orchestrator and each of its workers: the payload of every heartbeat."""
         with self.cond:
-            workers = [(w, w.busy_since) for w in self.workers]
+            workers = [(w, w.busy_since) for w in self.pool.workers]
             queued = len(self.requested_urls) + len(self.found_urls)
-            barrels_wait = self.barrels_wait
+            barrels_wait = self.pause.wait
         now = time.monotonic()
         states = []
         for worker, since in workers:
@@ -120,12 +99,14 @@ class Downloader:
                 states.append({"state": "idle"})
             else:
                 busy = now - since
-                states.append({"state": "stuck" if busy > self.stuck_after else "busy", "busy_for": round(busy, 1)})
+                states.append(
+                    {"state": "stuck" if busy > self.limits.stuck_after else "busy", "busy_for": round(busy, 1)}
+                )
         dead = sum(1 for w in states if w["state"] == "dead")
         stuck = sum(1 for w in states if w["state"] == "stuck")
         alive = self.orchestrator.is_alive()
         # Stuck workers only hurt once none is left and no new one can be spawned.
-        no_capacity = len(states) >= self.max_workers and stuck == len(states)
+        no_capacity = len(states) >= self.limits.max_workers and stuck == len(states)
         return {
             "healthy": alive and dead == 0 and not no_capacity,
             "orchestrator_alive": alive,
@@ -176,18 +157,18 @@ class Downloader:
     def job_done(self, worker):
         with self.cond:
             worker.busy_since = None
-            self.attempts.pop(worker.item[0], None)  # processed without dying
+            self.pool.attempts.pop(worker.item[0], None)  # processed without dying
             worker.item = None
-            self.idle += 1
+            self.pool.idle += 1
             self.cond.notify_all()
 
     def retire(self, worker):
         """An idle worker asks to end. True (and it is forgotten) if it is surplus and no pending URL needs it."""
         with self.cond:
-            if self.live > self.min_workers and self.idle:
-                self.live -= 1
-                self.idle -= 1
-                self.workers.remove(worker)
+            if self.pool.live > self.limits.min_workers and self.pool.idle:
+                self.pool.live -= 1
+                self.pool.idle -= 1
+                self.pool.workers.remove(worker)
                 self.cond.notify_all()
                 return True
             return False
@@ -195,45 +176,46 @@ class Downloader:
     def barrels_failed(self):
         with self.cond:
             now = time.monotonic()
-            if now >= self.barrels_retry_at:  # workers that were already in flight do not lengthen the pause again
-                self.barrels_wait = min(self.barrels_wait * 2, BARREL_WAIT_MAX) if self.barrels_wait else 1
-                self.barrels_retry_at = now + self.barrels_wait
+            if now >= self.pause.retry_at:  # workers that were already in flight do not lengthen the pause again
+                self.pause.wait = min(self.pause.wait * 2, BARREL_WAIT_MAX) if self.pause.wait else 1
+                self.pause.retry_at = now + self.pause.wait
 
     def barrels_ok(self):
         with self.cond:
-            if self.barrels_wait:
-                self.barrels_wait = 0
-                self.barrels_retry_at = 0.0
+            if self.pause.wait:
+                self.pause.wait = 0
+                self.pause.retry_at = 0.0
                 self.cond.notify_all()  # the orchestrator can go back to full speed
 
     # --- orchestrator thread ---
 
     def _spawn(self):  # call with self.cond held
         worker = Worker(self)
-        self.live += 1
-        self.idle += 1
-        self.workers.add(worker)
+        self.pool.live += 1
+        self.pool.idle += 1
+        self.pool.workers.add(worker)
         worker.start()
 
     def _recover_dead_workers(self):  # call with self.cond held (it is re-entrant, so requeue can take it again)
         """A worker that died or failed leaves its URL in `item`: put it back on the queue it came from."""
-        for worker in list(self.workers):
+        for worker in list(self.pool.workers):
             if worker.is_alive():
                 continue
             if worker.busy_since is None:
-                self.idle -= 1  # it was counted as free
-            self.workers.remove(worker)
-            self.live -= 1
+                self.pool.idle -= 1  # it was counted as free
+            self.pool.workers.remove(worker)
+            self.pool.live -= 1
             item = worker.item
             if item is None:
                 continue
             url, _ = item
-            self.attempts[url] = self.attempts.get(url, 0) + 1
-            if self.attempts[url] >= MAX_ATTEMPTS:
+            attempts = self.pool.attempts
+            attempts[url] = attempts.get(url, 0) + 1
+            if attempts[url] >= MAX_ATTEMPTS:
                 print("giving up on", url, "after", MAX_ATTEMPTS, "attempts")
             else:
                 self.requeue([item], front=True)
-        while self.live < self.min_workers:
+        while self.pool.live < self.limits.min_workers:
             self._spawn()
 
     def _orchestrate(self):
@@ -243,23 +225,23 @@ class Downloader:
                 # while everyone is busy still goes before the found ones, nothing is held back waiting.
                 while True:
                     self._recover_dead_workers()
-                    if self.heartbeat and time.monotonic() >= self.next_beat:
-                        self.heartbeat(self, self.health())
-                        self.next_beat = time.monotonic() + self.heartbeat_interval
-                    worker_available = self.idle or self.live < self.max_workers
+                    if self.beat.callback and time.monotonic() >= self.beat.next_at:
+                        self.beat.callback(self, self.health())
+                        self.beat.next_at = time.monotonic() + self.beat.interval
+                    worker_available = self.pool.idle or self.pool.live < self.limits.max_workers
                     url_waiting = self.requested_urls or self.found_urls
-                    if self.barrels_wait == 0:
+                    if self.pause.wait == 0:
                         barrels_ready = True
                     else:  # barrels are down: after the pause send ONE URL as a probe, not a burst
-                        barrels_ready = time.monotonic() >= self.barrels_retry_at and self.idle == self.live
+                        barrels_ready = time.monotonic() >= self.pause.retry_at and self.pool.idle == self.pool.live
                     if worker_available and url_waiting and barrels_ready:
                         break
-                    self.cond.wait(timeout=min(CHECK_EVERY, self.heartbeat_interval))
+                    self.cond.wait(timeout=min(CHECK_EVERY, self.beat.interval))
                 if self.requested_urls:
                     item = (self.requested_urls.popleft(), True)
                 else:
                     item = (self.found_urls.popleft(), False)
-                if not self.idle:
+                if not self.pool.idle:
                     self._spawn()
-                self.idle -= 1  # promise a worker to this URL
+                self.pool.idle -= 1  # promise a worker to this URL
             self.work.put(item)

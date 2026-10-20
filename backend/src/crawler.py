@@ -9,7 +9,8 @@ from pathlib import Path
 
 import grpc
 
-from services.downloader.downloader import Downloader, Seen
+from services.downloader.downloader import Downloader
+from services.downloader.structures.seen import Seen
 from services.gateway.gateway import Gateway
 from stubs.proto import googol_pb2_grpc
 

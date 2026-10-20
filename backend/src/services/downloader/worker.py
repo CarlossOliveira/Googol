@@ -69,7 +69,7 @@ class Worker(threading.Thread):
     def _crawl(self, item):
         url, _ = item
         try:
-            html = fetch(url, self.owner.fetch_timeout)
+            html = fetch(url, self.owner.limits.fetch_timeout)
             if html is None:
                 return
             page = parse(url, html)
@@ -92,7 +92,7 @@ class Worker(threading.Thread):
         request = googol_pb2.Page(**page)
         for address, stub in self.owner.barrels.items():
             try:
-                stub.IndexPage(request, timeout=self.owner.barrel_timeout)
+                stub.IndexPage(request, timeout=self.owner.limits.barrel_timeout)
                 ok += 1
             except Exception as e:  # unreachable OR answered with an error: either way the barrel's problem, not ours
                 print("barrel", address, "failed:", repr(e))
