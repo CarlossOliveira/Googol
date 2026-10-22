@@ -23,9 +23,9 @@ from urllib.parse import urlparse
 import grpc
 from google.protobuf import empty_pb2, json_format, struct_pb2
 
-from services.common.structures.pulse import Pulse
-from services.gateway.structures.barrel_info import BarrelInfo
-from services.gateway.structures.timing import Timing
+from services.common.threads.periodic import Periodic
+from services.common.heartbeat.registry import Registry
+from services.gateway.components.barrel_info import BarrelInfo
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
 PAGE_SIZE = 10
@@ -34,54 +34,40 @@ DOWN = (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED)  # barre
 
 class Gateway(googol_pb2_grpc.GatewayServicer):
     def __init__(self, barrels=(), heartbeat_interval=5, barrel_timeout=5):
-        self.timing = Timing(barrel_timeout, 3 * heartbeat_interval)
-        # never held while calling a Downloader (they call heartbeat() with their own lock held)
+        self.barrel_timeout = barrel_timeout  # seconds: a hung barrel counts as failed -> failover
+        silence_limit = 3 * heartbeat_interval  # seconds without a heartbeat before something counts as dead
+        # guards barrels (and the stats in it) and searches; never held while calling a Downloader (they call
+        # heartbeat() with their own lock held). The Registries have their own lock.
         self.lock = threading.Lock()
-        # barrel address -> BarrelInfo; the configured ones get one grace period to send their first heartbeat
-        self.barrels = {}
+        self.barrels = {}  # barrel address -> BarrelInfo (its stub and answer times)
+        self.barrel_beats = Registry(silence_limit)  # which barrels are alive; the configured ones get one grace period
         for address in barrels:
             self._register(address)
-        self.downloaders = {}  # in-process Downloader -> Pulse (its last heartbeat and report)
+        self.downloaders = Registry(silence_limit)  # in-process Downloader -> its last heartbeat and report
         self.searches = Counter()
-        threading.Thread(target=self._watch, args=(heartbeat_interval,), name="failover", daemon=True).start()
+        Periodic("failover", heartbeat_interval, self._failover).start()
 
     def heartbeat(self, downloader, report):
         """Called by every Downloader every few seconds, with its report (see Downloader.health)."""
+        self.downloaders.beat(downloader, report)
+
+    def _register(self, address):
         with self.lock:
-            if downloader not in self.downloaders:
-                self.downloaders[downloader] = Pulse()
-            self.downloaders[downloader].beat(report)
-
-    def _register(self, address):  # call with self.lock held (or before the Gateway is shared)
-        if address not in self.barrels:
-            stub = googol_pb2_grpc.BarrelStub(grpc.insecure_channel(address))
-            self.barrels[address] = BarrelInfo(stub, Pulse())
-        self.barrels[address].pulse.beat()
-
-    def _live_barrels(self):  # call with self.lock held
-        return [a for a, info in self.barrels.items() if info.pulse.alive(self.timing.silence_limit)]
+            if address not in self.barrels:
+                stub = googol_pb2_grpc.BarrelStub(grpc.insecure_channel(address))
+                self.barrels[address] = BarrelInfo(stub)
+        self.barrel_beats.beat(address)
 
     def _healthy(self):
         """Downloaders with a recent heartbeat that reports healthy: the only ones index_url routes to."""
-        with self.lock:
-            return [
-                d
-                for d, pulse in self.downloaders.items()
-                if pulse.alive(self.timing.silence_limit) and pulse.report["healthy"]
-            ]
-
-    def _watch(self, interval):
-        while True:
-            time.sleep(interval)
-            self._failover()
+        return [d for d, pulse in self.downloaders.live().items() if pulse.report["healthy"]]
 
     def _failover(self):
         """Move the queued URLs of every unhealthy or silent orchestrator to the healthy ones."""
         healthy = self._healthy()
         if not healthy:
             return
-        with self.lock:
-            broken = [d for d in self.downloaders if d not in healthy]
+        broken = [d for d, _, _ in self.downloaders.members() if d not in healthy]
         for d in broken:
             try:
                 for item in d.drain():  # its queue would otherwise sit there unprocessed
@@ -93,13 +79,12 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         """Wellness of the whole backend, from the last heartbeats."""
         now = time.monotonic()
         reports = []
-        with self.lock:
-            barrels = len(self._live_barrels())
-            for pulse in self.downloaders.values():
-                if pulse.alive(self.timing.silence_limit):
-                    reports.append(pulse.report)
-                else:
-                    reports.append({"healthy": False, "error": "no heartbeat for %.0f s" % (now - pulse.last)})
+        barrels = len(self.barrel_beats.live())
+        for _, pulse, alive in self.downloaders.members():
+            if alive:
+                reports.append(pulse.report)
+            else:
+                reports.append({"healthy": False, "error": "no heartbeat for %.0f s" % (now - pulse.last)})
         healthy = any(r["healthy"] for r in reports)
         return json_format.ParseDict(
             {"healthy": barrels > 0 and healthy, "barrels": barrels, "downloaders": reports}, struct_pb2.Struct()
@@ -107,34 +92,26 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
 
     def RegisterBarrel(self, request, context):
         """The barrel's heartbeat: the first call registers it, the next ones keep it alive (or bring it back)."""
-        with self.lock:
-            self._register(request.address)
+        self._register(request.address)
         return empty_pb2.Empty()
-
-    def _drop(self, address):
-        # a barrel that failed a call is out until its next heartbeat (its stats are kept)
-        with self.lock:
-            self.barrels[address].pulse.stop()
 
     def _call(self, context, method, request):
         """Try the barrels starting at a random one; if one is unreachable drop it and go on to the next."""
-        with self.lock:
-            addresses = self._live_barrels()
+        addresses = list(self.barrel_beats.live())
         start = random.randrange(len(addresses)) if addresses else 0
         for i in range(len(addresses)):
             address = addresses[(start + i) % len(addresses)]
             info = self.barrels[address]
             t = time.perf_counter()
             try:
-                result = getattr(info.stub, method)(request, timeout=self.timing.barrel_timeout)
+                result = getattr(info.stub, method)(request, timeout=self.barrel_timeout)
             except grpc.RpcError as e:
                 if e.code() in DOWN:
-                    self._drop(address)
+                    self.barrel_beats.stop(address)  # out until its next heartbeat (its stats are kept)
                     continue
                 context.abort(e.code(), e.details())  # the barrel answered with an error: pass it on
             with self.lock:
-                info.seconds += time.perf_counter() - t
-                info.calls += 1
+                info.record(time.perf_counter() - t)
             return result
         context.abort(grpc.StatusCode.UNAVAILABLE, "no active barrels")
 
@@ -163,17 +140,18 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         return googol_pb2.IndexUrlResponse(is_new=added == 1)
 
     def Stats(self, request, context):
+        addresses = list(self.barrel_beats.live())
         with self.lock:
             top = [q for q, _ in self.searches.most_common(10)]
-            alive = [(a, self.barrels[a]) for a in self._live_barrels()]
+            alive = [(a, self.barrels[a]) for a in addresses]
             avg = {a: info.average_ds() for a, info in alive}
         barrels = []
         for address, info in alive:
             try:
-                size = info.stub.Size(empty_pb2.Empty(), timeout=self.timing.barrel_timeout).size
+                size = info.stub.Size(empty_pb2.Empty(), timeout=self.barrel_timeout).size
             except grpc.RpcError as e:
                 if e.code() in DOWN:
-                    self._drop(address)
+                    self.barrel_beats.stop(address)
                 continue
             barrels.append(googol_pb2.BarrelStats(address=address, size=size, avg_ds=round(avg[address], 1)))
         return googol_pb2.StatsResponse(top_searches=top, barrels=barrels)

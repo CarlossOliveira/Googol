@@ -1,18 +1,19 @@
-"""BarrelInfo: everything the Gateway knows about one barrel."""
+"""BarrelInfo: what the Gateway knows about one barrel besides whether it is alive."""
 
 from dataclasses import dataclass
-
-from services.common.structures.pulse import Pulse
 
 
 @dataclass
 class BarrelInfo:
-    """Everything the Gateway knows about one barrel; guarded by Gateway.lock."""
+    """A barrel's stub and answer times; guarded by Gateway.lock. Whether it is alive is the Registry's business."""
 
     stub: object  # BarrelStub; gRPC channels are thread-safe, so every call shares it
-    pulse: Pulse  # its last heartbeat; a barrel that failed a call is stopped until its next one
     seconds: float = 0.0  # total time its answers took
     calls: int = 0  # answers counted in seconds
+
+    def record(self, seconds):
+        self.seconds += seconds
+        self.calls += 1
 
     def average_ds(self):
         """Average answer time in deciseconds."""
