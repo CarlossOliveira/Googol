@@ -1,103 +1,151 @@
-"""Googol RPC Gateway (gRPC, proto/googol.proto): the only entry point for clients; stores no index data.
+"""Gateway: the gRPC entry point for clients and the work queue of the Downloaders (proto/googol.proto).
 
-Built and served by crawler.py, which passes the barrel addresses (host:port); the in-process Downloaders
-are given the Gateway's heartbeat method and announce themselves with it.
+Layer 3 (wiring): only connects the pieces (Registry, BarrelInfo, Seen, the queue) and holds the policy. Built and
+served by src/gateway.py, which passes ``barrels``: a callable giving the barrels this Gateway searches right now
+(``<host:port>.barrels`` in the config, or every one), re-read at every search.
 
-Barrel contract (the Barrel service in proto/googol.proto, what the Gateway calls on each Index Storage Barrel):
-    Search(terms) -> results {url, title, snippet}, already sorted by inbound links desc
-    Inlinks(url)  -> urls
-    Size()        -> index size, for the stats page
-Heartbeats: nobody is polled. Each barrel calls the RegisterBarrel RPC every few seconds and each Downloader
-(orchestrator + its workers) calls heartbeat() with its report. Silent for 3 intervals = dead: a barrel is not
-used any more, a Downloader gets no new URLs. A dropped or restarted barrel is back with its next heartbeat.
-Client-suggested URLs are handed to a Downloader (add_urls); the URL queues live in the Downloaders.
-A background thread moves the queue of an unhealthy/silent Downloader to the healthy ones (automatic failover).
+Barrels: never polled. Each one calls RegisterBarrel every few seconds; silent for 3 intervals means not used until
+its next heartbeat. Each search goes to one barrel that is both assigned and alive, starting at a random one; one
+that does not answer is skipped until its next heartbeat.
+
+URL queue: one, in memory (lost if the Gateway restarts). Client URLs (IndexUrl) and links found by the workers
+(AddUrls) go to the back if this Gateway never accepted them before (Seen). Workers take them with NextUrl, which
+blocks on the queue while it is empty (no busy waiting) and answers "" after NEXT_URL_WAIT seconds, or as soon as its
+worker disconnects. queue.Queue hands each URL to exactly one caller.
 """
 
+import queue
 import random
 import threading
 import time
 from collections import Counter
-from urllib.parse import urlparse
+from urllib.parse import urldefrag, urlparse
 
 import grpc
 from google.protobuf import empty_pb2, json_format, struct_pb2
 
-from services.common.threads.periodic import Periodic
 from services.common.heartbeat.registry import Registry
+from services.common.text.words import words
 from services.gateway.components.barrel_info import BarrelInfo
+from services.gateway.components.seen import Seen
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
+#: Results per page of a search.
 PAGE_SIZE = 10
-DOWN = (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED)  # barrel unreachable, as opposed to erroring
+#: gRPC codes meaning a barrel is unreachable (skip it), as opposed to one that answered with an error.
+DOWN = (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED)
+#: Seconds between NextUrl's checks that its worker is still connected (it blocks meanwhile, no spinning).
+DISCONNECT_CHECK = 1
 
 
 class Gateway(googol_pb2_grpc.GatewayServicer):
-    def __init__(self, barrels=(), heartbeat_interval=5, barrel_timeout=5):
-        self.barrel_timeout = barrel_timeout  # seconds: a hung barrel counts as failed -> failover
-        silence_limit = 3 * heartbeat_interval  # seconds without a heartbeat before something counts as dead
-        # guards barrels (and the stats in it) and searches; never held while calling a Downloader (they call
-        # heartbeat() with their own lock held). The Registries have their own lock.
-        self.lock = threading.Lock()
-        self.barrels = {}  # barrel address -> BarrelInfo (its stub and answer times)
-        self.barrel_beats = Registry(silence_limit)  # which barrels are alive; the configured ones get one grace period
-        for address in barrels:
-            self._register(address)
-        self.downloaders = Registry(silence_limit)  # in-process Downloader -> its last heartbeat and report
-        self.searches = Counter()
-        Periodic("failover", heartbeat_interval, self._failover).start()
+    """The Gateway service: searches through the barrels, the URL queue and the stats.
 
-    def heartbeat(self, downloader, report):
-        """Called by every Downloader every few seconds, with its report (see Downloader.health)."""
-        self.downloaders.beat(downloader, report)
+    Attributes:
+        barrel_timeout (float): Seconds a barrel may take to answer before it counts as down.
+        next_url_wait (float): Seconds NextUrl waits for a URL before answering "".
+        lock (threading.Lock): Guards barrels (and the times in each BarrelInfo), searches, queued_at,
+            index_seconds and indexed. Never held while calling another process.
+        barrels (dict[str, BarrelInfo]): Every barrel that ever sent a heartbeat (or was assigned at start).
+        assigned (Callable[[], list[str]]): The barrels this Gateway may search right now.
+        barrel_beats (Registry): Which barrels sent a recent heartbeat.
+        searches (collections.Counter): How many times each query was searched.
+        seen (Seen): Every URL this Gateway accepted.
+        urls (queue.Queue): URLs waiting for a worker, first come first served.
+        queued_at (dict[str, float]): time.monotonic() each URL entered the queue, until its worker reports Indexed.
+        index_seconds (float): Total queue-to-searchable time of the URLs reported by Indexed.
+        indexed (int): How many URLs Indexed reported.
+    """
+
+    def __init__(self, barrels, heartbeat_interval=5, barrel_timeout=5, next_url_wait=10):
+        """Start with an empty queue; the barrels assigned now get one grace period before their first heartbeat.
+
+        Args:
+            barrels (Callable[[], list[str]]): The barrels this Gateway may search right now (host:port).
+            heartbeat_interval (float): Seconds between a barrel's heartbeats; 3 missed means dead.
+            barrel_timeout (float): Seconds a barrel may take to answer.
+            next_url_wait (float): Seconds NextUrl waits for a URL.
+        """
+        self.barrel_timeout = barrel_timeout
+        self.next_url_wait = next_url_wait
+        self.lock = threading.Lock()
+        self.barrels = {}
+        self.assigned = barrels
+        self.barrel_beats = Registry(3 * heartbeat_interval)
+        for address in barrels():
+            self._register(address)
+        self.searches = Counter()
+        self.seen = Seen()
+        self.urls = queue.Queue()
+        # ponytail: a URL whose worker dies never reports Indexed and stays here; drop old entries if that grows
+        self.queued_at = {}
+        self.index_seconds = 0.0
+        self.indexed = 0
 
     def _register(self, address):
+        """Record a heartbeat of a barrel, creating its BarrelInfo the first time.
+
+        Args:
+            address (str): The barrel's host:port.
+        """
         with self.lock:
             if address not in self.barrels:
                 stub = googol_pb2_grpc.BarrelStub(grpc.insecure_channel(address))
                 self.barrels[address] = BarrelInfo(stub)
         self.barrel_beats.beat(address)
 
-    def _healthy(self):
-        """Downloaders with a recent heartbeat that reports healthy: the only ones index_url routes to."""
-        return [d for d, pulse in self.downloaders.live().items() if pulse.report["healthy"]]
+    def _usable(self):
+        """Return the barrels this Gateway may use now.
 
-    def _failover(self):
-        """Move the queued URLs of every unhealthy or silent orchestrator to the healthy ones."""
-        healthy = self._healthy()
-        if not healthy:
-            return
-        broken = [d for d, _, _ in self.downloaders.members() if d not in healthy]
-        for d in broken:
-            try:
-                for item in d.drain():  # its queue would otherwise sit there unprocessed
-                    random.choice(healthy).requeue([item])  # already "seen": skips the dedupe, keeps the level
-            except Exception:
-                pass  # ponytail: URLs still queued in a broken orchestrator are lost if drain itself fails
+        Returns:
+            list[str]: The assigned barrels that sent a recent heartbeat, in the config's order.
+        """
+        live = self.barrel_beats.live()
+        addresses = []
+        for address in self.assigned():
+            if address in live:
+                addresses.append(address)
+        return addresses
 
-    def Health(self, request, context):
-        """Wellness of the whole backend, from the last heartbeats."""
-        now = time.monotonic()
-        reports = []
-        barrels = len(self.barrel_beats.live())
-        for _, pulse, alive in self.downloaders.members():
-            if alive:
-                reports.append(pulse.report)
-            else:
-                reports.append({"healthy": False, "error": "no heartbeat for %.0f s" % (now - pulse.last)})
-        healthy = any(r["healthy"] for r in reports)
-        return json_format.ParseDict(
-            {"healthy": barrels > 0 and healthy, "barrels": barrels, "downloaders": reports}, struct_pb2.Struct()
-        )
+    def _accept(self, url):
+        """Queue a URL this Gateway never accepted before.
 
-    def RegisterBarrel(self, request, context):
-        """The barrel's heartbeat: the first call registers it, the next ones keep it alive (or bring it back)."""
-        self._register(request.address)
-        return empty_pb2.Empty()
+        The fragment is dropped ("page#a" and "page" are the same page) and only http(s) is accepted.
+
+        Args:
+            url (str): The URL, from a client or found in a page.
+
+        Returns:
+            bool: True if it was queued.
+        """
+        url = urldefrag(url)[0]
+        if urlparse(url).scheme not in ("http", "https"):
+            return False
+        if not self.seen.add(url):
+            return False
+        with self.lock:
+            self.queued_at[url] = time.monotonic()
+        self.urls.put(url)
+        return True
 
     def _call(self, context, method, request):
-        """Try the barrels starting at a random one; if one is unreachable drop it and go on to the next."""
-        addresses = list(self.barrel_beats.live())
+        """Call a method on one usable barrel, starting at a random one and skipping those that do not answer.
+
+        A barrel that does not answer is stopped in barrel_beats until its next heartbeat; its answer time is
+        recorded otherwise.
+
+        Args:
+            context (grpc.ServicerContext): The client's call, aborted if no barrel answers.
+            method (str): Barrel RPC name, e.g. "Search".
+            request (google.protobuf.message.Message): Its request.
+
+        Returns:
+            google.protobuf.message.Message: The barrel's answer.
+
+        Raises:
+            grpc.RpcError: Through context.abort: UNAVAILABLE "no active barrels", or the error a barrel answered.
+        """
+        addresses = self._usable()
         start = random.randrange(len(addresses)) if addresses else 0
         for i in range(len(addresses)):
             address = addresses[(start + i) % len(addresses)]
@@ -115,9 +163,36 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             return result
         context.abort(grpc.StatusCode.UNAVAILABLE, "no active barrels")
 
+    # --- clients ---
+
+    def IndexUrl(self, request, context):
+        """Queue a URL a client asked for.
+
+        Args:
+            request (googol_pb2.UrlRequest): The URL.
+            context (grpc.ServicerContext): The call.
+
+        Returns:
+            googol_pb2.IndexUrlResponse: is_new False if it was invalid or already accepted.
+        """
+        return googol_pb2.IndexUrlResponse(is_new=self._accept(request.url))
+
     def Search(self, request, context):
-        """Pages of 10 results containing all terms, most linked-to first."""
-        terms = request.query.lower().split()
+        """Return one page of results: one word, or several as an exact phrase; most inbound links first.
+
+        The query is split with words(), exactly like the pages were, and counted for the top searches.
+
+        Args:
+            request (googol_pb2.SearchRequest): The query and the page number (from 0).
+            context (grpc.ServicerContext): The call.
+
+        Returns:
+            googol_pb2.SearchResponse: Up to PAGE_SIZE results; none for an empty query or a negative page.
+
+        Raises:
+            grpc.RpcError: UNAVAILABLE "no active barrels" (see _call).
+        """
+        terms = words(request.query)
         if not terms or request.page < 0:
             return googol_pb2.SearchResponse()
         with self.lock:
@@ -127,25 +202,40 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         return googol_pb2.SearchResponse(results=page)
 
     def Inlinks(self, request, context):
+        """Return the indexed pages that link to a URL.
+
+        Args:
+            request (googol_pb2.UrlRequest): The URL.
+            context (grpc.ServicerContext): The call.
+
+        Returns:
+            googol_pb2.InlinksResponse: Their URLs.
+
+        Raises:
+            grpc.RpcError: UNAVAILABLE "no active barrels" (see _call).
+        """
         return self._call(context, "Inlinks", request)
 
-    def IndexUrl(self, request, context):
-        """Client suggestion, handed to a Downloader. is_new is False if it was invalid or already known."""
-        if urlparse(request.url).scheme not in ("http", "https"):
-            return googol_pb2.IndexUrlResponse(is_new=False)
-        healthy = self._healthy()
-        if not healthy:
-            context.abort(grpc.StatusCode.UNAVAILABLE, "no healthy downloaders")
-        added = random.choice(healthy).add_urls([request.url], user=True)  # user level: goes before crawled links
-        return googol_pb2.IndexUrlResponse(is_new=added == 1)
-
     def Stats(self, request, context):
-        addresses = list(self.barrel_beats.live())
+        """Return the statistics.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            context (grpc.ServicerContext): The call.
+
+        Returns:
+            googol_pb2.StatsResponse: The 10 most common searches; per usable barrel its size and average search
+            answer time (deciseconds, the processing time); the searchable pages (largest barrel); and the average
+            time from a URL entering the queue to its page being searchable.
+        """
+        addresses = self._usable()
         with self.lock:
             top = [q for q, _ in self.searches.most_common(10)]
             alive = [(a, self.barrels[a]) for a in addresses]
             avg = {a: info.average_ds() for a, info in alive}
+            avg_index = self.index_seconds / self.indexed if self.indexed else 0.0
         barrels = []
+        pages = 0
         for address, info in alive:
             try:
                 size = info.stub.Size(empty_pb2.Empty(), timeout=self.barrel_timeout).size
@@ -154,5 +244,99 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
                     self.barrel_beats.stop(address)
                 continue
             barrels.append(googol_pb2.BarrelStats(address=address, size=size, avg_ds=round(avg[address], 1)))
-        return googol_pb2.StatsResponse(top_searches=top, barrels=barrels)
+            pages = max(pages, size)
+        return googol_pb2.StatsResponse(
+            top_searches=top, barrels=barrels, indexed_pages=pages, avg_index_seconds=round(avg_index, 2)
+        )
         # ponytail: pull-based; push on change needs client streaming, add if the UI must update live
+
+    def Health(self, request, context):
+        """Return the Gateway's state.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            context (grpc.ServicerContext): The call.
+
+        Returns:
+            google.protobuf.struct_pb2.Struct: {healthy: a usable barrel exists, barrels: how many, queued: URLs
+            waiting}.
+        """
+        barrels = len(self._usable())
+        report = {"healthy": barrels > 0, "barrels": barrels, "queued": self.urls.qsize()}
+        return json_format.ParseDict(report, struct_pb2.Struct())
+
+    # --- barrels ---
+
+    def RegisterBarrel(self, request, context):
+        """Receive a barrel's heartbeat: the first one registers it, the next ones keep it alive (or bring it back).
+
+        Args:
+            request (googol_pb2.RegisterBarrelRequest): The barrel's host:port.
+            context (grpc.ServicerContext): The call.
+
+        Returns:
+            google.protobuf.empty_pb2.Empty: Nothing.
+        """
+        self._register(request.address)
+        return empty_pb2.Empty()
+
+    # --- downloader workers ---
+
+    def NextUrl(self, request, context):
+        """Hand the next URL to a worker, waiting up to next_url_wait seconds for one.
+
+        Waits in slices of DISCONNECT_CHECK seconds and stops as soon as the worker disconnects, so the call's
+        thread ends with it. A URL taken just as the worker disconnected goes back to the queue.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            context (grpc.ServicerContext): The worker's call.
+
+        Returns:
+            googol_pb2.UrlRequest: The URL, or url "" if none came (or the worker is gone).
+        """
+        deadline = time.monotonic() + self.next_url_wait
+        while context.is_active():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                url = self.urls.get(timeout=min(remaining, DISCONNECT_CHECK))
+            except queue.Empty:
+                continue
+            if not context.is_active():
+                # ponytail: it goes to the back of the queue, not to where it was; a deque with put-front if order matters
+                self.urls.put(url)
+                break
+            return googol_pb2.UrlRequest(url=url)
+        return googol_pb2.UrlRequest(url="")
+
+    def AddUrls(self, request, context):
+        """Queue the links a worker found in a page (invalid or already accepted ones are dropped).
+
+        Args:
+            request (googol_pb2.UrlList): The links.
+            context (grpc.ServicerContext): The call.
+
+        Returns:
+            google.protobuf.empty_pb2.Empty: Nothing.
+        """
+        for url in request.urls:
+            self._accept(url)
+        return empty_pb2.Empty()
+
+    def Indexed(self, request, context):
+        """Count the indexing time of a URL whose page a worker just made searchable on every barrel of its pool.
+
+        Args:
+            request (googol_pb2.UrlRequest): The URL (taken from this Gateway's queue).
+            context (grpc.ServicerContext): The call.
+
+        Returns:
+            google.protobuf.empty_pb2.Empty: Nothing.
+        """
+        with self.lock:
+            if request.url in self.queued_at:
+                self.index_seconds += time.monotonic() - self.queued_at.pop(request.url)
+                self.indexed += 1
+        return empty_pb2.Empty()

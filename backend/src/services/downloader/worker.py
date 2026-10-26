@@ -1,0 +1,157 @@
+"""Worker: one Downloader thread that takes URLs from a Gateway, crawls them and delivers the pages.
+
+Layer 3 (wiring). There is no orchestrator: src/downloader.py starts WORKERS of these, each on its own. A worker:
+
+1. asks one of its Gateways for a URL (NextUrl blocks there while the queue is empty: no busy waiting);
+2. downloads and parses it (web), and sends the links it found back to that Gateway (AddUrls);
+3. puts the page in its output buffer and delivers the buffer, oldest first, with the Publisher's reliable
+   multicast. A page leaves the buffer only once EVERY barrel of the pool acked and committed it; then the
+   Gateway it came from is told (Indexed), for the indexing time in its stats.
+
+If a delivery fails (a barrel missing: inconsistent, nothing new searchable), the worker stops sending (Backoff: 1 s,
+2 s, 4 s ... BARREL_WAIT_MAX) but keeps crawling into the buffer; when the buffer is full it stops taking URLs and
+sleeps until the pause is over, then tries the oldest page again. A worker never dies on a URL: any exception is
+printed and the loop goes on.
+"""
+
+import time
+from collections import deque
+
+from google.protobuf import empty_pb2
+
+from services.common.flow.backoff import Backoff
+from services.common.rpc.stubs import Stubs
+from services.common.threads.loop import Loop
+from services.downloader.components.web import fetch, parse
+from stubs.proto import googol_pb2, googol_pb2_grpc
+
+#: Seconds: longest pause between delivery tries while some barrel does not answer.
+BARREL_WAIT_MAX = 30
+#: Seconds to wait after a Gateway did not answer (or after an unexpected error), before going on.
+GATEWAY_RETRY = 1
+
+
+class Worker(Loop):
+    """One crawling thread with its own output buffer.
+
+    Attributes:
+        gateways (Callable[[], list[str]]): The Gateways this Downloader uses right now.
+        gateway_stubs (Stubs): One GatewayStub per Gateway.
+        publisher (Publisher): The reliable multicast, shared by every worker of the Downloader.
+        buffer (collections.deque[tuple[str, dict]]): (Gateway address, page) of the crawled pages not yet committed
+            on every barrel, oldest first.
+        buffer_size (int): Pages the buffer holds before the worker stops taking URLs.
+        fetch_timeout (float): Seconds a web server may take before the link counts as dead.
+        rpc_timeout (float): Seconds for a Gateway call, on top of NextUrl's own wait.
+        next_url_wait (float): Seconds the Gateway holds NextUrl while its queue is empty.
+        backoff (Backoff): The pause of the deliveries (only this thread uses it).
+        turn (int): Which Gateway of the list to ask next.
+    """
+
+    def __init__(self, name, gateways, publisher, buffer_size, fetch_timeout, rpc_timeout, next_url_wait):
+        """Create the thread; start() runs it.
+
+        Args:
+            name (str): Thread name, shown in logs.
+            gateways (Callable[[], list[str]]): The Gateways this Downloader uses right now (host:port).
+            publisher (Publisher): The reliable multicast to the pool.
+            buffer_size (int): Pages the buffer holds before the worker stops taking URLs.
+            fetch_timeout (float): Seconds a web server may take to answer.
+            rpc_timeout (float): Seconds for a Gateway call.
+            next_url_wait (float): Seconds the Gateway holds NextUrl while its queue is empty.
+        """
+        super().__init__(name, self.step)
+        self.gateways = gateways
+        self.gateway_stubs = Stubs(googol_pb2_grpc.GatewayStub)
+        self.publisher = publisher
+        self.buffer = deque()
+        self.buffer_size = buffer_size
+        self.fetch_timeout = fetch_timeout
+        self.rpc_timeout = rpc_timeout
+        self.next_url_wait = next_url_wait
+        self.backoff = Backoff(BARREL_WAIT_MAX)
+        self.turn = 0
+
+    def step(self):
+        """One round: deliver what can be delivered, then crawl one URL, or wait if the buffer is full.
+
+        Returns:
+            bool: Always True: the worker never ends by itself.
+        """
+        try:
+            self._deliver()
+            if len(self.buffer) < self.buffer_size:
+                self._crawl_one()
+            else:
+                self._wait_for_barrels()
+        except Exception as e:  # a bug must not kill the worker; the pause keeps it from spinning
+            print(self.name, "failed:", repr(e))
+            time.sleep(GATEWAY_RETRY)
+        return True
+
+    def _deliver(self):
+        """Deliver the buffered pages in order, unless paused; stop at the first one that fails (and pause)."""
+        if not self.backoff.over():
+            return  # paused: keep crawling into the buffer, send nothing
+        while len(self.buffer) > 0:
+            address, page = self.buffer[0]
+            if not self.publisher.deliver(page):
+                self.backoff.fail()
+                return
+            self.buffer.popleft()
+            self.backoff.ok()
+            self._report_indexed(address, page["url"])
+
+    def _report_indexed(self, address, url):
+        """Tell the Gateway a URL came from that its page is searchable now (for its indexing time).
+
+        Args:
+            address (str): host:port of that Gateway.
+            url (str): The URL.
+        """
+        try:
+            self.gateway_stubs.get(address).Indexed(googol_pb2.UrlRequest(url=url), timeout=self.rpc_timeout)
+        except Exception as e:  # only a statistic is lost
+            print(self.name, "could not report", url, "indexed:", repr(e))
+
+    def _wait_for_barrels(self):
+        """Buffer full: take no more URLs and sleep until the pause is over (then the oldest page is tried again)."""
+        remaining = self.backoff.retry_at - time.monotonic()
+        if remaining > 0:
+            time.sleep(remaining)
+
+    def _crawl_one(self):
+        """Take one URL from the next Gateway, crawl it, send its links back and buffer the page.
+
+        A Gateway that does not answer costs GATEWAY_RETRY seconds and the next one is asked next time; a dead link
+        or bad HTML is skipped.
+        """
+        addresses = self.gateways()
+        if not addresses:
+            time.sleep(GATEWAY_RETRY)
+            return
+        address = addresses[self.turn % len(addresses)]
+        self.turn += 1
+        stub = self.gateway_stubs.get(address)
+        try:
+            url = stub.NextUrl(empty_pb2.Empty(), timeout=self.next_url_wait + self.rpc_timeout).url
+        except Exception as e:  # down, restarting or at its call limit: try the next one after a short wait
+            print(self.name, "gateway", address, "failed:", repr(e))
+            time.sleep(GATEWAY_RETRY)
+            return
+        if url == "":
+            return  # the queue stayed empty for next_url_wait seconds: ask again
+        try:
+            html = fetch(url, self.fetch_timeout)
+            if html is None:
+                return
+            page = parse(url, html)
+        except Exception as e:  # dead link, bad HTML...: skip it
+            print("skip", url, e)
+            return
+        try:
+            stub.AddUrls(googol_pb2.UrlList(urls=page["links"]), timeout=self.rpc_timeout)
+        except Exception as e:
+            # ponytail: the links of this page are lost if its Gateway fails right now; retry AddUrls if that matters
+            print(self.name, "links of", url, "lost:", repr(e))
+        self.buffer.append((address, page))

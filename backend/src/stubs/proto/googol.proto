@@ -5,8 +5,8 @@ package googol;
 import "google/protobuf/empty.proto";
 import "google/protobuf/struct.proto";
 
-// Clients talk to the Gateway; the Gateway and the Downloaders talk to the Barrels.
-// Regenerate the Python code (from backend/) with src/stubs/proto/generate.sh after editing this file.
+// Clients talk to the Gateway; the Gateway and the Downloaders talk to the Barrels; the Downloaders take their
+// work from the Gateway. Regenerate the Python code (from backend/) with src/stubs/proto/generate.sh after editing.
 
 service Gateway {
     rpc IndexUrl (UrlRequest) returns (IndexUrlResponse);
@@ -15,13 +15,20 @@ service Gateway {
     rpc Stats (google.protobuf.Empty) returns (StatsResponse);
     rpc Health (google.protobuf.Empty) returns (google.protobuf.Struct);
     rpc RegisterBarrel (RegisterBarrelRequest) returns (google.protobuf.Empty);  // also the barrel's heartbeat: call it every few seconds
+    // Downloader workers: NextUrl blocks while the queue is empty and answers url "" when its wait runs out.
+    rpc NextUrl (google.protobuf.Empty) returns (UrlRequest);
+    rpc AddUrls (UrlList) returns (google.protobuf.Empty);  // links found in a page; known or invalid ones are dropped
+    rpc Indexed (UrlRequest) returns (google.protobuf.Empty);  // a URL taken from this Gateway is now searchable (for the stats)
 }
 
 service Barrel {
-    rpc Search (BarrelSearchRequest) returns (SearchResponse);
+    rpc Search (BarrelSearchRequest) returns (SearchResponse);  // committed pages only
     rpc Inlinks (UrlRequest) returns (InlinksResponse);
     rpc Size (google.protobuf.Empty) returns (SizeResponse);
+    // Reliable multicast, two steps: IndexPage stores the page as pending (not searchable) and its answer is the ACK;
+    // once EVERY barrel acked, the worker sends Commit and the page becomes searchable. Both are safe to repeat.
     rpc IndexPage (Page) returns (google.protobuf.Empty);
+    rpc Commit (UrlRequest) returns (google.protobuf.Empty);  // NOT_FOUND if the page is neither pending nor committed
 }
 
 message UrlRequest {
@@ -37,7 +44,8 @@ message SearchRequest {
     int32 page = 2;
 }
 
-// Terms are already lower-cased; the Barrel returns pages with ALL of them, most inbound links first.
+// Terms are already lower-cased words, in query order. One term: pages with that word; several: pages with them as an
+// exact phrase (side by side, in order). Most inbound links first.
 message BarrelSearchRequest {
     repeated string terms = 1;
 }
@@ -60,13 +68,18 @@ message SizeResponse {
     int64 size = 1;
 }
 
-// A crawled page; words = unique lower-case words, links = outgoing http(s) links to OTHER pages.
+// A crawled page; words = its lower-case words in order (repeats included, for phrase searches),
+// links = outgoing http(s) links to OTHER pages.
 message Page {
     string url = 1;
     string title = 2;
     string snippet = 3;
     repeated string words = 4;
     repeated string links = 5;
+}
+
+message UrlList {
+    repeated string urls = 1;
 }
 
 message RegisterBarrelRequest {
@@ -81,5 +94,7 @@ message BarrelStats {
 
 message StatsResponse {
     repeated string top_searches = 1;
-    repeated BarrelStats barrels = 2;
+    repeated BarrelStats barrels = 2;  // avg_ds: the processing time of searches
+    int64 indexed_pages = 3;  // searchable pages (the largest barrel)
+    double avg_index_seconds = 4;  // average time from a URL entering the queue to its page being searchable
 }

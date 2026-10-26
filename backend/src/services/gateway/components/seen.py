@@ -1,17 +1,33 @@
-"""Seen: the URLs already accepted, shared by every Downloader."""
+"""Seen: the URLs a Gateway already accepted, so none is crawled twice.
+
+Layer 2 (gateway component).
+"""
 
 import threading
 
 
 class Seen:
-    """Thread-safe set of URLs already accepted, shared by all Downloaders so no URL is crawled twice."""
+    """Thread-safe set of every URL ever queued by this Gateway.
+
+    Attributes:
+        lock (threading.Lock): Guards urls.
+        urls (set[str]): The URLs.
+    """
 
     def __init__(self):
+        """Start empty."""
         self.lock = threading.Lock()
         self.urls = set()  # ponytail: unbounded in-memory dedupe, a Bloom filter if the crawl gets huge
 
     def add(self, url):
-        """True if the URL was not there yet."""
+        """Remember a URL, unless it is already there.
+
+        Args:
+            url (str): The URL, already normalised (no fragment).
+
+        Returns:
+            bool: True if it was new (and is now remembered).
+        """
         with self.lock:
             if url in self.urls:
                 return False

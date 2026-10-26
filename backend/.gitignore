@@ -5,4 +5,7 @@ venv/
 *.pyo
 __pycache__/
 
+# the Barrels' index files (BARREL_DATA in googol.properties)
+data/
+
 

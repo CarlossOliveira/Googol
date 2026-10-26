@@ -1,51 +1,58 @@
-"""Starts the Googol backend: N downloader orchestrators plus the gRPC Gateway, all in this process.
+"""Entry point of a Gateway: the gRPC entry point for clients and the URL queue of the Downloaders.
 
-Run from backend/:  python src/crawler.py   (config comes from backend/.env)
+Run from backend/:  python src/gateway.py host:port   (config comes from backend/googol.properties)
+host:port is where the others reach it (it listens on that port on every interface) and how the config names it:
+<host:port>.barrels picks the barrels it searches (without it, every one).
+
+Threads: a new one for each call, ended when the call ends (answered, or its caller disconnected), at most
+GATEWAY_MAX_THREADS at once. A call beyond that is refused at once with RESOURCE_EXHAUSTED, and the clients and
+workers go on to their next Gateway. Each worker waiting in NextUrl holds one, so the cap must be well above the
+number of workers or clients are refused.
 """
 
-import os
-from concurrent import futures
+import sys
 from pathlib import Path
 
 import grpc
 
-from services.downloader.downloader import Downloader
-from services.downloader.components.seen import Seen
+from services.common.config.config import Config
+from services.common.config.resources import Resources
+from services.common.threads.thread_per_task import ThreadPerTask
 from services.gateway.gateway import Gateway
 from stubs.proto import googol_pb2_grpc
 
+#: The configuration, re-read when googol.properties changes.
+config = Config(Path(__file__).parent.parent / "googol.properties")
+#: Instances, pools and assignments of config.
+resources = Resources(config)
+#: This Gateway's host:port, set from the command line.
+me = ""
 
-def load_env(path):
-    """KEY=value lines; real environment variables win over the file."""
-    for line in path.read_text().splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            key, _, value = line.partition("=")
-            os.environ.setdefault(key.strip(), value.strip())
+
+def barrels():
+    """Return the barrels this Gateway searches right now (re-read from the config when it changes).
+
+    Returns:
+        list[str]: host:port of ``<me>.barrels``, or of every barrel.
+    """
+    return resources.of(me, "barrels")
 
 
 if __name__ == "__main__":
-    load_env(Path(__file__).parent.parent / ".env")
-    barrels = [b.strip() for b in os.environ["BARRELS"].split(",") if b.strip()]
-    seen = Seen()  # shared by every orchestrator: a URL is crawled once, whichever orchestrator finds it first
-    interval = float(os.environ["HEARTBEAT_INTERVAL"])
-    gateway = Gateway(barrels, interval, float(os.environ["BARREL_TIMEOUT"]))
-    for _ in range(int(os.environ["ORCHESTRATORS"])):  # each one announces itself to the Gateway by heartbeat
-        Downloader(
-            barrels,
-            int(os.environ["MIN_WORKERS"]),
-            int(os.environ["MAX_WORKERS"]),
-            float(os.environ["STUCK_AFTER"]),
-            seen,
-            float(os.environ["BARREL_TIMEOUT"]),
-            float(os.environ["FETCH_TIMEOUT"]),
-            gateway.heartbeat,
-            interval,
-        )
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
+    if len(sys.argv) != 2:
+        print("usage: python src/gateway.py host:port")
+        sys.exit(1)
+    me = sys.argv[1]
+    gateway = Gateway(
+        barrels,
+        float(config.get("HEARTBEAT_INTERVAL")),
+        float(config.get("BARREL_TIMEOUT")),
+        float(config.get("NEXT_URL_WAIT")),
+    )
+    limit = int(config.get("GATEWAY_MAX_THREADS"))
+    server = grpc.server(ThreadPerTask(limit), maximum_concurrent_rpcs=limit)
     googol_pb2_grpc.add_GatewayServicer_to_server(gateway, server)
-    address = os.environ["GATEWAY_HOST"] + ":" + os.environ["GATEWAY_PORT"]
-    server.add_insecure_port(address)
+    server.add_insecure_port("[::]:" + me.rpartition(":")[2])
     server.start()
-    print("Gateway at", address)
+    print("Gateway at", me)
     server.wait_for_termination()

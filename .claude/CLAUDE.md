@@ -6,109 +6,200 @@ Guia para agentes e sessões futuras. Para instalação e execução ver [README
 
 **Googol**: motor de pesquisa de páginas Web (Sistemas Distribuídos 2026/27, Meta 1). Crawler + índice invertido + pesquisa ordenada pelo número de ligações recebidas por cada página. Comunicação entre componentes por **RPC** (gRPC, contrato em `backend/src/stubs/proto/googol.proto`, à semelhança do tutorial `python/search` das aulas), com redundância e failover.
 
-Estado: **Gateway** e **Downloaders** feitos. **Faltam**: Index Storage Barrels (com reliable multicast), cliente gRPC, stop words distribuídas (só grupos de 3), relatório (~1200 palavras) e o ZIP de entrega. A Meta 2 (Web em HTML/Spring + API REST externa) virá depois e vai usar a API gRPC do Gateway.
+Estado: **Gateway**, **Downloaders** (só workers), **Index Storage Barrels** (ZODB + reliable multicast com ACK de todos) e **cliente** (menu de texto) feitos. **Faltam**: stop words distribuídas (só grupos de 3), relatório (~1200 palavras) e o ZIP de entrega. A Meta 2 (Web em HTML/Spring + API REST externa) virá depois e vai usar a API gRPC da Gateway.
+
+## Princípios de desenho (obrigatórios em todo o código novo)
+
+1. **Tudo é distribuído e multi-instância.** De qualquer componente (Gateway, Downloader, Barrel, cliente) podem existir várias instâncias, em processos ou máquinas diferentes. Juntar mais uma tem de ser trivial: basta acrescentar a localização (`host:port`) da nova instância ao ficheiro de configuração, **com o sistema a correr**, e quem a usa passa a usá-la sem ser reiniciado (a configuração é relida em *runtime*). Não é preciso a instância anunciar-se sozinha, nem mexer nas outras. Nada pode assumir "só existe um" nem partilhar memória entre instâncias: o que é partilhado passa por RPC.
+2. **Qualquer peça pode falhar a qualquer momento, e o sistema degrada com o menor impacto possível.** Tem de funcionar (ou esperar e recuperar sozinho) em todos os estados intermédios, incluindo **zero instâncias** de um componente (por exemplo, zero Barrels: as pesquisas falham com erro claro, os workers pausam sem perder páginas, e tudo retoma quando um Barrel volta). Nenhuma falha pode perder dados aceites nem bloquear o resto; o que fica a meio é repetido (*at-least-once*) e quem recebe ignora repetidos (idempotência). Ao desenhar cada operação, perguntar: "e se o outro lado morrer agora, antes ou depois disto?".
+
+Exceção deliberada ao princípio 2 (decisão do autor): **consistência antes de disponibilidade na indexação**. Uma página só é pesquisável com o ACK de **todos** os Barrels do pool do Downloader; com um deles em baixo a indexação desse Downloader pára (as pesquisas não). Retirá-lo do pool deixa-a continuar. Os Barrels fora do pool **não** recebem essas páginas enquanto não houver auto-recuperação (ver "Feature opcional futura"); a intenção do autor é que os pools sejam réplicas que convergem, não partições.
 
 ## Stack e requisitos
 
 - Python 3.14 (venv em `backend/.venv`, ignorado pelo git).
-- `grpcio` + `grpcio-tools` (RPC; `protobuf` vem como dependência), `beautifulsoup4` (parsing de HTML, equivalente ao jsoup do enunciado). Download do HTML com `urllib` da biblioteca padrão. Ver [backend/requirements.txt](../backend/requirements.txt).
-- O venv tem os scripts `pip` com um caminho antigo: usar `backend/.venv/bin/python -m pip ...`.
+- `grpcio` + `grpcio-tools` (RPC; `protobuf` vem como dependência), `beautifulsoup4` (parsing de HTML, equivalente ao jsoup do enunciado), `ZODB` (o índice persistente dos Barrels, com `BTrees`/`transaction`/`persistent`). Download do HTML com `urllib` da biblioteca padrão. Ver [backend/requirements.txt](../backend/requirements.txt).
+- O venv tem os scripts `pip` com um caminho antigo: usar `backend/.venv/bin/python -m pip ...`. O `ruff` não está no venv do projeto.
 - Todo o código, nomes e comentários em inglês; documentação em português.
 
 ## Estrutura
 
 ```text
 backend/
-  src/crawler.py               único ponto de entrada: lê o .env, cria Downloaders + Gateway, serve o Gateway por gRPC
-  .env / .env.example          configuração (.env é ignorado pelo git; .env.example é o modelo)
+  googol.properties            configuração de tudo, versionada e já funcional (relida em runtime, ver "Configuração")
+  data/                        índices ZODB dos Barrels (criada em execução, no .gitignore)
+  mkdocs.yml                   site da documentação (MkDocs + Material + mkdocstrings), ver "Documentação"
+  docs/                        build.sh, deps.py, api_pages.py, requirements.txt e as páginas à mão (pages/); _build, _diagrams e pages/api são gerados
+  src/gateway.py               python src/gateway.py host:port: uma Gateway (servidor gRPC com ThreadPerTask: uma thread por chamada, até GATEWAY_MAX_THREADS)
+  src/downloader.py            python src/downloader.py host:port: WORKERS threads Worker, um Publisher partilhado (não escuta: o host:port só o identifica)
+  src/barrel.py                python src/barrel.py host:port: UM Barrel (índice em data/barrel-<host>-<port>.fs)
+  src/client.py                python src/client.py [host:port]: o cliente (menu de texto; CALL_TIMEOUT = 30 s por chamada)
   src/stubs/proto/googol.proto             contrato gRPC (serviços Gateway e Barrel); googol_pb2*.py são gerados por generate.sh e ignorados pelo git (src/stubs/proto/.gitignore)
-  src/services/gateway/gateway.py          Gateway (servicer gRPC)
   src/services/common/                     CAMADA 1, componentes genéricos (não sabem o que é um URL ou um Barrel), uma classe por ficheiro, uma pasta por tema:
-    flow/                                    level_queue.py (LevelQueue: fila thread-safe por níveis), backoff.py (Backoff: pausa exponencial)
-    threads/                                 loop.py (Loop: a thread daemon de todo o backend), periodic.py (Periodic: Loop que corre uma função de X em X s),
-                                             worker_pool.py (WorkerPool: pool elástica + recuperação), pool_worker.py (PoolWorker: a thread, process() por implementar)
-    heartbeat/                               beat.py (Beat: quem envia), pulse.py (Pulse: último heartbeat), registry.py (Registry: Pulse de cada emissor, quem está vivo)
-  src/services/downloader/components/      CAMADA 2: seen.py (Seen), url_queue.py (UrlQueue: LevelQueue que fala em URLs), publisher.py (Publisher: envia páginas aos Barrels),
-                                             web.py (fetch/parse, sem threads nem gRPC), crawl_worker.py (CrawlWorker: PoolWorker, o que se faz a um URL)
-  src/services/gateway/components/         CAMADA 2: barrel_info.py (BarrelInfo: stub + tempos de resposta; quem está vivo é do Registry)
-  src/services/downloader/downloader.py    CAMADA 3: Downloader (a orquestradora: liga fila, pool, backoff e publisher; política de crawl), NÃO exposto por gRPC
-  src/services/gateway/gateway.py          CAMADA 3: Gateway (liga dois Registry, os Barrels e o failover)
+    config/                                  config.py (Config: lê o .properties, relê-o quando a data de modificação muda; get, get_list, has),
+                                             resources.py (Resources: instâncias por host:port, pools e atribuições; of(address, kind), every(kind))
+    rpc/                                     stubs.py (Stubs: um stub gRPC por endereço, criado no primeiro uso; recebe a classe do stub)
+    text/                                    words.py (words(text): palavras em minúsculas, por ordem, regex \w+; usada nas páginas E nas pesquisas)
+    flow/                                    backoff.py (Backoff: pausa exponencial 1, 2, 4… s até um máximo)
+    threads/                                 loop.py (Loop: a thread daemon de todo o backend; uma exceção no passo termina-a), periodic.py (Periodic: Loop que corre uma função de X em X s),
+                                             thread_per_task.py (ThreadPerTask: executor com uma thread nova por tarefa, no máximo N ao mesmo tempo)
+    heartbeat/                               pulse.py (Pulse: último heartbeat), registry.py (Registry: Pulse de cada emissor, quem está vivo)
+  src/services/gateway/components/         CAMADA 2: barrel_info.py (BarrelInfo: stub + tempos de resposta), seen.py (Seen: URLs já aceites)
+  src/services/downloader/components/      CAMADA 2: publisher.py (Publisher: reliable multicast de uma página), web.py (fetch/parse, sem threads nem gRPC)
+  src/services/client/components/          CAMADA 2: gateway_client.py (GatewayClient: chama a primeira Gateway que responde, 3 voltas com pausas)
+  src/services/barrel/components/          CAMADA 2: index.py (Index: o índice em ZODB, com as páginas pendentes)
+  src/services/gateway/gateway.py          CAMADA 3: Gateway (servicer gRPC: pesquisa + failover dos Barrels, fila única de URLs)
+  src/services/downloader/worker.py        CAMADA 3: Worker (uma thread: pede URL, descarrega, buffer, entrega)
+  src/services/barrel/barrel.py            CAMADA 3: Barrel (servicer gRPC: liga Index e o heartbeat)
+  src/services/client/client.py            CAMADA 3: Client (o menu: indexar, pesquisar com páginas, stats, ligações; texto em português)
 docs/                          enunciado
 ```
 
-Não há `__init__.py`: `services`, `stubs` e as pastas dentro deles são *namespace packages* e `src/` é a raiz dos imports (`from services.gateway.gateway import Gateway`): arranca-se com `python src/crawler.py` a partir de `backend/` (o Python põe `src/` no `sys.path`; o `.env` fica em `backend/`).
+Não há `__init__.py`: `services`, `stubs` e as pastas dentro deles são *namespace packages* e `src/` é a raiz dos imports (`from services.gateway.gateway import Gateway`): arranca-se com `python src/<gateway|downloader|barrel>.py` a partir de `backend/` (o Python põe `src/` no `sys.path`; o `googol.properties` fica em `backend/`).
 
 ## Arquitetura
 
-Um só processo (`src/crawler.py`) com tudo o que é lógica própria. Os Barrels são processos externos, falados por gRPC.
+Quatro tipos de processo (`gateway`, `downloader`, `barrel`, `client`), quantas instâncias se quiser de cada, todos falados por gRPC:
 
 ```text
-Cliente --gRPC--> Gateway --gRPC--> Barrels (réplicas do índice)
-                    |                 ^
-                    | objeto Python   | gRPC IndexPage
-                    v                 |
-              Downloaders (N orquestradoras, cada uma com workers) --> Web
+Cliente --gRPC--> Gateway (fila única de URLs + Seen, em RAM) --gRPC Search--> um Barrel
+                    ^
+                    | NextUrl (bloqueante), AddUrls
+              Downloaders (WORKERS threads, sem orquestrador) --IndexPage → ACK, depois Commit--> TODOS os Barrels
 ```
 
-- **Gateway** ([gateway.py](../backend/src/services/gateway/gateway.py)): única porta de entrada dos clientes, sem dados próprios. API gRPC: `Search(query, page)` (10 por página), `Inlinks(url)`, `IndexUrl(url)`, `Stats()`, `Health()` (devolve um `Struct`), `RegisterBarrel(address)`. Erros por `context.abort` (`UNAVAILABLE` com `no active barrels`).
-  - Escolhe um Barrel começando num aleatório; se der `UNAVAILABLE`/`DEADLINE_EXCEEDED` (timeout de 5 s) retira-o da lista e tenta o seguinte; sem Barrels, `RuntimeError("no active barrels")`. Um Barrel retirado só volta com `register_barrel`.
-  - Recolhe estatísticas: 10 pesquisas mais comuns, Barrels ativos com tamanho do índice e tempo médio de resposta em décimas de segundo.
-  - **Heartbeats, não polling:** cada orquestradora chama `gateway.heartbeat(self, self.health())` a cada `HEARTBEAT_INTERVAL` s a partir do seu próprio ciclo (se morre ou bloqueia, fica em silêncio); o Gateway regista-as ao receber o primeiro (não recebe a lista no construtor, por isso o `Gateway` é criado antes dos `Downloader`) e dá uma por morta após 3 intervalos sem heartbeat (`silence_limit`) ou se reporta `healthy: False`. Os Barrels fazem o mesmo chamando `RegisterBarrel` (quem ainda não tiver enviado ao fim de 3 intervalos deixa de ser usado, também os de `BARRELS`). Uma thread `failover` só move filas: `index_url` só encaminha para as saudáveis e a fila de uma não saudável/silenciosa é movida para as outras (`drain()` → `requeue()`, que mantém o nível e ignora o dedupe, porque esses URLs já estão no `Seen`).
-- **Downloader** ([downloader.py](../backend/src/services/downloader/downloader.py)): **um objeto = uma orquestradora**; N orquestradoras = N objetos (`ORCHESTRATORS`).
-  - **Duas filas** por orquestradora, embrulhadas numa `UrlQueue` (`urls`, [url_queue.py](../backend/src/services/downloader/components/url_queue.py)), que por sua vez embrulha a `LevelQueue` genérica ([level_queue.py](../backend/src/services/common/flow/level_queue.py)) thread-safe (`put`/`get`/`drain`/`len`, quem a usa não toma lock nenhum; por dentro são `deque`s e usa a `Condition` `cond` do Downloader, que é re-entrante): a dos pedidos por utilizadores (`index_url` → `add_urls(..., user=True)`) é sempre esvaziada antes da dos links encontrados nas páginas; cada uma por ordem de chegada. A orquestradora espera por "worker livre **e** URL disponível" e tira o URL no mesmo lock (partilhar a `cond` é o que o torna atómico). `drain()`/`requeue()` trocam pares `(url, pedido_por_utilizador)`. Todas as orquestradoras partilham um `Seen` (criado no `crawler.py`) para um URL ser rastreado uma só vez; `#fragmento` é ignorado.
-  - A thread orquestradora (um `Loop` cujo passo é `_dispatch`) é dona da fila de URLs (`urls`) e entrega cada URL a um worker do `WorkerPool` (`pool.submit`), e só tira o URL da fila quando já há um worker disponível (senão um pedido do utilizador ficava atrás de um URL já retido). O `WorkerPool` mantém pelo menos `MIN_WORKERS` workers, cria mais até `MAX_WORKERS` quando há URLs à espera e todos estão ocupados, e os workers acima do mínimo terminam após 5 s parados (`idle_timeout`). O Downloader só liga peças: `urls` (`UrlQueue`), `pool` (`WorkerPool` com `CrawlWorker`s: `workers`, `attempts`, `live`, `idle`; `recover()` devolve os URLs de workers mortos), `backoff` (`Backoff`: `wait`, `retry_at`, o recuo dos Barrels), `publisher` (`Publisher`: um stub por Barrel, `publish(page)`) e `beat` (`Beat.send_if_due`); `pool` e `backoff` são protegidos pela `Condition` `cond`; `idle` conta workers livres e ainda não prometidos a um URL.
-  - O worker faz `fetch` → `parse` (BeautifulSoup) → `_publish` aos Barrels (`index_page`) → `add_urls` com os links encontrados, que voltam à fila da sua orquestradora (crawl recursivo). Auto-ligações (`#âncora`, link para a própria página) são descartadas em `parse`: só contam ligações vindas de *outras* páginas. Link morto: ignora. Nenhum Barrel aceita a página (inalcançável **ou a responder com erro**): ver "Falhas dos Barrels" abaixo.
-  - **Falhas dos Barrels não são falhas do worker:** qualquer exceção ao falar com um Barrel (`_publish` apanha `Exception`) conta só como "não entregue". Se nenhum aceitar, o URL volta à frente da sua fila **sem contar tentativa**, o worker fica livre logo (não dorme) e a orquestradora pausa o despacho com recuo exponencial (`barrels_wait`: 1, 2, 4… até `BARREL_WAIT_MAX` = 30 s); acabada a pausa envia **um só** URL de teste (só quando todos os workers estão livres) e a primeira página aceite por um Barrel termina a pausa. Evita matar workers, perder URLs e voltar a descarregar páginas do site em ciclo. Enquanto está em pausa o Downloader continua `healthy`; `health()["barrels_wait"] > 0` indica-o.
-  - **Recuperação de workers:** a orquestradora guarda em `current` o URL que cada worker está a processar. Se um worker morrer ou falhar (uma exceção inesperada termina a thread), a orquestradora nota-o em até `CHECK_EVERY` s (acorda de 1 em 1 s), devolve o URL à frente da fila de onde veio (`put(..., front=True)`, mantendo a prioridade) e repõe workers até `MIN_WORKERS`. Um URL que mata o worker `MAX_ATTEMPTS` (3) vezes é largado (`attempts`). Link morto e HTML inválido não são falhas: são ignorados (`skip`).
-  - `health()` devolve o estado da orquestradora e de cada worker (`idle`/`busy`/`stuck`/`dead`). Não saudável se a orquestradora morreu, há um worker morto (só até ser recuperado) ou todos os workers estão presos já no `MAX_WORKERS`.
-- **Contrato dos Barrels** (ainda por implementar, é o que Gateway e Downloader chamam):
-  - `search(terms: list[str]) -> list[dict]`: `{url, title, snippet}`, já ordenado por ligações recebidas (desc), todos os termos presentes.
-  - `inlinks(url) -> list[str]`, `size() -> int`.
-  - `index_page(page: dict)`: `{url, title, snippet, words, links}` (`words` = palavras únicas em minúsculas).
+- **Gateway** ([gateway.py](../backend/src/services/gateway/gateway.py)): porta de entrada dos clientes e fila de trabalho dos workers. API gRPC: `IndexUrl`, `Search(query, page)` (10 por página), `Inlinks`, `Stats`, `Health` (`Struct` `{healthy, barrels, queued}`), `RegisterBarrel`, `NextUrl`, `AddUrls`, `Indexed`. Erros por `context.abort` (`UNAVAILABLE` com `no active barrels`).
+  - **Fila única** (`queue.Queue`, só em memória, decisão do autor: perde-se num reinício) e `Seen`. `IndexUrl` e `AddUrls` passam por `_accept`: tira o `#fragmento`, só `http`/`https`, `Seen.add` e só então `put`. Pedidos de clientes e links encontrados vão para a mesma fila, por ordem de chegada. A `queue.Queue` entrega cada URL a um só worker (atómico e isolado).
+  - **`NextUrl` bloqueia** em `queue.get` (sem espera ativa) em fatias de `DISCONNECT_CHECK` (1 s), até `NEXT_URL_WAIT`, e devolve `""` quando expira, para o worker voltar a pedir. A cada fatia verifica `context.is_active()`: se o worker se desligou, termina (e a thread com ele). Um URL tirado no instante em que o worker se desligou volta à fila (ao fim, `# ponytail:`).
+  - **Uma thread por chamada, com limite** (pedido do autor): `src/gateway.py` dá ao `grpc.server` um `ThreadPerTask(GATEWAY_MAX_THREADS)` ([thread_per_task.py](../backend/src/services/common/threads/thread_per_task.py)), um `futures.Executor` que arranca uma thread nova em cada `submit` e a deixa terminar com a chamada (nenhuma fica parada entre chamadas, ao contrário do `ThreadPoolExecutor`), e `maximum_concurrent_rpcs=GATEWAY_MAX_THREADS`, para o gRPC recusar logo as chamadas a mais com `RESOURCE_EXHAUSTED` em vez de as pôr em espera. O gRPC Python não expõe ligações HTTP/2: a unidade é a chamada. Cada worker à espera em `NextUrl` ocupa uma thread, por isso o limite tem de ficar bem acima do número de workers. `RESOURCE_EXHAUSTED` está no `DOWN` do `GatewayClient` (passa à Gateway seguinte); os workers já passam à seguinte em qualquer erro.
+  - **Pesquisa:** a query é partida com `words()` (igual às páginas). Uma palavra = páginas com ela; várias = **expressão exata** (decisão do autor), verificada no Barrel.
+  - **Estatísticas** (`Stats`): top 10 pesquisas; por Barrel, tamanho e `avg_ds` (tempo médio de resposta às pesquisas = "tempo de processamento", décimas de segundo); `indexed_pages` (o maior Barrel); `avg_index_seconds` ("tempo de indexação": do URL entrar na fila até ficar pesquisável). Para este último, `_accept` guarda `queued_at[url]` e o worker chama `Indexed(url)` na Gateway de onde o URL veio depois do commit em todos.
+  - Pesquisas: escolhe um Barrel começando num aleatório; `UNAVAILABLE`/`DEADLINE_EXCEEDED` retira-o (até ao próximo heartbeat) e tenta o seguinte; um erro do Barrel é devolvido ao cliente. Estatísticas: 10 pesquisas mais comuns, Barrels ativos com tamanho do índice e tempo médio de resposta em décimas de segundo.
+  - Barrels: só usa os que lhe estão atribuídos (`barrels()`, relido a cada pesquisa) **e** enviaram heartbeat recente (`_usable`); os atribuídos no arranque têm 3 intervalos de tolerância; 3 intervalos sem heartbeat = deixam de ser usados.
+- **Downloader** ([worker.py](../backend/src/services/downloader/worker.py)): um processo com `WORKERS` threads `Worker` independentes, **sem orquestrador**. Cada passo (`step`):
+  1. `_deliver`: se não está em pausa, entrega o buffer por ordem com `Publisher.deliver`; a primeira que falha põe o `Backoff` em pausa (1, 2, 4… até `BARREL_WAIT_MAX` = 30 s) e pára o envio.
+  2. Se o buffer tem lugar (`BUFFER_SIZE`), `_crawl_one`: `NextUrl` a uma das suas Gateways (roda pela lista; falha = espera 1 s e passa à seguinte), `fetch` → `parse` → `AddUrls` dos links à mesma Gateway → `(gateway, página)` para o buffer. Depois de entregue, `Indexed` a essa Gateway.
+  - `parse` ([web.py](../backend/src/services/downloader/components/web.py)) envia em `words` o texto **todo, por ordem, com repetições** (até `MAX_WORDS` = 20 000, para ficar longe dos 4 MB do gRPC), não as palavras únicas: é o que permite a expressão exata.
+  3. Buffer cheio: `_wait_for_barrels` dorme até ao fim da pausa (não pede URLs).
+  - Um worker nunca morre: `step` apanha qualquer exceção, regista-a e dorme 1 s. Link morto/HTML inválido: ignorado.
+  - **Reliable multicast** ([publisher.py](../backend/src/services/downloader/components/publisher.py)): `deliver(page)` envia `IndexPage` a **todos** os Barrels do pool do Downloader (relido a cada chamada); se todos responderem (ACK), envia `Commit` a todos. `True` só se tudo correu bem; senão o estado é inconsistente e a página fica no buffer. Repetir é seguro (os dois passos são idempotentes). Lista vazia = `False` (nunca se "entrega" a ninguém).
+- **Cliente** ([client.py](../backend/src/services/client/client.py)): menu com 1 indexar URL, 2 pesquisar (páginas de 10, `s` seguinte / `a` anterior), 3 estatísticas, 4 ligações para um URL, 0 sair. O `GatewayClient` tenta as Gateways do cliente por ordem; `UNAVAILABLE`/`DEADLINE_EXCEEDED` (Gateway em baixo ou sem Barrels) passa à seguinte, 3 voltas com pausas de 1 s e 2 s, depois mostra o erro; outros erros mostram-se logo. Um `IndexUrl` repetido depois de uma falha devolve `is_new = False` (o URL já entrou).
+- **Barrel** ([barrel.py](../backend/src/services/barrel/barrel.py)): um processo por réplica. RPCs: `Search(terms)` (só páginas com commit; uma palavra, ou várias como expressão exata; ordenado por ligações recebidas desc, empates por URL), `Inlinks`, `Size`, `IndexPage` (passo 1), `Commit` (passo 2, `NOT_FOUND` se o Barrel nunca recebeu a página: o worker reenvia tudo depois).
+  - **Index** ([index.py](../backend/src/services/barrel/components/index.py)): ZODB (`FileStorage`) com `OOBTree`s na raiz: `pending` (url → tuplo, com ACK mas sem commit, não pesquisável), `docs` (url → tuplo `(title, snippet, words, links)`, tudo o que é preciso para reenviar a página), `index` (palavra → `OOTreeSet` de urls), `inlinks` (url → `OOTreeSet` de quem liga). `add_pending` (passo 1) e `commit` (passo 2: move de `pending` para o índice; o índice invertido recebe `set(words)`, `docs` guarda as `words` por ordem), cada um numa **só transação** (`tm.commit()`, `abort()` em erro). Valores são tuplos (substituídos, nunca alterados: o ZODB não deteta mudanças dentro de objetos não persistentes). **Uma só ligação atrás de um lock** (sem `ConflictError`) e um `TransactionManager` explícito (o por omissão é por thread e o gRPC usa várias). `pack()` no arranque.
+  - **Expressão exata:** `search` interseta os conjuntos de cada palavra (`intersection` do BTrees) e, com mais de uma palavra, só fica com as páginas cujas `words` (em `docs`) têm a sequência seguida (`_has_phrase`).
+  - **O URL é a identidade da página** (cada URL é descarregado uma vez): os passos ignoram um URL que já existe, por isso são idempotentes e a ordem não importa. Não há números de sequência.
+  - **Heartbeat:** `RegisterBarrel` a cada uma das suas Gateways (`<host:port>.gateways`, ou todas), no arranque e a cada `HEARTBEAT_INTERVAL` s. As tarefas periódicas apanham `Exception` (uma exceção num `Loop` mata a thread).
+  - `IndexPage`/`Commit` com URL inválido são aceites e descartados (um erro faria o worker repeti-lo para sempre).
+
+## Docstrings (obrigatório em todo o código, incluindo o novo)
+
+Padrão **Google** completo, verificado pelo ruff (regras `D`, `convention = "google"` em `backend/ruff.toml`): o CI
+falha se faltar uma docstring pública ou um argumento por documentar. O ruff não verifica os privados (`_nome`), mas
+**também se documentam**. A documentação gerada (MkDocs, `--strict`) falha se uma docstring estiver mal formada.
+
+- **Módulo:** frase de resumo (termina em ponto), linha em branco, descrição: o que é, **em que camada está**
+  ("Layer 1 (common)", "Layer 2 (<serviço> component)", "Layer 3 (wiring)" ou "Entry point") e como encaixa no resto.
+- **Classe:** resumo; descrição (thread-safety, quem a usa); secção `Attributes:` com **todos** os atributos de
+  instância, `nome (tipo): descrição.` Os comentários `# ...` na linha do atributo passam para aqui.
+- **`__init__`:** resumo do que faz ao criar (abre, arranca, começa vazio…) e `Args:`.
+- **Métodos e funções:** resumo no imperativo ("Return…", "Queue…"); descrição se houver regras ou efeitos; e as
+  secções que se aplicam, por esta ordem: `Args:` (todos, `nome (tipo): descrição.`, `*args (object):` e
+  `**kwargs (object):` também), `Returns:` (`tipo: descrição.`, um só valor, a descrição pode continuar nas linhas
+  seguintes indentadas), `Raises:` (`Exceção: quando.`, incluindo o `context.abort` dos servicers gRPC).
+- **RPCs (servicers gRPC):** `Args:` com `request (googol_pb2.X): ...` e `context (grpc.ServicerContext): ...`;
+  `Returns:` com o tipo `googol_pb2.Y`; `Raises:` com os códigos gRPC que aborta.
+- **Constantes e variáveis de módulo:** um comentário `#: descrição.` na linha anterior (o mkdocstrings mostra-o).
+- **Tipos** entre parênteses, como em Python: `str`, `list[str]`, `dict[str, float]`, `str | None`,
+  `Callable[[], list[str]]` (funções passadas como argumento), `googol_pb2.Page`, nomes das classes do projeto.
+- `# ponytail:` e os comentários sobre o porquê de uma linha ficam no código, não na docstring.
+- Texto em inglês (como todo o código); nomes do código no meio do texto entre dois acentos graves (``` ``nome`` ```), que o mkdocstrings mostra como código.
+
+Exemplo:
+
+```python
+def deliver(self, page):
+    """Deliver one page with the two-step reliable multicast.
+
+    Args:
+        page (dict): {url, title, snippet, words, links}, as web.parse returns it.
+
+    Returns:
+        bool: True once both steps reached every barrel. False if a barrel did not ack or commit: the state is
+        inconsistent and nothing new is searchable until a later call succeeds.
+    """
+```
+
+## Documentação (gerada e publicada por CD)
+
+- **Ferramenta:** MkDocs (decisão do autor) com o tema Material e o mkdocstrings (handler python, `docstring_style:
+  google`, `returns_named_value: false` e `returns_multiple_items: false`, membros privados incluídos). Config em
+  [backend/mkdocs.yml](../backend/mkdocs.yml); `site_url` = https://carlossoliveira.github.io/Googol/.
+- **Build:** `./docs/build.sh` a partir de `backend/` (`PYTHON=` escolhe o interpretador; por omissão o `.venv`):
+  gera o código gRPC, o grafo de dependências (`docs/deps.py`: `import`s com nomes completos, agrupados por camada,
+  `flowchart LR`), os diagramas de classes (`pyreverse -o mmd`, um geral e um por serviço; o seu grafo de pacotes
+  **não** se usa porque junta módulos com o mesmo nome curto, ex. `src/barrel.py` e `services/barrel/barrel.py`), uma
+  página por módulo (`docs/api_pages.py`, `::: módulo`) e o site com `mkdocs build --strict` em `docs/_build/site`.
+  Os diagramas entram nas páginas por `--8<--` (pymdownx.snippets) dentro de blocos ```` ```mermaid ````.
+- **CD:** [.github/workflows/docs.yml](../.github/workflows/docs.yml), em cada push para `main` (e à mão): instala
+  `requirements.txt` + `docs/requirements.txt`, corre o build e publica no GitHub Pages (`upload-pages-artifact` +
+  `deploy-pages`). Precisa de **Settings → Pages → Source: GitHub Actions** no repositório (uma vez).
+- **Ao acrescentar código:** docstrings no padrão acima; módulo novo em `services/` entra sozinho na API e nos
+  diagramas; um ponto de entrada novo em `src/` tem de ser acrescentado à mão em `docs/pages/entry_points.md`; uma
+  secção nova da API (serviço novo) em `SECTIONS` de `docs/api_pages.py`; uma biblioteca externa nova em `EXTERNAL`
+  de `docs/deps.py`.
+- **Armadilha:** o `build.sh` regenera o código gRPC com o `PYTHON` dado. Usar sempre um ambiente com o
+  `requirements.txt` instalado (as versões fixadas): um `grpcio-tools` mais recente gera código que exige um `grpcio`
+  mais recente e parte o `.venv` do projeto (voltar a correr `./src/stubs/proto/generate.sh` com o `.venv` corrige).
+- O Material avisa que o MkDocs 1.x deixou de ser mantido (sucessor: Zensical, compatível com o mesmo `mkdocs.yml`);
+  o aviso está silenciado no `build.sh` (`NO_MKDOCS_2_WARNING=1`).
 
 ## Configuração
 
-Só via `.env` (variáveis de ambiente reais têm prioridade): `GATEWAY_HOST`, `GATEWAY_PORT`, `BARRELS` (`host:port` separados por vírgula), `ORCHESTRATORS`, `MIN_WORKERS`, `MAX_WORKERS`, `STUCK_AFTER` (s), `HEARTBEAT_INTERVAL` (s, heartbeats de orquestradoras e Barrels), `BARREL_TIMEOUT` (s, chamadas gRPC aos Barrels, no Gateway e nos workers), `FETCH_TIMEOUT` (s, download das páginas). Faltar uma chave dá `KeyError`. Ao acrescentar uma, atualizar `.env`, `.env.example` e `crawler.py`.
+Só via `backend/googol.properties` (versionado, já funcional: clonar e correr, sem copiar nada). Formato `.properties`: `chave=valor`, comentários `#`/`!`. Lido pela `Config` ([config.py](../backend/src/services/common/config/config.py)), que o relê quando a data de modificação muda (se o ficheiro desaparecer a meio de uma gravação, mantém a última versão). Sem variáveis de ambiente.
+
+**Instâncias por localização na rede, nunca por nome** (decisão do autor). Cada processo arranca com o seu `host:port`. Chaves (lidas pela `Resources`, [resources.py](../backend/src/services/common/config/resources.py)): `GATEWAYS` e `BARRELS` (todas as instâncias de cada tipo), `pool.<nome>=host:port,...` (grupos), e atribuições opcionais `<host:port>.gateways` (Downloader: de onde tira URLs; Barrel: a quem envia heartbeats; cliente: que Gateways usa) e `<host:port>.barrels` (Downloader: o pool onde escreve com ACK de todos; Gateway: onde pesquisa). Cada item de uma lista é um `host:port` ou um `pool.<nome>`. Sem atribuição, a instância usa todas as do tipo (`Resources.of` cai em `every`).
+
+Definições lidas no arranque: `BARREL_DATA` (pasta dos índices), `WORKERS` (por Downloader), `BUFFER_SIZE` (páginas por worker), `GATEWAY_MAX_THREADS` (chamadas em simultâneo por Gateway), `NEXT_URL_WAIT` (s), `HEARTBEAT_INTERVAL` (s), `BARREL_TIMEOUT` (s, chamadas gRPC a Barrels e Gateways), `FETCH_TIMEOUT` (s, download das páginas). Faltar uma chave dá `KeyError`. Ao acrescentar uma, atualizar `googol.properties` e o README.
+
+**Listas relidas em runtime** (princípio 1): quem precisa de uma lista recebe uma função que a devolve no momento (`barrels`/`gateways` de `src/downloader.py` para o `Publisher` e os `Worker`, `barrels` de `src/gateway.py` para a `Gateway`, `gateways` de `src/client.py` para o `GatewayClient`; todas por `Resources`), nunca a lista. Os outros valores são lidos no arranque de cada processo.
 
 ## Convenções e armadilhas
 
-- Só os RPCs declarados no `.proto` ficam acessíveis; o resto é Python interno. O `Downloader` não é servido de propósito (o `_fetch` seria um SSRF remoto): fala-se com ele por objeto, dentro do processo.
-- Canais/stubs gRPC são thread-safe: um `BarrelStub` por Barrel (em `Gateway.barrels[addr].stub` e no `Downloader.publisher.stubs`), partilhado pelas threads. Toda a chamada a um Barrel leva `timeout=BARREL_TIMEOUT`.
-- Depois de editar `googol.proto`, correr `./src/stubs/proto/generate.sh` a partir de `backend/` (os `googol_pb2*.py` não vão para o git e o ruff ignora-os). Num clone novo é preciso corrê-lo antes de arrancar o `src/crawler.py`. Os imports gerados são `from stubs.proto import ...` (gerado com `-Isrc`).
-- **Código por camadas** (preferência do autor), de baixo para cima: (1) componentes genéricos em `common/` que não sabem nada do domínio (filas, threads, pool, backoff, heartbeats); (2) a peça de negócio de cada serviço em `<serviço>/components/`, que embrulha a de baixo (`UrlQueue` sobre `LevelQueue`, `CrawlWorker` sobre `PoolWorker`, `Publisher`, `web.py`); (3) `Downloader`/`Gateway`, que só ligam as peças e guardam a política. Ao acrescentar código novo: se não sabe o que é um URL ou um Barrel, vai para `common/`; se sabe, para `components/`; o `Downloader`/`Gateway` não leva lógica que caiba numa peça. Uma classe por ficheiro. As dependências só apontam para baixo (a camada 1 nunca importa as 2 e 3; o que precisa de cima recebe-o por argumento: a fábrica do `WorkerPool`, o `callback` do `Beat`). O diagrama de dependências está no [README.md](../README.md). Os Barrels (por fazer) devem seguir o mesmo: `barrel/components/` por cima do que já existe em `common/`.
+- Só os RPCs declarados no `.proto` ficam acessíveis. Os Downloaders **não** são servidores (só clientes da Gateway e dos Barrels): nada remoto consegue mandá-los descarregar um URL arbitrário (SSRF) a não ser pela fila da Gateway.
+- Canais/stubs gRPC são thread-safe: um stub por endereço (em `Gateway.barrels[addr].stub`, e via `Stubs` no `Publisher`, no `Worker` e no heartbeat do `Barrel`), partilhado pelas threads. Toda a chamada a outro processo leva `timeout`.
+- Depois de editar `googol.proto`, correr `./src/stubs/proto/generate.sh` a partir de `backend/` (os `googol_pb2*.py` não vão para o git e o ruff ignora-os). Num clone novo é preciso corrê-lo antes de arrancar qualquer processo. Os imports gerados são `from stubs.proto import ...` (gerado com `-Isrc`).
+- **Código por camadas** (preferência do autor), de baixo para cima: (1) componentes genéricos em `common/` que não sabem nada do domínio (config, stubs, backoff, threads, heartbeats); (2) a peça de negócio de cada serviço em `<serviço>/components/` (`Seen`, `BarrelInfo`, `Publisher`, `web.py`, `Index`); (3) `Gateway`/`Worker`/`Barrel`/`Client`, que só ligam as peças e guardam a política. Ao acrescentar código novo: se não sabe o que é um URL ou um Barrel, vai para `common/`; se sabe, para `components/`; a camada 3 não leva lógica que caiba numa peça. Uma classe por ficheiro. As dependências só apontam para baixo (a camada 1 nunca importa as 2 e 3; o que precisa de cima recebe-o por argumento: a classe do stub em `Stubs`, as funções de listas). O diagrama de dependências está no [README.md](../README.md).
 - **Código simples e direto** (preferência do autor): sem `lambda`s, abstrações ou truques para encurtar. Preferir `if/else`, ciclos `while` e variáveis com nome claras, mesmo que fiquem mais linhas.
 - Atalhos deliberados estão marcados com `# ponytail:` e o limite conhecido. Procurar com `grep -rn "ponytail:" backend --include="*.py"` antes de mexer.
-- Validar URLs (só `http`/`https`) em qualquer entrada: Gateway e `Downloader.add_urls`.
-- **CI** ([.github/workflows/CI.yml](../.github/workflows/CI.yml)): em cada push para `main` corre `ruff check backend` e `ruff format --check backend` (regras em `backend/ruff.toml`). Antes de fazer commit, correr `ruff format backend` e `ruff check backend` para não partir o build.
-- **Sem testes de unidade no repo**, por decisão do autor (foram removidos). Não os voltar a criar sem pedido. Para verificar, usar scripts descartáveis fora do repo (scratchpad) ou arrancar o `src/crawler.py` e chamar o Gateway com `googol_pb2_grpc.GatewayStub(grpc.insecure_channel("localhost:9090"))`.
-- Sem Barrels acessíveis (ou só com erros), os Downloaders pausam e testam com um URL de cada vez, com recuo até 30 s: é o comportamento esperado, não um bug. As falhas externas nunca matam workers nem contam como tentativa; **não reintroduzir `sleep` + novo download no worker**, é o que fazia as falhas dos Barrels virarem um ciclo de pedidos ao site.
+- Validar URLs (só `http`/`https`) em qualquer entrada: `Gateway._accept` e nos Barrels.
+- **Sem espera ativa:** quem espera por trabalho bloqueia (`NextUrl` na `queue.Queue`) ou dorme até um instante conhecido (fim da pausa do `Backoff`). Nunca ciclos a perguntar sem dormir.
+- **CI** ([.github/workflows/CI.yml](../.github/workflows/CI.yml)): em cada push para `main` corre `ruff check backend` e `ruff format --check backend` (regras em `backend/ruff.toml`, incluindo as docstrings). A documentação tem o seu próprio workflow (ver "Documentação"). Depois de mexer no código, correr `ruff format backend` e `ruff check backend` para não partir o build.
+- **Sem testes de unidade no repo**, por decisão do autor (foram removidos). Não os voltar a criar sem pedido. Para verificar, usar scripts descartáveis fora do repo (scratchpad): copiar `backend/src` para lá com um `googol.properties` de teste (intervalos curtos, `WORKERS=1`, `BUFFER_SIZE` pequeno), servir páginas locais com `python -m http.server`, arrancar Barrels, Gateway e Downloader e chamar a Gateway com `googol_pb2_grpc.GatewayStub(grpc.insecure_channel("localhost:9090"))`.
+- **Nunca fazer commits** (nem push): o autor faz os seus.
+- Com um Barrel em baixo, os workers pausam os envios, enchem o buffer e depois deixam de pedir URLs (a fila da Gateway cresce): é o comportamento esperado, não um bug.
 
 ## Limitações conhecidas
 
-- Envio dos Downloaders aos Barrels é um *one-to-many* simples: se só alguns Barrels estiverem ativos, as réplicas divergem. O reliable multicast do enunciado substitui isto.
-- O `Seen` (dedupe) vive em memória e não tem limite. Um URL já em fila como `FOUND` não sobe de nível se um utilizador o pedir depois: `index_url` devolve `False`.
-- Se a thread **orquestradora** morre perde-se o URL que já tinha retirado da fila (só o Gateway a deteta, por `health()`). Um worker **preso** mas vivo não tem o URL recuperado (podia acabar mais tarde e duplicar); só é sinalizado `stuck`. Falhas de rede ao descarregar (timeout, 5xx) são ignoradas como links mortos, não repetidas. Até 3 intervalos depois de uma orquestradora falhar, o Gateway pode ainda enviar-lhe URLs; são recuperados quando a sua fila é movida (`failover`). Lock: o `heartbeat` corre com o `cond` da orquestradora tomado, por isso o `Gateway.lock` nunca pode ser mantido enquanto se chama um Downloader.
-- Os Barrels ainda não existem, logo ainda ninguém envia o seu heartbeat (`RegisterBarrel` periódico): o Barrel tem de o fazer, senão o Gateway deixa de o usar 3 intervalos após o arranque. Os Downloaders têm a lista de Barrels fixa (`BARRELS`) e não usam os heartbeats.
-- Uma página que os Barrels rejeitam **sempre** com erro (um defeito do Barrel) bloqueia o despacho dessa orquestradora, porque os erros dos Barrels não contam tentativas: fica a ser testada a cada 30 s até o Barrel ser corrigido. É o preço de nunca perder URLs; um limite de tentativas só para erros dos Barrels resolveria.
-- Estatísticas são pedidas pelo cliente (*pull*); o enunciado quer atualização só quando há alterações (exigiria callbacks).
-- Não há cache de resultados no Gateway.
-- As filas dos Downloaders e o `Seen` vivem só em memória: se o processo morre perde-se o crawl em curso (o failover só cobre threads, não o processo).
+- Um Barrel em baixo pára a indexação dos Downloaders de cujo pool faz parte (ver a exceção ao princípio 2). Sem auto-recuperação, um Barrel fora do pool de um Downloader nunca recebe as páginas desse Downloader, e um Barrel novo (ou reposto de um ficheiro antigo) nunca recebe as que já existiam: uma Gateway que lhe mande pesquisas recebe menos resultados. Para Barrels iguais, os Downloaders devem escrever em todos (sem `.barrels`).
+- A fila de URLs e o `Seen` vivem só na memória da Gateway (decisão do autor): perdem-se se ela reiniciar. Com várias Gateways, cada uma tem a sua fila e o seu `Seen`, por isso um URL pode ser descarregado uma vez por Gateway (os Barrels ignoram o repetido).
+- Os URLs no buffer de um worker, ou a ser processados, perdem-se se o processo Downloader morrer (já saíram da fila e estão no `Seen`). Os links de uma página perdem-se se o `AddUrls` falhar nesse instante (`# ponytail:` no `Worker`).
+- Uma página que um Barrel rejeita **sempre** com erro (um defeito do Barrel) bloqueia o buffer desse worker: fica a ser tentada a cada 30 s.
+- Cada Barrel faz uma operação de cada vez (lock à volta da ligação ZODB): uma pesquisa espera por um `IndexPage`/`Commit`. `size()` e a contagem de inlinks percorrem as árvores (O(n)).
+- Uma Gateway só usa um Barrel atribuído que lhe envie heartbeats: atribuir-lhe um Barrel cujo `<host:port>.gateways` não a inclua deixa-o inutilizável nessa Gateway.
+- O `Seen` não tem limite. Falhas de rede ao descarregar (timeout, 5xx) são ignoradas como links mortos, não repetidas.
+- Uma expressão só é encontrada nas primeiras `MAX_WORDS` palavras de uma página. O tempo de indexação é por Gateway (só os URLs da sua fila) e um URL cujo worker morre fica em `queued_at` para sempre (`# ponytail:`).
+- Estatísticas são pedidas pelo cliente (*pull*); o enunciado quer atualização só quando há alterações (exigiria callbacks). Não há cache de resultados na Gateway.
 
-## Ideia opcional (futuro, ainda não decidida): persistir filas e estados
+## Feature opcional futura: auto-recuperação dos Barrels (PeerSync)
 
-Só implementar se o autor pedir. Discutido e decidido até aqui:
+Implementada e testada numa versão anterior, **retirada do código a pedido do autor** para ser reintroduzida mais tarde como opcional. Só reintroduzir se o autor pedir. O que fazia e como:
 
-- **Objetivo:** filas e estados sobreviverem a um reinício, serem carregados no arranque e limpos/gravados com finalização graciosa (`SIGINT`/`SIGTERM`).
-- **Escolha recomendada: snapshot em JSON** de um ficheiro, não sqlite nem mmap. Uma peça nova (`Snapshot`, `save()`/`load()`, ~40 linhas); `LevelQueue`, `UrlQueue` e `Seen` ficam, só ganham exportar/repor estado.
-  - Arranque: `load()` se o ficheiro existir. Um `Periodic` (já existe em `common/threads/`) grava de X em X s (`SNAPSHOT_INTERVAL`, ~15 s, mais o caminho do ficheiro no `.env`). Encerramento: parar o despacho, esperar pelos workers, gravar uma última vez (o `Loop` precisa de um `stop()`).
-  - Escrita atómica: ficheiro temporário + `os.replace`. JSON e não pickle (os URLs são strings; `pickle.load` executa código).
-  - Os URLs em curso nos workers (`pool.current`) gravam-se como `queued` à frente da fila (*at-least-once*).
-  - **Consistência:** copiar o `Seen` **primeiro** e as filas depois, sob lock, e escrever fora dele. O pior caso é um URL na fila e não no `Seen` (download repetido); o inverso perdia-o para sempre.
-  - Custos aceites: um crash perde no máximo X s de descobertas (voltam a ser encontradas); cada gravação é O(n) no tamanho do `Seen`.
-- **Porque não sqlite:** obrigava a reescrever `Seen`/`UrlQueue`/`LevelQueue` em SQL, a escolher entre `check_same_thread=False` + lock próprio (um segundo lock ao lado do `cond`, e o `heartbeat` já corre com o `cond` tomado) ou uma ligação por thread, a tornar o "worker livre e tirar o URL" numa transação dentro do `cond`, e a lidar com esquema, `front=True` (`MIN(seq) - 1`) e ficheiros `-wal`/`-shm`. Só compensa com milhões de URLs ou se perder X s de descobertas custar caro; nessa altura migrar (deixar um `# ponytail:` no `Snapshot`).
-- **Porque não mmap:** ficheiro de tamanho fixo, registos de tamanho variável, registos truncados num crash (checksums), remover do meio (`drain`/`requeue`) e várias threads; o desempenho não é o gargalo (é a rede).
-- **Por decidir:** no encerramento gracioso, **(a)** manter o ficheiro e retomar no próximo arranque (recomendado) ou **(b)** apagá-lo (só um crash deixaria estado). E o valor de `SNAPSHOT_INTERVAL`.
-- **Efeito nos Barrels:** um URL em curso num crash é descarregado e publicado outra vez, por isso `index_page` tem de ser idempotente (substituir a página, não duplicar).
+- **Objetivo:** pôr iguais os Barrels fora do pool de um Downloader, os novos e os repostos de um ficheiro antigo, sem números de sequência (o URL é a identidade da página). Faz dos pools réplicas que convergem.
+- **Peça:** `PeerSync` em `barrel/components/peer_sync.py` (camada 2), arrancada pelo `Barrel` num `Periodic` de `SYNC_INTERVAL` s (no `googol.properties`). Sincroniza sempre com **todos** os de `BARRELS` (`Resources.every("barrels")`), sejam quais forem os pools; puxa o que lhe falta, e como todos fazem o mesmo, ficam iguais. Um Barrel que não responde é saltado até à ronda seguinte; `run()` apanha `Exception` (uma exceção num `Loop` mata a thread).
+- **Impressões digitais (anti-entropy, versão simples de uma Merkle tree):** os URLs **confirmados** dividem-se em `GROUPS` (256) grupos por `url_hash(url) % 256`, com `url_hash` = `blake2b` de 64 bits (igual em todas as máquinas; **nunca** o `hash()` do Python, que muda a cada arranque). A impressão digital de um grupo é o XOR dos hashes dos seus URLs, atualizada na mesma transação do `commit` (só quando o URL é novo: um XOR repetido desfaz-se). No `Index`: `groups` (grupo → `OOTreeSet` de urls) e `fingerprints` (grupo → número), criados no arranque para os 256 grupos; métodos `fingerprints()`, `urls_in(group)`, `missing(urls)`, `pages(urls)` e `add(...)` (página já confirmada noutro Barrel: entra direto no índice, saltando o pendente).
+- **RPCs no serviço `Barrel`:** `Fingerprints(Empty) → FingerprintsResponse{repeated uint64 groups}`, `GroupUrls(GroupRequest{int32 group}) → UrlList`, `GetPages(UrlList) → PageList{repeated Page pages}`.
+- **Ronda contra outro Barrel:** pede as 256 impressões digitais; só nos grupos diferentes pede os URLs, filtra os que faltam (`missing`) e pede as páginas em lotes de 100 (`GetPages`, abaixo do limite de 4 MB do gRPC); cada uma entra com `add`.
+- **Custo aceite:** um Barrel atrasado só converge na ronda seguinte (até `SYNC_INTERVAL` s), e até lá uma pesquisa nele devolve menos resultados. Uma caixa de saída por Barrel vizinho (*hinted handoff*) encurtaria o atraso.
 
 ## Entrega (enunciado)
 

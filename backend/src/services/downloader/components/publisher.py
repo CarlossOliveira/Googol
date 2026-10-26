@@ -1,26 +1,60 @@
-"""Publisher: sends crawled pages to the barrels."""
+"""Publisher: the reliable multicast of a crawled page to every barrel of the Downloader's pool.
 
-import grpc
+Layer 2 (downloader component). Two steps: IndexPage to every barrel (stored as pending, the answer is the ACK), then,
+only when EVERY barrel acked, Commit to every barrel (the page becomes searchable). Both steps ignore a page a barrel
+already has, so a failed delivery can always be tried again from the start.
+"""
 
+from services.common.rpc.stubs import Stubs
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
 
 class Publisher:
-    """One BarrelStub per barrel (gRPC channels are thread-safe, so every worker shares them)."""
+    """Delivers pages to the barrels; shared by every worker of a Downloader (its stubs are thread-safe).
+
+    Attributes:
+        addresses (Callable[[], list[str]]): The barrels of the pool right now (the config is re-read).
+        timeout (float): Seconds a barrel may take to answer before it counts as failed.
+        stubs (Stubs): One BarrelStub per barrel.
+    """
 
     def __init__(self, addresses, timeout):
-        self.timeout = timeout  # seconds a barrel may take to accept a page before it counts as failed
-        self.stubs = {address: googol_pb2_grpc.BarrelStub(grpc.insecure_channel(address)) for address in addresses}
+        """Deliver to the barrels addresses() gives at each delivery.
 
-    def publish(self, page):
-        """Send the page ({url, title, snippet, words, links}) to every barrel; returns how many accepted it."""
-        # ponytail: plain one-to-many, replicas diverge if only some barrels are up; replace with reliable multicast
-        ok = 0
+        Args:
+            addresses (Callable[[], list[str]]): The barrels of the pool right now (host:port).
+            timeout (float): Seconds a barrel may take to answer.
+        """
+        self.addresses = addresses
+        self.timeout = timeout
+        self.stubs = Stubs(googol_pb2_grpc.BarrelStub)
+
+    def deliver(self, page):
+        """Deliver one page with the two-step reliable multicast.
+
+        Args:
+            page (dict): {url, title, snippet, words, links}, as web.parse returns it.
+
+        Returns:
+            bool: True once both steps reached every barrel (the page is searchable on all of them). False if a
+            barrel did not ack or commit, or the pool is empty: the state is inconsistent and nothing new is
+            searchable until a later call succeeds.
+        """
+        addresses = self.addresses()
+        if not addresses:
+            return False  # no barrel at all: nowhere to keep the page
         request = googol_pb2.Page(**page)
-        for address, stub in self.stubs.items():
+        for address in addresses:
             try:
-                stub.IndexPage(request, timeout=self.timeout)
-                ok += 1
-            except Exception as e:  # unreachable OR answered with an error: either way the barrel's problem, not ours
-                print("barrel", address, "failed:", repr(e))
-        return ok
+                self.stubs.get(address).IndexPage(request, timeout=self.timeout)
+            except Exception as e:  # unreachable OR answered with an error: no ACK either way
+                print("barrel", address, "did not ack", page["url"], repr(e))
+                return False
+        commit = googol_pb2.UrlRequest(url=page["url"])
+        for address in addresses:
+            try:
+                self.stubs.get(address).Commit(commit, timeout=self.timeout)
+            except Exception as e:
+                print("barrel", address, "did not commit", page["url"], repr(e))
+                return False
+        return True
