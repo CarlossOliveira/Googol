@@ -6,7 +6,6 @@ only does ``logging.getLogger(__name__)`` and never knows where the logs go.
 
 import logging
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
 
 from services.common.log.json_formatter import JsonFormatter
 

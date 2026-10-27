@@ -99,7 +99,7 @@ class Worker(Loop):
                 self._crawl_one()
             else:
                 self._wait_for_barrels()
-        except Exception as e:  # a bug must not kill the worker; the pause keeps it from spinning
+        except Exception:  # a bug must not kill the worker; the pause keeps it from spinning
             log.exception("worker step failed")
             time.sleep(GATEWAY_RETRY)
         return True
