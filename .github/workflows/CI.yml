@@ -17,3 +17,19 @@ jobs:
       - run: ruff check backend
       # style
       - run: ruff format --check backend
+
+  # Unit and requirement tests (backend/tests/*.test.py), always run: a failing test fails the build.
+  tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -r requirements.txt
+      # the gRPC code is not in git
+      - run: PYTHON=python ./src/stubs/proto/generate.sh
+      - run: PYTHON=python sh tests/run_all.sh

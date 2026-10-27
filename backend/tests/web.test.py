@@ -1,0 +1,164 @@
+"""Tests of web: downloading a page (fetch) and extracting what the Barrels index (parse, BeautifulSoup)."""
+
+import unittest
+from unittest import mock
+from urllib.error import HTTPError, URLError
+
+
+import helpers
+from services.downloader.components import web
+from services.downloader.components.web import MAX_SNIPPET, MAX_WORDS, fetch, parse
+from stubs.proto import googol_pb2
+
+PAGE_URL = "http://site.test/page.html"
+HTML = """<html><head><title>  Hello\x1b World </title>
+<style>.hidden { color: red }</style><script>var secret = 1;</script></head>
+<body><p>Universidade de Coimbra</p>
+<a href="/other">other</a>
+<a href="/other#again">other again</a>
+<a href="http://x.test/a#frag">external</a>
+<a href="#top">this page</a>
+<a href="page.html">this page again</a>
+<a href="javascript:alert(1)">script</a>
+<a href="mailto:a@b.test">mail</a>
+</body></html>"""
+
+
+class ParseTest(unittest.TestCase):
+    """parse turns HTML into the page the Barrels index: title, snippet, words and links."""
+
+    def test_title_is_plain_text(self):
+        """The title is cleaned of control characters and extra spaces."""
+        page = parse(PAGE_URL, HTML)
+        self.assertEqual(page["title"], "Hello World")
+        self.assertNotIn("\x1b", page["title"])
+
+    def test_title_falls_back_to_the_url(self):
+        """A page without a title is shown by its URL."""
+        self.assertEqual(parse(PAGE_URL, "<p>text</p>")["title"], PAGE_URL)
+
+    def test_scripts_and_styles_are_not_indexed(self):
+        """Words from <script> and <style> never reach the index or the snippet."""
+        page = parse(PAGE_URL, HTML)
+        self.assertIn("universidade", page["words"])
+        self.assertIn("coimbra", page["words"])
+        self.assertNotIn("secret", page["words"])
+        self.assertNotIn("hidden", page["words"])
+        self.assertNotIn("secret", page["snippet"])
+
+    def test_words_keep_order_and_repeats(self):
+        """Words come in text order with repeats, which is what exact phrase searches need."""
+        self.assertEqual(parse(PAGE_URL, "<p>a b a</p>")["words"], ["a", "b", "a"])
+
+    def test_links_are_absolute_without_fragment_and_without_the_page_itself(self):
+        """Links are made absolute, lose #fragment, repeat once and never point to the page itself."""
+        page = parse(PAGE_URL, HTML)
+        self.assertEqual(page["links"], ["http://site.test/other", "http://x.test/a"])
+
+    def test_relative_links_are_resolved_against_the_page(self):
+        """Relative links resolve against the page's own URL."""
+        html = '<a href="../up">1</a><a href="sub/x">2</a>'
+        page = parse("http://site.test/dir/page.html", html)
+        self.assertEqual(page["links"], ["http://site.test/dir/sub/x", "http://site.test/up"])
+
+    def test_only_http_links(self):
+        """javascript:, mailto: and file: links are dropped."""
+        html = '<a href="javascript:x()">1</a><a href="mailto:a@b.test">2</a><a href="file:///etc/passwd">3</a>'
+        self.assertEqual(parse(PAGE_URL, html)["links"], [])
+
+    def test_limits(self):
+        """The snippet and the number of words are capped."""
+        page = parse(PAGE_URL, "<p>" + "word " * (MAX_WORDS + 10) + "</p>")
+        self.assertEqual(len(page["words"]), MAX_WORDS)
+        self.assertLessEqual(len(page["snippet"]), MAX_SNIPPET)
+
+    def test_broken_html_does_not_raise(self):
+        """Invalid HTML gives a page, not an exception."""
+        page = parse(PAGE_URL, "<<<>>> <a href='  <p>unclosed")
+        self.assertEqual(page["url"], PAGE_URL)
+
+    def test_page_fits_the_grpc_message(self):
+        """The dict has exactly the fields of googol.proto's Page."""
+        page = googol_pb2.Page(**parse(PAGE_URL, HTML))
+        self.assertEqual(page.url, PAGE_URL)
+        self.assertEqual(list(page.links), ["http://site.test/other", "http://x.test/a"])
+
+
+class FetchTest(unittest.TestCase):
+    """fetch downloads HTML pages and treats everything else as a dead link."""
+
+    def setUp(self):
+        """Start a local Web server and make the retry pauses instant."""
+        routes = {
+            "/ok": (200, "text/html; charset=utf-8", "<html>Olá</html>".encode("utf-8")),
+            "/text": (200, "text/plain", b"plain"),
+            "/flaky": self.flaky,
+            "/down": (503, "text/plain", b"unavailable"),
+            "/P%C3%A1gina": (200, "text/html", b"<html>accent</html>"),
+        }
+        self.server, self.base, self.hits = helpers.start_web_server(routes)
+        patcher = mock.patch.object(web, "RETRY_PAUSES", (0, 0))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def flaky(self, hit):
+        """Answer 503 the first time and the page after that.
+
+        Args:
+            hit (int): How many times the path was requested.
+
+        Returns:
+            tuple: status, content type and body.
+        """
+        if hit == 1:
+            return (503, "text/plain", b"try again")
+        return (200, "text/html", b"<html>now ok</html>")
+
+    def test_downloads_html_with_its_charset(self):
+        """An HTML page is returned decoded with its charset."""
+        self.assertEqual(fetch(self.base + "/ok", 5), "<html>Olá</html>")
+
+    def test_non_html_is_skipped(self):
+        """A page that is not HTML gives None."""
+        self.assertIsNone(fetch(self.base + "/text", 5))
+
+    def test_missing_page_is_an_error_and_not_retried(self):
+        """404 raises at once (a dead link), with a single request."""
+        with self.assertRaises(HTTPError) as error:
+            fetch(self.base + "/missing", 5)
+        self.assertEqual(error.exception.code, 404)
+        self.assertEqual(self.hits["/missing"], 1)
+
+    def test_temporary_server_error_is_retried(self):
+        """503 is tried again, and the page that follows is returned."""
+        self.assertEqual(fetch(self.base + "/flaky", 5), "<html>now ok</html>")
+        self.assertEqual(self.hits["/flaky"], 2)
+
+    def test_server_error_that_stays_gives_up(self):
+        """A 503 that never ends is tried 3 times (1 + the two pauses) and then raised."""
+        with self.assertRaises(HTTPError) as error:
+            fetch(self.base + "/down", 5)
+        self.assertEqual(error.exception.code, 503)
+        self.assertEqual(self.hits["/down"], 3)
+
+    def test_unreachable_server(self):
+        """A server that refuses the connection is a dead link (URLError)."""
+        with self.assertRaises(URLError):
+            fetch("http://localhost:1/", 2)
+
+    def test_unsafe_url_is_never_requested(self):
+        """The worker does not trust the Gateway: an unsafe URL raises ValueError without any request."""
+        for url in ("file:///etc/passwd", "http://exa mple.test/", "http://user:pw@localhost/", "ftp://localhost/x"):
+            with self.assertRaises(ValueError):
+                fetch(url, 2)
+        self.assertEqual(self.hits, {})
+
+    def test_non_ascii_url_is_percent_encoded(self):
+        """A URL with accents is requested percent-encoded."""
+        self.assertEqual(fetch(self.base + "/Página", 5), "<html>accent</html>")
+
+
+if __name__ == "__main__":
+    unittest.main()

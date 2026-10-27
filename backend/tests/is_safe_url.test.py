@@ -1,0 +1,70 @@
+"""Tests of is_safe_url: the check every external URL goes through (security at the system's borders)."""
+
+import unittest
+
+
+from services.common.url.is_safe_url import MAX_URL_LENGTH, is_safe_url
+
+
+class IsSafeUrlTest(unittest.TestCase):
+    """is_safe_url accepts plain http(s) URLs and nothing else."""
+
+    def test_accepts_plain_http_and_https(self):
+        """Plain http and https URLs, with port, path, query and fragment, pass."""
+        for url in (
+            "http://example.com",
+            "https://example.com/a/b?c=d#e",
+            "http://localhost:8000/x",
+            "https://example.com:8443/",
+        ):
+            self.assertTrue(is_safe_url(url), url)
+
+    def test_accepts_non_ascii_characters(self):
+        """Non-ASCII characters are fine: the Downloader percent-encodes them."""
+        self.assertTrue(is_safe_url("http://example.com/Página_principal"))
+
+    def test_rejects_other_schemes(self):
+        """Only http and https: file:, javascript:, ftp:, mailto: and friends are refused."""
+        for url in ("file:///etc/passwd", "javascript:alert(1)", "ftp://example.com/x", "mailto:a@b.c", "gopher://x"):
+            self.assertFalse(is_safe_url(url), url)
+
+    def test_rejects_missing_host(self):
+        """A URL without a host is refused."""
+        for url in ("http://", "https:///path", "example.com", ""):
+            self.assertFalse(is_safe_url(url), url)
+
+    def test_rejects_credentials_in_the_url(self):
+        """user:password@ hides the real host in links, so it is refused."""
+        self.assertFalse(is_safe_url("http://user:pass@example.com/"))
+        self.assertFalse(is_safe_url("http://user@example.com/"))
+
+    def test_rejects_invalid_ports(self):
+        """Ports that are not numbers, are zero or are out of range are refused."""
+        for url in ("http://example.com:abc/", "http://example.com:99999/", "http://example.com:0/"):
+            self.assertFalse(is_safe_url(url), url)
+
+    def test_rejects_spaces_and_control_characters(self):
+        """Spaces, CRLF (header injection), ESC and NUL are refused."""
+        for url in (
+            "http://exa mple.com/",
+            "http://example.com/\r\nHost: evil.com",
+            "http://example.com/\x1b[31m",
+            "http://example.com/\x00",
+            "http://example.com/\ta",
+        ):
+            self.assertFalse(is_safe_url(url), repr(url))
+
+    def test_rejects_too_long_urls(self):
+        """A URL over MAX_URL_LENGTH is refused, one of exactly that length passes."""
+        prefix = "http://example.com/"
+        self.assertTrue(is_safe_url(prefix + "a" * (MAX_URL_LENGTH - len(prefix))))
+        self.assertFalse(is_safe_url(prefix + "a" * (MAX_URL_LENGTH - len(prefix) + 1)))
+
+    def test_rejects_non_strings(self):
+        """Anything that is not a string is refused instead of raising."""
+        for value in (None, 123, b"http://example.com", ["http://example.com"]):
+            self.assertFalse(is_safe_url(value), repr(value))
+
+
+if __name__ == "__main__":
+    unittest.main()

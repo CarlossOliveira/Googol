@@ -1,0 +1,372 @@
+"""Tests of Gateway: URL queue, search with failover between Barrels, pagination and real-time statistics."""
+
+import threading
+import time
+import unittest
+
+import grpc
+from google.protobuf import empty_pb2
+
+
+import helpers
+from services.gateway.gateway import Gateway
+from stubs.proto import googol_pb2
+
+CONTEXT = helpers.FakeContext()
+UNAVAILABLE = grpc.StatusCode.UNAVAILABLE
+
+
+def make_gateway(barrels, **kwargs):
+    """Build a Gateway whose Barrels are fakes.
+
+    Args:
+        barrels (dict[str, helpers.FakeBarrel]): host:port and fake of each Barrel the Gateway may search. The dict
+            can be changed afterwards, like the config.
+        **kwargs (object): Gateway arguments (heartbeat_interval, barrel_timeout, next_url_wait).
+
+    Returns:
+        Gateway: The Gateway, with the fakes in place of the real stubs.
+    """
+
+    def assigned():
+        """Return the Barrels now.
+
+        Returns:
+            list[str]: Their host:port.
+        """
+        return list(barrels)
+
+    kwargs.setdefault("next_url_wait", 0.05)
+    gateway = Gateway(assigned, **kwargs)
+    for address, fake in barrels.items():
+        gateway.barrels[address].stub = fake
+    return gateway
+
+
+def index_url(gateway, url):
+    """Ask the Gateway to index a URL, as a client does.
+
+    Args:
+        gateway (Gateway): The Gateway.
+        url (str): The URL.
+
+    Returns:
+        bool: is_new.
+    """
+    return gateway.IndexUrl(googol_pb2.UrlRequest(url=url), CONTEXT).is_new
+
+
+def next_url(gateway):
+    """Take the next URL, as a worker does.
+
+    Args:
+        gateway (Gateway): The Gateway.
+
+    Returns:
+        str: The URL, "" if none came.
+    """
+    return gateway.NextUrl(empty_pb2.Empty(), CONTEXT).url
+
+
+def search(gateway, query, page=0):
+    """Search through the Gateway.
+
+    Args:
+        gateway (Gateway): The Gateway.
+        query (str): The query.
+        page (int): The page number, from 0.
+
+    Returns:
+        list[str]: The URLs of the results.
+    """
+    response = gateway.Search(googol_pb2.SearchRequest(query=query, page=page), CONTEXT)
+    return [r.url for r in response.results]
+
+
+class QueueTest(unittest.TestCase):
+    """The Gateway queues the URLs of clients and of crawled pages for the Downloaders."""
+
+    def setUp(self):
+        """A Gateway with one Barrel."""
+        self.gateway = make_gateway({"b:1": helpers.FakeBarrel()})
+
+    def test_new_url_is_queued(self):
+        """A URL a client suggests is new and waits in the queue."""
+        self.assertTrue(index_url(self.gateway, "http://site.test/a"))
+        self.assertEqual(self.gateway.Health(empty_pb2.Empty(), CONTEXT)["queued"], 1)
+
+    def test_repeated_url_is_not_queued_again(self):
+        """The same URL is crawled once; with or without #fragment it is the same page."""
+        self.assertTrue(index_url(self.gateway, "http://site.test/a"))
+        self.assertFalse(index_url(self.gateway, "http://site.test/a"))
+        self.assertFalse(index_url(self.gateway, "http://site.test/a#section"))
+        self.assertEqual(self.gateway.Health(empty_pb2.Empty(), CONTEXT)["queued"], 1)
+
+    def test_unsafe_urls_never_enter(self):
+        """Other schemes, spaces and CRLF are refused at the border."""
+        for url in ("javascript:alert(1)", "file:///etc/passwd", "http://exa mple.test/", "http://x.test/\r\nA: b", ""):
+            self.assertFalse(index_url(self.gateway, url), repr(url))
+        self.assertEqual(self.gateway.Health(empty_pb2.Empty(), CONTEXT)["queued"], 0)
+
+    def test_first_come_first_served(self):
+        """Workers get URLs in the order they were accepted; an empty queue answers ""."""
+        for name in "abc":
+            index_url(self.gateway, "http://site.test/" + name)
+        self.assertEqual([next_url(self.gateway) for _ in range(3)], ["http://site.test/%s" % n for n in "abc"])
+        self.assertEqual(next_url(self.gateway), "")
+
+    def test_found_links_are_queued_and_deduplicated(self):
+        """Links of a crawled page join the queue (iterative indexing); known and invalid ones are dropped."""
+        index_url(self.gateway, "http://site.test/a")
+        self.assertEqual(next_url(self.gateway), "http://site.test/a")
+        links = [
+            "http://site.test/a",
+            "http://site.test/b",
+            "http://site.test/b",
+            "ftp://site.test/c",
+            "http://site.test/d",
+        ]
+        self.gateway.AddUrls(googol_pb2.UrlList(urls=links), CONTEXT)
+        self.assertEqual(next_url(self.gateway), "http://site.test/b")
+        self.assertEqual(next_url(self.gateway), "http://site.test/d")
+        self.assertEqual(next_url(self.gateway), "")
+
+    def test_each_url_goes_to_one_worker_only(self):
+        """Parallel workers never get the same URL (each URL is indexed by a single Downloader)."""
+        wanted = ["http://site.test/%d" % i for i in range(30)]
+        for url in wanted:
+            index_url(self.gateway, url)
+        taken = []
+        lock = threading.Lock()
+
+        def worker():
+            """Take URLs until the queue stays empty."""
+            while True:
+                url = next_url(self.gateway)
+                if url == "":
+                    return
+                with lock:
+                    taken.append(url)
+
+        threads = [threading.Thread(target=worker) for _ in range(5)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(sorted(taken), sorted(wanted))
+
+    def test_urls_are_accepted_with_zero_barrels(self):
+        """A suggested URL is not lost because no Barrel is up: it waits in the queue."""
+        gateway = make_gateway({})
+        self.assertTrue(index_url(gateway, "http://site.test/a"))
+        health = gateway.Health(empty_pb2.Empty(), CONTEXT)
+        self.assertEqual(health["queued"], 1)
+        self.assertFalse(health["healthy"])
+        self.assertEqual(next_url(gateway), "http://site.test/a")
+
+
+class SearchTest(unittest.TestCase):
+    """Search returns the Barrel's results 10 at a time."""
+
+    def setUp(self):
+        """A Gateway with a Barrel that has 25 results."""
+        self.barrel = helpers.FakeBarrel(helpers.results(25))
+        self.gateway = make_gateway({"b:1": self.barrel})
+
+    def test_results_come_ten_at_a_time(self):
+        """Page 0 has 10 results, page 1 the next 10, page 2 the last 5, page 3 none."""
+        everything = [r.url for r in self.barrel.results]
+        self.assertEqual(search(self.gateway, "coimbra", 0), everything[0:10])
+        self.assertEqual(search(self.gateway, "coimbra", 1), everything[10:20])
+        self.assertEqual(search(self.gateway, "coimbra", 2), everything[20:25])
+        self.assertEqual(search(self.gateway, "coimbra", 3), [])
+
+    def test_result_shows_url_title_and_snippet(self):
+        """Each result has the full URL, the title and a short quote."""
+        result = self.gateway.Search(googol_pb2.SearchRequest(query="x"), CONTEXT).results[0]
+        self.assertEqual((result.url, result.title, result.snippet), ("http://site.test/0", "t0", "s0"))
+
+    def test_query_is_split_like_the_pages(self):
+        """The Barrel gets lower-case words, whatever the user typed."""
+        search(self.gateway, "  Carlos   OLIVEIRA! ")
+        self.assertEqual(self.barrel.searched, [["carlos", "oliveira"]])
+
+    def test_empty_query_or_negative_page_asks_nobody(self):
+        """No words, or a page before the first, gives nothing and does not bother the Barrels."""
+        self.assertEqual(search(self.gateway, "  ,; "), [])
+        self.assertEqual(search(self.gateway, "coimbra", -1), [])
+        self.assertEqual(self.barrel.searched, [])
+
+    def test_query_too_long_is_refused(self):
+        """A query over MAX_QUERY_LENGTH is refused with INVALID_ARGUMENT."""
+        with self.assertRaises(helpers.Aborted) as error:
+            search(self.gateway, "a" * 201)
+        self.assertEqual(error.exception.code, grpc.StatusCode.INVALID_ARGUMENT)
+
+    def test_inlinks_are_asked_to_a_barrel(self):
+        """The pages linking to a URL come from a Barrel; an unsafe URL gets none."""
+        request = googol_pb2.UrlRequest(url="http://site.test/t")
+        self.assertEqual(list(self.gateway.Inlinks(request, CONTEXT).urls), ["http://linker.test/"])
+        unsafe = googol_pb2.UrlRequest(url="javascript:alert(1)")
+        self.assertEqual(list(self.gateway.Inlinks(unsafe, CONTEXT).urls), [])
+
+
+class FailoverTest(unittest.TestCase):
+    """A Barrel that fails mid search is skipped: the same request goes to another one."""
+
+    def test_failing_barrel_is_skipped(self):
+        """Whichever Barrel is tried first, the client always gets its results."""
+        for status in (UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED):
+            broken = helpers.FakeBarrel(error=helpers.FakeRpcError(status))
+            gateway = make_gateway({"a:1": broken, "b:2": helpers.FakeBarrel(helpers.results(3))})
+            for _ in range(20):
+                self.assertEqual(len(search(gateway, "coimbra")), 3)
+            self.assertLessEqual(len(broken.searched), 1)  # out until its next heartbeat
+
+    def test_all_barrels_down(self):
+        """With every Barrel failing the client gets UNAVAILABLE 'no active barrels'."""
+        barrels = {
+            "a:1": helpers.FakeBarrel(error=helpers.FakeRpcError(UNAVAILABLE)),
+            "b:2": helpers.FakeBarrel(error=helpers.FakeRpcError(UNAVAILABLE)),
+        }
+        gateway = make_gateway(barrels)
+        with self.assertRaises(helpers.Aborted) as error:
+            search(gateway, "coimbra")
+        self.assertEqual(error.exception.code, UNAVAILABLE)
+        self.assertEqual(error.exception.details, "no active barrels")
+
+    def test_zero_barrels(self):
+        """With no Barrel at all the search fails with a clear error, and health says unhealthy."""
+        gateway = make_gateway({})
+        with self.assertRaises(helpers.Aborted) as error:
+            search(gateway, "coimbra")
+        self.assertEqual(error.exception.details, "no active barrels")
+        health = gateway.Health(empty_pb2.Empty(), CONTEXT)
+        self.assertEqual((health["healthy"], health["barrels"]), (False, 0))
+
+    def test_error_answered_by_a_barrel_is_passed_on(self):
+        """A Barrel that answers with an error (not 'down') is not retried: the client sees that error."""
+        gateway = make_gateway({"a:1": helpers.FakeBarrel(error=helpers.FakeRpcError(grpc.StatusCode.INTERNAL))})
+        with self.assertRaises(helpers.Aborted) as error:
+            search(gateway, "coimbra")
+        self.assertEqual(error.exception.code, grpc.StatusCode.INTERNAL)
+
+    def test_barrel_comes_back_with_its_heartbeat(self):
+        """A Barrel out after a failure is used again once it sends a heartbeat."""
+        broken = helpers.FakeBarrel(error=helpers.FakeRpcError(UNAVAILABLE))
+        gateway = make_gateway({"a:1": broken})
+        with self.assertRaises(helpers.Aborted):
+            search(gateway, "x")
+        self.assertEqual(gateway.Health(empty_pb2.Empty(), CONTEXT)["barrels"], 0)
+        broken.error = None
+        broken.results = helpers.results(2)
+        gateway.RegisterBarrel(googol_pb2.RegisterBarrelRequest(address="a:1"), CONTEXT)
+        self.assertEqual(len(search(gateway, "x")), 2)
+
+    def test_barrel_without_heartbeats_is_not_used(self):
+        """After 3 missed heartbeat intervals a Barrel is not searched; its next heartbeat brings it back."""
+        gateway = make_gateway({"a:1": helpers.FakeBarrel(helpers.results(1))}, heartbeat_interval=0.02)
+        time.sleep(0.15)
+        with self.assertRaises(helpers.Aborted):
+            search(gateway, "x")
+        gateway.RegisterBarrel(googol_pb2.RegisterBarrelRequest(address="a:1"), CONTEXT)
+        self.assertEqual(len(search(gateway, "x")), 1)
+
+    def test_barrel_not_assigned_is_not_used(self):
+        """A Barrel that sends heartbeats but is not assigned to this Gateway is ignored."""
+        gateway = make_gateway({"a:1": helpers.FakeBarrel(helpers.results(1))})
+        gateway.RegisterBarrel(googol_pb2.RegisterBarrelRequest(address="c:3"), CONTEXT)
+        self.assertEqual(gateway.Health(empty_pb2.Empty(), CONTEXT)["barrels"], 1)
+
+    def test_barrel_added_while_running(self):
+        """A Barrel added to the assignment (the config) is used by the next search, with nothing restarted."""
+        barrels = {}
+        gateway = make_gateway(barrels)
+        with self.assertRaises(helpers.Aborted):
+            search(gateway, "x")
+        barrels["a:1"] = helpers.FakeBarrel(helpers.results(4))
+        gateway.RegisterBarrel(googol_pb2.RegisterBarrelRequest(address="a:1"), CONTEXT)
+        gateway.barrels["a:1"].stub = barrels["a:1"]
+        self.assertEqual(len(search(gateway, "x")), 4)
+
+
+class StatsTest(unittest.TestCase):
+    """The statistics asked by the enunciado: top searches, active Barrels with size, answer times."""
+
+    def setUp(self):
+        """A Gateway with two Barrels of different sizes."""
+        self.gateway = make_gateway(
+            {"a:1": helpers.FakeBarrel(helpers.results(3)), "b:2": helpers.FakeBarrel(helpers.results(5))}
+        )
+
+    def stats(self):
+        """Ask the statistics once.
+
+        Returns:
+            googol_pb2.StatsResponse: The statistics.
+        """
+        return self.gateway.Stats(empty_pb2.Empty(), CONTEXT)
+
+    def test_top_ten_searches(self):
+        """The 10 most common queries, most common first."""
+        for i in range(12):
+            for _ in range(12 - i):
+                search(self.gateway, "word%d" % i)
+        top = list(self.stats().top_searches)
+        self.assertEqual(len(top), 10)
+        self.assertEqual(top[:3], ["word0", "word1", "word2"])
+        self.assertNotIn("word11", top)
+
+    def test_queries_are_counted_after_normalising(self):
+        """'Coimbra' and ' coimbra! ' are the same search."""
+        search(self.gateway, "Coimbra")
+        search(self.gateway, " coimbra! ")
+        search(self.gateway, "porto")
+        self.assertEqual(list(self.stats().top_searches), ["coimbra", "porto"])
+
+    def test_active_barrels_with_their_size(self):
+        """Each active Barrel is listed with the size of its index."""
+        sizes = {b.address: b.size for b in self.stats().barrels}
+        self.assertEqual(sizes, {"a:1": 3, "b:2": 5})
+        self.assertEqual(self.stats().indexed_pages, 5)
+
+    def test_dead_barrel_is_not_listed(self):
+        """A Barrel that does not answer is not among the active ones."""
+        self.gateway.barrels["a:1"].stub.error = helpers.FakeRpcError(UNAVAILABLE)
+        self.assertEqual([b.address for b in self.stats().barrels], ["b:2"])
+
+    def test_answer_times_are_recorded_per_barrel(self):
+        """Every answered search is counted for the Barrel that answered, to average its time."""
+        for _ in range(20):
+            search(self.gateway, "x")
+        calls = sum(info.calls for info in self.gateway.barrels.values())
+        self.assertEqual(calls, 20)
+        for barrel in self.stats().barrels:
+            self.assertGreaterEqual(barrel.avg_ds, 0.0)
+
+    def test_indexing_time(self):
+        """The time from entering the queue to being searchable is averaged; unknown URLs are ignored."""
+        index_url(self.gateway, "http://site.test/a")
+        time.sleep(0.1)
+        self.gateway.Indexed(googol_pb2.UrlRequest(url="http://site.test/a"), CONTEXT)
+        self.gateway.Indexed(googol_pb2.UrlRequest(url="http://site.test/unknown"), CONTEXT)
+        self.assertGreaterEqual(self.stats().avg_index_seconds, 0.1)
+        self.assertEqual(self.gateway.indexed, 1)
+
+    def test_stats_are_pushed_when_they_change(self):
+        """WatchStats sends the current stats at once, then one message when something changes (no polling)."""
+        stream = self.gateway.WatchStats(empty_pb2.Empty(), CONTEXT)
+        first = next(stream)
+        self.assertEqual(list(first.top_searches), [])
+        timer = threading.Timer(0.2, search, args=(self.gateway, "coimbra"))
+        timer.start()
+        started = time.monotonic()
+        second = next(stream)
+        timer.join()
+        stream.close()
+        self.assertEqual(list(second.top_searches), ["coimbra"])
+        self.assertGreaterEqual(time.monotonic() - started, 0.15)
+
+
+if __name__ == "__main__":
+    unittest.main()
