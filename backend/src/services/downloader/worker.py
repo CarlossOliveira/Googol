@@ -11,9 +11,11 @@ Layer 3 (wiring). There is no orchestrator: src/downloader.py starts WORKERS of 
 If a delivery fails (a barrel missing: inconsistent, nothing new searchable), the worker stops sending (Backoff: 1 s,
 2 s, 4 s ... BARREL_WAIT_MAX) but keeps crawling into the buffer; when the buffer is full it stops taking URLs and
 sleeps until the pause is over, then tries the oldest page again. A worker never dies on a URL: any exception is
-printed and the loop goes on.
+logged and the loop goes on. Only stop() (Ctrl+C in src/downloader.py) ends it.
 """
 
+import logging
+import threading
 import time
 from collections import deque
 
@@ -25,6 +27,8 @@ from services.common.threads.loop import Loop
 from services.downloader.components.web import fetch, parse
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
+#: This module's logger (the entry point decides where the logs go).
+log = logging.getLogger(__name__)
 #: Seconds: longest pause between delivery tries while some barrel does not answer.
 BARREL_WAIT_MAX = 30
 #: Seconds to wait after a Gateway did not answer (or after an unexpected error), before going on.
@@ -45,6 +49,7 @@ class Worker(Loop):
         rpc_timeout (float): Seconds for a Gateway call, on top of NextUrl's own wait.
         next_url_wait (float): Seconds the Gateway holds NextUrl while its queue is empty.
         backoff (Backoff): The pause of the deliveries (only this thread uses it).
+        stopping (threading.Event): Set by stop(); the worker ends at its next round.
         turn (int): Which Gateway of the list to ask next.
     """
 
@@ -71,13 +76,23 @@ class Worker(Loop):
         self.next_url_wait = next_url_wait
         self.backoff = Backoff(BARREL_WAIT_MAX)
         self.turn = 0
+        self.stopping = threading.Event()
+
+    def stop(self):
+        """Ask the worker to end: it finishes the round in progress, tries once to deliver its buffer and returns."""
+        self.stopping.set()
 
     def step(self):
         """One round: deliver what can be delivered, then crawl one URL, or wait if the buffer is full.
 
+        After stop(), the round is a last delivery try instead.
+
         Returns:
-            bool: Always True: the worker never ends by itself.
+            bool: False once stop() was called (the thread ends), otherwise True.
         """
+        if self.stopping.is_set():
+            self._finish()
+            return False
         try:
             self._deliver()
             if len(self.buffer) < self.buffer_size:
@@ -85,9 +100,18 @@ class Worker(Loop):
             else:
                 self._wait_for_barrels()
         except Exception as e:  # a bug must not kill the worker; the pause keeps it from spinning
-            print(self.name, "failed:", repr(e))
+            log.exception("worker step failed")
             time.sleep(GATEWAY_RETRY)
         return True
+
+    def _finish(self):
+        """Try one last delivery and log the pages that could not be delivered (they are lost with the process)."""
+        try:
+            self._deliver()
+        except Exception:
+            log.exception("last delivery failed")
+        if len(self.buffer) > 0:
+            log.warning("pages lost on shutdown", extra={"pages": len(self.buffer)})
 
     def _deliver(self):
         """Deliver the buffered pages in order, unless paused; stop at the first one that fails (and pause)."""
@@ -112,13 +136,13 @@ class Worker(Loop):
         try:
             self.gateway_stubs.get(address).Indexed(googol_pb2.UrlRequest(url=url), timeout=self.rpc_timeout)
         except Exception as e:  # only a statistic is lost
-            print(self.name, "could not report", url, "indexed:", repr(e))
+            log.warning("could not report indexed", extra={"url": url, "error": repr(e)})
 
     def _wait_for_barrels(self):
         """Buffer full: take no more URLs and sleep until the pause is over (then the oldest page is tried again)."""
         remaining = self.backoff.retry_at - time.monotonic()
         if remaining > 0:
-            time.sleep(remaining)
+            self.stopping.wait(remaining)  # like sleep, but stop() wakes it up
 
     def _crawl_one(self):
         """Take one URL from the next Gateway, crawl it, send its links back and buffer the page.
@@ -136,7 +160,7 @@ class Worker(Loop):
         try:
             url = stub.NextUrl(empty_pb2.Empty(), timeout=self.next_url_wait + self.rpc_timeout).url
         except Exception as e:  # down, restarting or at its call limit: try the next one after a short wait
-            print(self.name, "gateway", address, "failed:", repr(e))
+            log.warning("gateway failed", extra={"gateway": address, "error": repr(e)})
             time.sleep(GATEWAY_RETRY)
             return
         if url == "":
@@ -147,11 +171,11 @@ class Worker(Loop):
                 return
             page = parse(url, html)
         except Exception as e:  # dead link, bad HTML...: skip it
-            print("skip", url, e)
+            log.info("skipped url", extra={"url": url, "error": str(e)})
             return
         try:
             stub.AddUrls(googol_pb2.UrlList(urls=page["links"]), timeout=self.rpc_timeout)
         except Exception as e:
             # ponytail: the links of this page are lost if its Gateway fails right now; retry AddUrls if that matters
-            print(self.name, "links of", url, "lost:", repr(e))
+            log.warning("links lost", extra={"url": url, "error": repr(e)})
         self.buffer.append((address, page))

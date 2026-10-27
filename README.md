@@ -36,23 +36,23 @@ flowchart LR
     CFG -.-> BR
 ```
 
-| De → para | Chamadas | Para quê |
-| --- | --- | --- |
-| Cliente → Gateway | `IndexUrl`, `Search`, `Inlinks`, `WatchStats` | As opções do menu; failover para a Gateway seguinte (também a meio do stream das estatísticas) |
-| Worker → Gateway | `NextUrl` (bloqueia com a fila vazia), `AddUrls`, `Indexed` | Ir buscar trabalho, devolver os links encontrados, reportar o tempo de indexação |
-| Worker → Barrels do pool | `IndexPage` → ACK, depois `Commit` | Reliable multicast: a página só fica pesquisável com o ACK de todos |
-| Gateway → um Barrel | `Search`, `Inlinks`, `Size` | Responder ao cliente, com failover para outro Barrel |
-| Barrel → Gateways | `RegisterBarrel` | Heartbeat: sem ele durante 3 intervalos, o Barrel deixa de ser usado |
-| Worker → Web | HTTP `GET` | Descarregar as páginas |
+| De → para                | Chamadas                                                          | Para quê                                                                                          |
+| ------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Cliente → Gateway        | `IndexUrl`, `Search`, `Inlinks`, `WatchStats`             | As opções do menu; failover para a Gateway seguinte (também a meio do stream das estatísticas) |
+| Worker → Gateway         | `NextUrl` (bloqueia com a fila vazia), `AddUrls`, `Indexed` | Ir buscar trabalho, devolver os links encontrados, reportar o tempo de indexação                 |
+| Worker → Barrels do pool | `IndexPage` → ACK, depois `Commit`                           | Reliable multicast: a página só fica pesquisável com o ACK de todos                             |
+| Gateway → um Barrel      | `Search`, `Inlinks`, `Size`                                 | Responder ao cliente, com failover para outro Barrel                                               |
+| Barrel → Gateways        | `RegisterBarrel`                                                | Heartbeat: sem ele durante 3 intervalos, o Barrel deixa de ser usado                               |
+| Worker → Web             | HTTP `GET`                                                      | Descarregar as páginas                                                                            |
 
 Quatro tipos de processo, cada um com quantas instâncias se quiser: `src/gateway.py`, `src/downloader.py`, `src/barrel.py` e `src/client.py`.
 
-| Componente                     | Função |
-| ------------------------------ | ------ |
-| **Gateway**              | Porta de entrada dos clientes. Escolhe um Barrel para cada pesquisa e faz failover para outro se falhar. Tem a **fila única de URLs** dos Downloaders (em memória) e o registo dos URLs já aceites, para nenhum ser descarregado duas vezes. |
-| **Downloader**           | Um processo com `WORKERS` threads independentes, sem orquestrador. Cada worker pede um URL à Gateway, descarrega e analisa a página (BeautifulSoup), devolve à Gateway os links encontrados e entrega a página a todos os Barrels a partir do seu buffer de saída. |
+| Componente                     | Função                                                                                                                                                                                                                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Gateway**              | Porta de entrada dos clientes. Escolhe um Barrel para cada pesquisa e faz failover para outro se falhar. Tem a **fila única de URLs** dos Downloaders (em memória) e o registo dos URLs já aceites, para nenhum ser descarregado duas vezes.                                |
+| **Downloader**           | Um processo com `WORKERS` threads independentes, sem orquestrador. Cada worker pede um URL à Gateway, descarrega e analisa a página (BeautifulSoup), devolve à Gateway os links encontrados e entrega a página a todos os Barrels a partir do seu buffer de saída.            |
 | **Index Storage Barrel** | Uma réplica do índice invertido, num processo próprio, guardada num ficheiro ZODB: cada passo entra numa só transação, por isso um crash nunca deixa uma página a meio. Só responde às pesquisas com páginas confirmadas (com commit), ordenadas por ligações recebidas. |
-| **Cliente**              | Menu de texto (`src/client.py`): indexar um URL, pesquisar (10 resultados por página), estatísticas e ligações para um URL. Usa a primeira das suas Gateways que responder e repete o pedido quando nenhuma responde. |
+| **Cliente**              | Menu de texto (`src/client.py`): indexar um URL, pesquisar (10 resultados por página), estatísticas e ligações para um URL. Usa a primeira das suas Gateways que responder e repete o pedido quando nenhuma responde.                                                          |
 
 ### Pesquisa
 
@@ -119,23 +119,24 @@ localhost:9101.gateways=localhost:9090    # o Barrel localhost:9101 só envia he
 localhost:9401.gateways=localhost:9091    # o cliente arrancado como localhost:9401 só usa esta Gateway
 ```
 
-| Atribuição | Quem | O que escolhe |
-| --- | --- | --- |
+| Atribuição             | Quem                        | O que escolhe                                                     |
+| ------------------------ | --------------------------- | ----------------------------------------------------------------- |
 | `<host:port>.gateways` | Downloader, Barrel, cliente | As Gateways de onde tira URLs / a quem envia heartbeats / que usa |
-| `<host:port>.barrels`  | Downloader, Gateway | O pool onde escreve (com ACK de todos) / os Barrels onde pesquisa |
+| `<host:port>.barrels`  | Downloader, Gateway         | O pool onde escreve (com ACK de todos) / os Barrels onde pesquisa |
 
 Para todos os Barrels terem as mesmas páginas, os Downloaders devem escrever em todos (sem atribuição `.barrels`, é o que acontece). Uma Gateway só usa um Barrel que lhe esteja atribuído **e** lhe envie heartbeats.
 
-| Definição            | Significado                                                                       | Exemplo |
-| -------------------- | --------------------------------------------------------------------------------- | ------- |
-| `BARREL_DATA`        | Pasta (dentro de `backend/`) com um ficheiro de índice por Barrel               | `data`  |
-| `WORKERS`            | Threads worker por processo Downloader                                           | `4`     |
-| `BUFFER_SIZE`        | Páginas que um worker guarda enquanto os Barrels do seu pool não estão todos acessíveis | `20` |
-| `GATEWAY_MAX_THREADS` | Máximo de chamadas que uma Gateway atende ao mesmo tempo (uma thread cada); acima disso recusa e o cliente/worker passa à Gateway seguinte | `200` |
-| `NEXT_URL_WAIT`      | Segundos que a Gateway segura um pedido de URL com a fila vazia                  | `10`    |
-| `HEARTBEAT_INTERVAL` | Segundos entre heartbeats dos Barrels; 3 em falta = morto                        | `5`     |
-| `BARREL_TIMEOUT`     | Segundos até uma chamada gRPC a um Barrel ou Gateway contar como falhada        | `5`     |
-| `FETCH_TIMEOUT`      | Segundos até um servidor Web que não responde contar como link morto            | `10`    |
+| Definição             | Significado                                                                                                                                  | Exemplo  |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `BARREL_DATA`         | Pasta (dentro de `backend/`) com um ficheiro de índice por Barrel                                                                         | `data` |
+| `LOG_DIR`             | Pasta (dentro de `backend/`) com um ficheiro de logs JSON (uma linha por evento) por processo: `<tipo>-<host>-<porta>.jsonl`                | `logs` |
+| `WORKERS`             | Threads worker por processo Downloader                                                                                                       | `4`    |
+| `BUFFER_SIZE`         | Páginas que um worker guarda enquanto os Barrels do seu pool não estão todos acessíveis                                                  | `20`   |
+| `GATEWAY_MAX_THREADS` | Máximo de chamadas que uma Gateway atende ao mesmo tempo (uma thread cada); acima disso recusa e o cliente/worker passa à Gateway seguinte | `200`  |
+| `NEXT_URL_WAIT`       | Segundos que a Gateway segura um pedido de URL com a fila vazia                                                                              | `10`   |
+| `HEARTBEAT_INTERVAL`  | Segundos entre heartbeats dos Barrels; 3 em falta = morto                                                                                    | `5`    |
+| `BARREL_TIMEOUT`      | Segundos até uma chamada gRPC a um Barrel ou Gateway contar como falhada                                                                    | `5`    |
+| `FETCH_TIMEOUT`       | Segundos até um servidor Web que não responde contar como link morto                                                                       | `10`   |
 
 ## Execução
 
@@ -182,14 +183,14 @@ Para a gerar localmente (a partir de `backend/`, com o venv do projeto):
 
 O site fica em `backend/docs/_build/site/index.html`. Para a ver com pesquisa e navegação a funcionar, servi-lo com `.venv/bin/python -m http.server -d docs/_build/site`.
 
-| Ficheiro | O que é |
-| --- | --- |
-| `backend/mkdocs.yml` | Configuração do MkDocs (tema Material, mkdocstrings com docstrings Google, Mermaid) |
-| `backend/docs/build.sh` | Gera o código gRPC, as páginas da API, os diagramas e o site (`mkdocs build --strict`) |
-| `backend/docs/deps.py` | O grafo de `import`s entre módulos, agrupado por camada (Mermaid) |
-| `backend/docs/api_pages.py` | Uma página por módulo, mais o índice da API |
-| `backend/docs/pages/` | As páginas escritas à mão (início, arquitetura, pontos de entrada, contrato) |
-| `.github/workflows/docs.yml` | O CD: gera o site e publica-o no GitHub Pages |
+| Ficheiro                       | O que é                                                                                   |
+| ------------------------------ | ------------------------------------------------------------------------------------------ |
+| `backend/mkdocs.yml`         | Configuração do MkDocs (tema Material, mkdocstrings com docstrings Google, Mermaid)      |
+| `backend/docs/build.sh`      | Gera o código gRPC, as páginas da API, os diagramas e o site (`mkdocs build --strict`) |
+| `backend/docs/deps.py`       | O grafo de `import`s entre módulos, agrupado por camada (Mermaid)                       |
+| `backend/docs/api_pages.py`  | Uma página por módulo, mais o índice da API                                             |
+| `backend/docs/pages/`        | As páginas escritas à mão (início, arquitetura, pontos de entrada, contrato)           |
+| `.github/workflows/docs.yml` | O CD: gera o site e publica-o no GitHub Pages                                              |
 
 Configuração única no GitHub: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 
@@ -213,28 +214,28 @@ for s in gateway.WatchStats(empty_pb2.Empty()):                                #
 gateway.Health(empty_pb2.Empty())                                              # estado de saúde
 ```
 
-| Método                     | Devolve                                                                                                     |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `IndexUrl(url)`           | `is_new`: `false` se o URL é inválido (só `http`/`https`) ou já conhecido                       |
-| `Search(query, page)`     | `results`: lista de `{url, title, snippet}`, 10 por página; uma palavra, ou várias como expressão exata |
-| `Inlinks(url)`            | `urls`: lista de URLs que ligam para `url`                                                              |
+| Método                     | Devolve                                                                                                                                                                                                                                                           |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IndexUrl(url)`           | `is_new`: `false` se o URL é inválido (só `http`/`https`) ou já conhecido                                                                                                                                                                             |
+| `Search(query, page)`     | `results`: lista de `{url, title, snippet}`, 10 por página; uma palavra, ou várias como expressão exata                                                                                                                                                    |
+| `Inlinks(url)`            | `urls`: lista de URLs que ligam para `url`                                                                                                                                                                                                                    |
 | `Stats()`                 | `{top_searches, barrels: [{address, size, avg_ds}], indexed_pages, avg_index_seconds}`: `avg_ds` é o tempo médio de resposta às pesquisas por Barrel (décimas de segundo), `avg_index_seconds` o tempo médio do pedido até a página ser pesquisável |
-| `WatchStats()`            | *stream* de `Stats`: as atuais de imediato e depois uma mensagem **só quando mudam** (uma pesquisa, uma página que fica pesquisável, um Barrel que entra ou sai), até o cliente cancelar |
-| `Health()`                | `Struct` com `{healthy, barrels, queued}`                                                               |
-| `RegisterBarrel(address)` | registo e heartbeat de um Barrel (chamar a cada `HEARTBEAT_INTERVAL` s)                                   |
-| `NextUrl()`               | o próximo URL da fila (para os workers); bloqueia até haver um, ou `""` ao fim de `NEXT_URL_WAIT` s      |
-| `AddUrls(urls)`           | junta à fila os links encontrados que ainda não foram aceites                                           |
-| `Indexed(url)`            | um worker avisa que a página desse URL já é pesquisável (para o tempo de indexação)                      |
+| `WatchStats()`            | *stream* de `Stats`: as atuais de imediato e depois uma mensagem **só quando mudam** (uma pesquisa, uma página que fica pesquisável, um Barrel que entra ou sai), até o cliente cancelar                                                            |
+| `Health()`                | `Struct` com `{healthy, barrels, queued}`                                                                                                                                                                                                                     |
+| `RegisterBarrel(address)` | registo e heartbeat de um Barrel (chamar a cada `HEARTBEAT_INTERVAL` s)                                                                                                                                                                                         |
+| `NextUrl()`               | o próximo URL da fila (para os workers); bloqueia até haver um, ou `""` ao fim de `NEXT_URL_WAIT` s                                                                                                                                                         |
+| `AddUrls(urls)`           | junta à fila os links encontrados que ainda não foram aceites                                                                                                                                                                                                   |
+| `Indexed(url)`            | um worker avisa que a página desse URL já é pesquisável (para o tempo de indexação)                                                                                                                                                                         |
 
 ## API dos Index Storage Barrels (gRPC)
 
-| Método             | Descrição                                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------------- |
+| Método             | Descrição                                                                                                                                                                |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Search(terms)`   | páginas confirmadas com a palavra, ou com as palavras como expressão exata, `{url, title, snippet}`, ordenadas por ligações recebidas (decrescente; empates por URL) |
-| `Inlinks(url)`    | lista de URLs que ligam para `url`                                                                    |
-| `Size()`          | número de páginas confirmadas                                                                         |
-| `IndexPage(Page)` | passo 1: guarda a página como pendente; responder é o ACK (também para uma página que já tem)          |
-| `Commit(url)`     | passo 2: a página pendente fica pesquisável; `NOT_FOUND` se o Barrel nunca a recebeu                   |
+| `Inlinks(url)`    | lista de URLs que ligam para `url`                                                                                                                                       |
+| `Size()`          | número de páginas confirmadas                                                                                                                                            |
+| `IndexPage(Page)` | passo 1: guarda a página como pendente; responder é o ACK (também para uma página que já tem)                                                                         |
+| `Commit(url)`     | passo 2: a página pendente fica pesquisável; `NOT_FOUND` se o Barrel nunca a recebeu                                                                                   |
 
 ## Estrutura do código
 

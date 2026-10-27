@@ -5,6 +5,7 @@ The address is the one the others reach it at (it listens on that port on every 
 it: <host:port>.gateways picks the Gateways it sends heartbeats to (without it, every one).
 """
 
+import logging
 import sys
 from concurrent import futures
 from pathlib import Path
@@ -13,6 +14,7 @@ import grpc
 
 from services.barrel.barrel import Barrel
 from services.common.config.config import Config
+from services.common.log.start_logging import start_logging
 from stubs.proto import googol_pb2_grpc
 
 if __name__ == "__main__":
@@ -22,6 +24,7 @@ if __name__ == "__main__":
     address = sys.argv[1]
     backend = Path(__file__).parent.parent
     config = Config(backend / "googol.properties")
+    start_logging(backend / config.get("LOG_DIR"), "barrel", address)
     data = backend / config.get("BARREL_DATA")
     data.mkdir(exist_ok=True)
     path = data / ("barrel-" + address.replace(":", "-") + ".fs")
@@ -30,5 +33,13 @@ if __name__ == "__main__":
     googol_pb2_grpc.add_BarrelServicer_to_server(barrel, server)
     server.add_insecure_port("[::]:" + address.rpartition(":")[2])
     server.start()
-    print("Barrel at", address, "index in", path)
-    server.wait_for_termination()
+    log = logging.getLogger("barrel")
+    log.info("listening", extra={"address": address, "index": str(path)})
+    try:
+        server.wait_for_termination()
+    except KeyboardInterrupt:
+        log.info("stopping")
+        # IndexPage/Commit in progress get BARREL_TIMEOUT seconds to finish; only then is the index closed
+        server.stop(float(config.get("BARREL_TIMEOUT"))).wait()
+        barrel.index.close()
+        log.info("stopped")

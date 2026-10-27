@@ -43,6 +43,7 @@ backend/
     flow/                                    backoff.py (Backoff: pausa exponencial 1, 2, 4… s até um máximo)
     threads/                                 loop.py (Loop: a thread daemon de todo o backend; uma exceção no passo termina-a), periodic.py (Periodic: Loop que corre uma função de X em X s),
                                              thread_per_task.py (ThreadPerTask: executor com uma thread nova por tarefa, no máximo N ao mesmo tempo)
+    log/                                     json_formatter.py (JsonFormatter: um registo = uma linha JSON), start_logging.py (start_logging: ficheiro rotativo `<LOG_DIR>/<tipo>-<host>-<porta>.jsonl` + consola)
     heartbeat/                               pulse.py (Pulse: último heartbeat), registry.py (Registry: Pulse de cada emissor, quem está vivo)
   src/services/gateway/components/         CAMADA 2: barrel_info.py (BarrelInfo: stub + tempos de resposta), seen.py (Seen: URLs já aceites)
   src/services/downloader/components/      CAMADA 2: publisher.py (Publisher: reliable multicast de uma página), web.py (fetch/parse, sem threads nem gRPC)
@@ -160,7 +161,7 @@ Só via `backend/googol.properties` (versionado, já funcional: clonar e correr,
 
 **Instâncias por localização na rede, nunca por nome** (decisão do autor). Cada processo arranca com o seu `host:port`. Chaves (lidas pela `Resources`, [resources.py](../backend/src/services/common/config/resources.py)): `GATEWAYS` e `BARRELS` (todas as instâncias de cada tipo), `pool.<nome>=host:port,...` (grupos), e atribuições opcionais `<host:port>.gateways` (Downloader: de onde tira URLs; Barrel: a quem envia heartbeats; cliente: que Gateways usa) e `<host:port>.barrels` (Downloader: o pool onde escreve com ACK de todos; Gateway: onde pesquisa). Cada item de uma lista é um `host:port` ou um `pool.<nome>`. Sem atribuição, a instância usa todas as do tipo (`Resources.of` cai em `every`).
 
-Definições lidas no arranque: `BARREL_DATA` (pasta dos índices), `WORKERS` (por Downloader), `BUFFER_SIZE` (páginas por worker), `GATEWAY_MAX_THREADS` (chamadas em simultâneo por Gateway), `NEXT_URL_WAIT` (s), `HEARTBEAT_INTERVAL` (s), `BARREL_TIMEOUT` (s, chamadas gRPC a Barrels e Gateways), `FETCH_TIMEOUT` (s, download das páginas). Faltar uma chave dá `KeyError`. Ao acrescentar uma, atualizar `googol.properties` e o README.
+Definições lidas no arranque: `BARREL_DATA` (pasta dos índices), `LOG_DIR` (pasta dos logs), `WORKERS` (por Downloader), `BUFFER_SIZE` (páginas por worker), `GATEWAY_MAX_THREADS` (chamadas em simultâneo por Gateway), `NEXT_URL_WAIT` (s), `HEARTBEAT_INTERVAL` (s), `BARREL_TIMEOUT` (s, chamadas gRPC a Barrels e Gateways), `FETCH_TIMEOUT` (s, download das páginas). Faltar uma chave dá `KeyError`. Ao acrescentar uma, atualizar `googol.properties` e o README.
 
 **Listas relidas em runtime** (princípio 1): quem precisa de uma lista recebe uma função que a devolve no momento (`barrels`/`gateways` de `src/downloader.py` para o `Publisher` e os `Worker`, `barrels` de `src/gateway.py` para a `Gateway`, `gateways` de `src/client.py` para o `GatewayClient`; todas por `Resources`), nunca a lista. Os outros valores são lidos no arranque de cada processo.
 
@@ -173,6 +174,8 @@ Definições lidas no arranque: `BARREL_DATA` (pasta dos índices), `WORKERS` (p
 - **Código simples e direto** (preferência do autor): sem `lambda`s, abstrações ou truques para encurtar. Preferir `if/else`, ciclos `while` e variáveis com nome claras, mesmo que fiquem mais linhas.
 - Atalhos deliberados estão marcados com `# ponytail:` e o limite conhecido. Procurar com `grep -rn "ponytail:" backend --include="*.py"` antes de mexer.
 - Validar URLs (só `http`/`https`) em qualquer entrada: `Gateway._accept` e nos Barrels.
+- **Logs:** nunca `print` no backend (só o `usage:` e o menu do cliente). Cada módulo faz `log = logging.getLogger(__name__)` e regista com os dados em `extra={...}` (`url`, `barrel`, `error`…; nunca chaves reservadas como `name`); só os pontos de entrada chamam `start_logging`. `log.exception` só para bugs (traceback); falhas esperadas são `warning`/`info`.
+- **Shutdown com Ctrl+C:** os três pontos de entrada apanham `KeyboardInterrupt`. Gateway e Barrel fazem `server.stop(BARREL_TIMEOUT).wait()` (as chamadas em curso acabam; `NextUrl`/`WatchStats` são cortados); o Barrel fecha depois o `Index` (`Index.close()`, ZODB). O Downloader chama `Worker.stop()` em todos: cada worker acaba a ronda, tenta uma última entrega do buffer e regista `pages lost on shutdown` se sobrar alguma (perdem-se com o processo, como na limitação já conhecida). Ordem aconselhada ao parar tudo: Downloaders, Gateways, Barrels.
 - **Sem espera ativa:** quem espera por trabalho bloqueia (`NextUrl` na `queue.Queue`) ou dorme até um instante conhecido (fim da pausa do `Backoff`). Nunca ciclos a perguntar sem dormir.
 - **CI** ([.github/workflows/CI.yml](../.github/workflows/CI.yml)): em cada push para `main` corre `ruff check backend` e `ruff format --check backend` (regras em `backend/ruff.toml`, incluindo as docstrings). A documentação tem o seu próprio workflow (ver "Documentação"). Depois de mexer no código, correr `ruff format backend` e `ruff check backend` para não partir o build.
 - **Sem testes de unidade no repo**, por decisão do autor (foram removidos). Não os voltar a criar sem pedido. Para verificar, usar scripts descartáveis fora do repo (scratchpad): copiar `backend/src` para lá com um `googol.properties` de teste (intervalos curtos, `WORKERS=1`, `BUFFER_SIZE` pequeno), servir páginas locais com `python -m http.server`, arrancar Barrels, Gateway e Downloader e chamar a Gateway com `googol_pb2_grpc.GatewayStub(grpc.insecure_channel("localhost:9090"))`.
@@ -187,7 +190,7 @@ Definições lidas no arranque: `BARREL_DATA` (pasta dos índices), `WORKERS` (p
 - Uma página que um Barrel rejeita **sempre** com erro (um defeito do Barrel) bloqueia o buffer desse worker: fica a ser tentada a cada 30 s.
 - Cada Barrel faz uma operação de cada vez (lock à volta da ligação ZODB): uma pesquisa espera por um `IndexPage`/`Commit`. `size()` e a contagem de inlinks percorrem as árvores (O(n)).
 - Uma Gateway só usa um Barrel atribuído que lhe envie heartbeats: atribuir-lhe um Barrel cujo `<host:port>.gateways` não a inclua deixa-o inutilizável nessa Gateway.
-- O `Seen` não tem limite. Falhas de rede ao descarregar (timeout, 5xx) são ignoradas como links mortos, não repetidas.
+- O `Seen` não tem limite. Falhas de rede ao descarregar (timeout, 403, 404…) são ignoradas como links mortos, não repetidas; só 502/503/504 são repetidos (`RETRY_PAUSES` em `web.py`: 2 repetições, após 1 s e 2 s).
 - Uma expressão só é encontrada nas primeiras `MAX_WORDS` palavras de uma página. O tempo de indexação é por Gateway (só os URLs da sua fila) e um URL cujo worker morre fica em `queued_at` para sempre (`# ponytail:`).
 - Não há cache de resultados na Gateway.
 

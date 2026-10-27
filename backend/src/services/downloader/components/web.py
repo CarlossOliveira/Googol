@@ -4,7 +4,9 @@ Layer 2 (downloader component). Parsing is done with BeautifulSoup (the enunciad
 words() the Gateway uses on queries.
 """
 
-from urllib.parse import urldefrag, urljoin, urlparse
+import time
+from urllib.error import HTTPError
+from urllib.parse import quote, urldefrag, urljoin, urlparse
 from urllib.request import Request, urlopen
 
 from bs4 import BeautifulSoup
@@ -17,12 +19,20 @@ from services.common.text.words import words
 MAX_WORDS = 20000
 #: User-Agent sent to every site the workers download from.
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"
+#: ASCII characters quote() must keep as they are in a URL (including "%", so existing escapes are not doubled).
+ASCII_PUNCTUATION = "%/:?=&#@!$'()*+,;~[]"
+#: HTTP codes that mean "try again soon" (bad gateway, unavailable, gateway timeout); every other error is final.
+RETRY_CODES = (502, 503, 504)
+#: Pauses in seconds between the tries of one download, so a page is tried len(RETRY_PAUSES) + 1 times.
+RETRY_PAUSES = (1, 2)
 
 
 def fetch(url, timeout):
     """Download a page, if it is HTML.
 
     At most 2 MB are read; the text is decoded with the page's charset (UTF-8 if it has none), bad bytes replaced.
+    A temporary server error (RETRY_CODES) is tried again after each pause in RETRY_PAUSES; this blocks the calling
+    worker thread, which has nothing else to do with this URL anyway.
 
     Args:
         url (str): An http(s) URL.
@@ -34,7 +44,32 @@ def fetch(url, timeout):
     Raises:
         urllib.error.URLError: The server cannot be reached, answers with an error or times out (a dead link).
     """
-    with urlopen(Request(url, headers={"User-Agent": USER_AGENT}), timeout=timeout) as r:
+    pauses = list(RETRY_PAUSES)
+    while True:
+        try:
+            return _download(url, timeout)
+        except HTTPError as e:
+            if e.code not in RETRY_CODES or not pauses:
+                raise
+            time.sleep(pauses.pop(0))
+
+
+def _download(url, timeout):
+    """Make one download attempt (see fetch).
+
+    Characters outside ASCII in the URL (e.g. ".../Página%20principal") are percent-encoded for the request, because
+    HTTP/1.1 request lines are ASCII; the URL kept and indexed is the one given. Existing "%XX" escapes are left alone.
+
+    Args:
+        url (str): An http(s) URL.
+        timeout (float): Seconds the server may take to answer.
+
+    Returns:
+        str | None: The HTML, or None if the page is not HTML.
+    """
+    # ponytail: a non-ASCII host name (IDN) is not converted to punycode, so such a URL fails as a dead link
+    request_url = quote(url, safe=ASCII_PUNCTUATION)
+    with urlopen(Request(request_url, headers={"User-Agent": USER_AGENT}), timeout=timeout) as r:
         if "html" not in r.headers.get("Content-Type", ""):
             return None
         return r.read(2_000_000).decode(r.headers.get_content_charset() or "utf-8", "replace")

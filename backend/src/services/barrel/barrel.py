@@ -12,6 +12,7 @@ Heartbeat: right away and every HEARTBEAT_INTERVAL seconds, RegisterBarrel goes 
 (``<host:port>.gateways`` in the config, or every one), re-read at each round.
 """
 
+import logging
 from urllib.parse import urlparse
 
 import grpc
@@ -22,6 +23,9 @@ from services.common.config.resources import Resources
 from services.common.rpc.stubs import Stubs
 from services.common.threads.periodic import Periodic
 from stubs.proto import googol_pb2, googol_pb2_grpc
+
+#: This module's logger (the entry point decides where the logs go).
+log = logging.getLogger(__name__)
 
 
 class Barrel(googol_pb2_grpc.BarrelServicer):
@@ -60,7 +64,7 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         try:
             addresses = self.resources.of(self.address, "gateways")
         except Exception as e:
-            print("heartbeat: no gateway list:", repr(e))
+            log.warning("heartbeat: no gateway list", extra={"error": repr(e)})
             return
         request = googol_pb2.RegisterBarrelRequest(address=self.address)
         for address in addresses:

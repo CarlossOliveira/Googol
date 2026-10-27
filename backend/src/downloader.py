@@ -6,11 +6,13 @@ it (<host:port>.gateways and <host:port>.barrels pick its Gateways and its pool 
 Start as many Downloaders (on as many machines) as wanted: they share the Gateways' queue.
 """
 
+import logging
 import sys
 from pathlib import Path
 
 from services.common.config.config import Config
 from services.common.config.resources import Resources
+from services.common.log.start_logging import start_logging
 from services.downloader.components.publisher import Publisher
 from services.downloader.worker import Worker
 
@@ -45,6 +47,7 @@ if __name__ == "__main__":
         print("usage: python src/downloader.py host:port")
         sys.exit(1)
     me = sys.argv[1]
+    start_logging(Path(__file__).parent.parent / config.get("LOG_DIR"), "downloader", me)
     publisher = Publisher(barrels, float(config.get("BARREL_TIMEOUT")))
     workers = []
     for i in range(int(config.get("WORKERS"))):
@@ -59,6 +62,18 @@ if __name__ == "__main__":
         )
         worker.start()
         workers.append(worker)
-    print("Downloader", me, "with", len(workers), "workers")
-    for worker in workers:
-        worker.join()  # they never end: keeps the process alive
+    log = logging.getLogger("downloader")
+    log.info("started", extra={"address": me, "workers": len(workers)})
+    try:
+        for worker in workers:
+            worker.join()  # they only end after stop(): keeps the process alive
+    except KeyboardInterrupt:
+        log.info("stopping")
+        for worker in workers:
+            worker.stop()
+        # a worker waiting for a URL or a web server ends when that call does, at most this long
+        wait = float(config.get("NEXT_URL_WAIT"))
+        wait += float(config.get("BARREL_TIMEOUT")) + float(config.get("FETCH_TIMEOUT"))
+        for worker in workers:
+            worker.join(timeout=wait)
+        log.info("stopped")

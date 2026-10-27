@@ -5,8 +5,13 @@ only when EVERY barrel acked, Commit to every barrel (the page becomes searchabl
 already has, so a failed delivery can always be tried again from the start.
 """
 
+import logging
+
 from services.common.rpc.stubs import Stubs
 from stubs.proto import googol_pb2, googol_pb2_grpc
+
+#: This module's logger (the entry point decides where the logs go).
+log = logging.getLogger(__name__)
 
 
 class Publisher:
@@ -48,13 +53,13 @@ class Publisher:
             try:
                 self.stubs.get(address).IndexPage(request, timeout=self.timeout)
             except Exception as e:  # unreachable OR answered with an error: no ACK either way
-                print("barrel", address, "did not ack", page["url"], repr(e))
+                log.warning("barrel did not ack", extra={"barrel": address, "url": page["url"], "error": repr(e)})
                 return False
         commit = googol_pb2.UrlRequest(url=page["url"])
         for address in addresses:
             try:
                 self.stubs.get(address).Commit(commit, timeout=self.timeout)
             except Exception as e:
-                print("barrel", address, "did not commit", page["url"], repr(e))
+                log.warning("barrel did not commit", extra={"barrel": address, "url": page["url"], "error": repr(e)})
                 return False
         return True

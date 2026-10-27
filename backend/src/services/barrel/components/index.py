@@ -208,6 +208,14 @@ class Index:
                 return list(self.inlinks[url])
             return []
 
+    def close(self):
+        """Close the database, after the operation in progress (it holds the lock) has finished.
+
+        Nothing may use the index afterwards.
+        """
+        with self.lock:
+            self.db.close()
+
     def size(self):
         """Count the searchable pages.
 

@@ -10,6 +10,7 @@ workers go on to their next Gateway. Each worker waiting in NextUrl holds one, s
 number of workers or clients are refused.
 """
 
+import logging
 import sys
 from pathlib import Path
 
@@ -17,6 +18,7 @@ import grpc
 
 from services.common.config.config import Config
 from services.common.config.resources import Resources
+from services.common.log.start_logging import start_logging
 from services.common.threads.thread_per_task import ThreadPerTask
 from services.gateway.gateway import Gateway
 from stubs.proto import googol_pb2_grpc
@@ -43,6 +45,7 @@ if __name__ == "__main__":
         print("usage: python src/gateway.py host:port")
         sys.exit(1)
     me = sys.argv[1]
+    start_logging(Path(__file__).parent.parent / config.get("LOG_DIR"), "gateway", me)
     gateway = Gateway(
         barrels,
         float(config.get("HEARTBEAT_INTERVAL")),
@@ -54,5 +57,12 @@ if __name__ == "__main__":
     googol_pb2_grpc.add_GatewayServicer_to_server(gateway, server)
     server.add_insecure_port("[::]:" + me.rpartition(":")[2])
     server.start()
-    print("Gateway at", me)
-    server.wait_for_termination()
+    log = logging.getLogger("gateway")
+    log.info("listening", extra={"address": me})
+    try:
+        server.wait_for_termination()
+    except KeyboardInterrupt:
+        log.info("stopping")
+        # calls in progress get BARREL_TIMEOUT seconds to finish, then the rest (NextUrl, WatchStats) are cancelled
+        server.stop(float(config.get("BARREL_TIMEOUT"))).wait()
+        log.info("stopped")
