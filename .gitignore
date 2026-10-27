@@ -11,3 +11,5 @@ MACOSX/
 
 .env
 !.env.example
+
+logs/

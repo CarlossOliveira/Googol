@@ -25,7 +25,7 @@ flowchart LR
     WEB[("Web")]
     CFG[/"googol.properties<br/>instâncias por host:port, pools,<br/>atribuições (relido em runtime)"/]
 
-    C -- "gRPC: IndexUrl, Search,<br/>Inlinks, Stats" --> G
+    C -- "gRPC: IndexUrl, Search,<br/>Inlinks, WatchStats" --> G
     G -- "gRPC: Search, Inlinks, Size<br/>(um Barrel, failover)" --> B
     B -- "gRPC: RegisterBarrel<br/>(heartbeat)" --> G
     W -- "gRPC: NextUrl (bloqueante),<br/>AddUrls, Indexed" --> G
@@ -38,7 +38,7 @@ flowchart LR
 
 | De → para | Chamadas | Para quê |
 | --- | --- | --- |
-| Cliente → Gateway | `IndexUrl`, `Search`, `Inlinks`, `Stats` | As opções do menu; failover para a Gateway seguinte |
+| Cliente → Gateway | `IndexUrl`, `Search`, `Inlinks`, `WatchStats` | As opções do menu; failover para a Gateway seguinte (também a meio do stream das estatísticas) |
 | Worker → Gateway | `NextUrl` (bloqueia com a fila vazia), `AddUrls`, `Indexed` | Ir buscar trabalho, devolver os links encontrados, reportar o tempo de indexação |
 | Worker → Barrels do pool | `IndexPage` → ACK, depois `Commit` | Reliable multicast: a página só fica pesquisável com o ACK de todos |
 | Gateway → um Barrel | `Search`, `Inlinks`, `Size` | Responder ao cliente, com failover para outro Barrel |
@@ -208,6 +208,8 @@ gateway.IndexUrl(googol_pb2.UrlRequest(url="https://www.uc.pt")).is_new        #
 gateway.Search(googol_pb2.SearchRequest(query="universidade", page=0)).results  # 10 resultados, mais ligações recebidas primeiro
 gateway.Inlinks(googol_pb2.UrlRequest(url="https://www.uc.pt")).urls           # páginas que ligam para este URL
 gateway.Stats(empty_pb2.Empty())                                               # pesquisas mais comuns, Barrels e tempos
+for s in gateway.WatchStats(empty_pb2.Empty()):                                # estatísticas: agora e a cada mudança
+    print(s.indexed_pages)
 gateway.Health(empty_pb2.Empty())                                              # estado de saúde
 ```
 
@@ -217,6 +219,7 @@ gateway.Health(empty_pb2.Empty())                                              #
 | `Search(query, page)`     | `results`: lista de `{url, title, snippet}`, 10 por página; uma palavra, ou várias como expressão exata |
 | `Inlinks(url)`            | `urls`: lista de URLs que ligam para `url`                                                              |
 | `Stats()`                 | `{top_searches, barrels: [{address, size, avg_ds}], indexed_pages, avg_index_seconds}`: `avg_ds` é o tempo médio de resposta às pesquisas por Barrel (décimas de segundo), `avg_index_seconds` o tempo médio do pedido até a página ser pesquisável |
+| `WatchStats()`            | *stream* de `Stats`: as atuais de imediato e depois uma mensagem **só quando mudam** (uma pesquisa, uma página que fica pesquisável, um Barrel que entra ou sai), até o cliente cancelar |
 | `Health()`                | `Struct` com `{healthy, barrels, queued}`                                                               |
 | `RegisterBarrel(address)` | registo e heartbeat de um Barrel (chamar a cada `HEARTBEAT_INTERVAL` s)                                   |
 | `NextUrl()`               | o próximo URL da fila (para os workers); bloqueia até haver um, ou `""` ao fim de `NEXT_URL_WAIT` s      |
@@ -381,5 +384,5 @@ Os atalhos deliberados estão assinalados no código com comentários `ponytail:
 - Os URLs que um worker tem no buffer, ou está a processar, perdem-se se o processo Downloader morrer (já saíram da fila e já estão marcados como aceites).
 - Cada Barrel faz uma operação de cada vez (um lock à volta do ZODB): uma pesquisa espera por um `IndexPage`/`Commit` e vice-versa.
 - Uma Gateway pode mandar uma pesquisa a um Barrel novo, ou fora do pool, que não tem todas as páginas.
-- As estatísticas são pedidas pelo cliente, não enviadas quando mudam. O tempo de indexação é medido por cada Gateway, só para os URLs que entraram na sua fila.
+- O tempo de indexação é medido por cada Gateway, só para os URLs que entraram na sua fila.
 - Uma expressão só é encontrada nas primeiras 20 000 palavras de uma página.

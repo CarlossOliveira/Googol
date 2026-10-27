@@ -68,3 +68,44 @@ class GatewayClient:
         if last is None:
             raise RuntimeError("no Gateway in the config (GATEWAYS)")
         raise last
+
+    def watch(self, method, request):
+        """Follow a server-streaming method, moving to the next Gateway when the stream breaks.
+
+        The stream has no deadline (it lasts until the caller stops). A Gateway failing with a code in DOWN, mid
+        stream or at the start, is skipped; ROUNDS rounds over every Gateway without a single message and the last
+        error is raised. Any message received gives a fresh ROUNDS. Closing the generator (or Ctrl+C in the loop
+        that reads it) cancels the call.
+
+        Args:
+            method (str): Gateway RPC name, e.g. "WatchStats".
+            request (google.protobuf.message.Message): Its request.
+
+        Yields:
+            google.protobuf.message.Message: Each message the Gateway streams.
+
+        Raises:
+            grpc.RpcError: No Gateway streamed (the last error), or one failed with another error.
+            RuntimeError: There is no Gateway in the config.
+        """
+        last = None
+        rounds = 0
+        while rounds < ROUNDS:
+            rounds += 1
+            for address in self.gateways():
+                call = getattr(self.stubs.get(address), method)(request)
+                try:
+                    for message in call:
+                        rounds = 0
+                        yield message
+                except grpc.RpcError as e:
+                    if e.code() not in DOWN:
+                        raise
+                    last = e
+                finally:
+                    call.cancel()
+            if rounds < ROUNDS:
+                time.sleep(rounds)
+        if last is None:
+            raise RuntimeError("no Gateway in the config (GATEWAYS)")
+        raise last

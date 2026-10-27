@@ -1,0 +1,48 @@
+# Googol: 1 Gateway, 2 Barrels, 2 Downloaders. Start:   docker compose up --build
+# Client (menu de texto):                                docker compose run --rm client
+# Logs: each process writes to ./logs/<service>.log (and still to `docker compose logs`).
+# Add an instance: copy a service here, add its host:port to backend/docker.properties (read at runtime).
+# Try failover: docker compose stop barrel2 (searches go on; indexing waits) / docker compose start barrel2.
+x-googol: &googol
+  build: ./backend
+  volumes:
+    - ./backend/docker.properties:/app/googol.properties:ro
+    - ./logs:/logs
+    # Only the barrels write here; each index file is named after its host:port, so they share the volume safely.
+    - data:/app/data
+  restart: unless-stopped
+
+services:
+  gateway:
+    <<: *googol
+    # exec keeps python as PID 1 (it gets the stop signal); tee copies its output to the log file.
+    command: bash -c 'exec python src/gateway.py gateway:9090 > >(tee -a /logs/gateway.log) 2>&1'
+    ports:
+      - "9090:9090"
+
+  barrel1:
+    <<: *googol
+    command: bash -c 'exec python src/barrel.py barrel1:9101 > >(tee -a /logs/barrel1.log) 2>&1'
+
+  barrel2:
+    <<: *googol
+    command: bash -c 'exec python src/barrel.py barrel2:9102 > >(tee -a /logs/barrel2.log) 2>&1'
+
+  downloader1:
+    <<: *googol
+    command: bash -c 'exec python src/downloader.py downloader1:9301 > >(tee -a /logs/downloader1.log) 2>&1'
+
+  downloader2:
+    <<: *googol
+    command: bash -c 'exec python src/downloader.py downloader2:9302 > >(tee -a /logs/downloader2.log) 2>&1'
+
+  client:
+    <<: *googol
+    command: python src/client.py
+    stdin_open: true
+    tty: true
+    restart: "no"
+    profiles: [client]
+
+volumes:
+  data:

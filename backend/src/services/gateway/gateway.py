@@ -45,7 +45,9 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         barrel_timeout (float): Seconds a barrel may take to answer before it counts as down.
         next_url_wait (float): Seconds NextUrl waits for a URL before answering "".
         lock (threading.Lock): Guards barrels (and the times in each BarrelInfo), searches, queued_at,
-            index_seconds and indexed. Never held while calling another process.
+            index_seconds, indexed and version. Never held while calling another process.
+        changed (threading.Condition): On lock; notified each time the stats may have changed (WatchStats waits on it).
+        version (int): Counts those changes.
         barrels (dict[str, BarrelInfo]): Every barrel that ever sent a heartbeat (or was assigned at start).
         assigned (Callable[[], list[str]]): The barrels this Gateway may search right now.
         barrel_beats (Registry): Which barrels sent a recent heartbeat.
@@ -69,6 +71,8 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         self.barrel_timeout = barrel_timeout
         self.next_url_wait = next_url_wait
         self.lock = threading.Lock()
+        self.changed = threading.Condition(self.lock)
+        self.version = 0
         self.barrels = {}
         self.assigned = barrels
         self.barrel_beats = Registry(3 * heartbeat_interval)
@@ -93,6 +97,14 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
                 stub = googol_pb2_grpc.BarrelStub(grpc.insecure_channel(address))
                 self.barrels[address] = BarrelInfo(stub)
         self.barrel_beats.beat(address)
+
+    def _bump(self):
+        """Tell the WatchStats calls that the stats may have changed.
+
+        Call it with lock held.
+        """
+        self.version += 1
+        self.changed.notify_all()
 
     def _usable(self):
         """Return the barrels this Gateway may use now.
@@ -160,6 +172,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
                 context.abort(e.code(), e.details())  # the barrel answered with an error: pass it on
             with self.lock:
                 info.record(time.perf_counter() - t)
+                self._bump()
             return result
         context.abort(grpc.StatusCode.UNAVAILABLE, "no active barrels")
 
@@ -197,6 +210,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             return googol_pb2.SearchResponse()
         with self.lock:
             self.searches[" ".join(terms)] += 1
+            self._bump()
         found = self._call(context, "Search", googol_pb2.BarrelSearchRequest(terms=terms))
         page = found.results[request.page * PAGE_SIZE : (request.page + 1) * PAGE_SIZE]
         return googol_pb2.SearchResponse(results=page)
@@ -216,12 +230,8 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         """
         return self._call(context, "Inlinks", request)
 
-    def Stats(self, request, context):
-        """Return the statistics.
-
-        Args:
-            request (google.protobuf.empty_pb2.Empty): Nothing.
-            context (grpc.ServicerContext): The call.
+    def _stats(self):
+        """Build the statistics now (asks each usable barrel its size).
 
         Returns:
             googol_pb2.StatsResponse: The 10 most common searches; per usable barrel its size and average search
@@ -248,7 +258,53 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         return googol_pb2.StatsResponse(
             top_searches=top, barrels=barrels, indexed_pages=pages, avg_index_seconds=round(avg_index, 2)
         )
-        # ponytail: pull-based; push on change needs client streaming, add if the UI must update live
+
+    def Stats(self, request, context):
+        """Return the statistics once.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            context (grpc.ServicerContext): The call.
+
+        Returns:
+            googol_pb2.StatsResponse: See _stats.
+        """
+        return self._stats()
+
+    def WatchStats(self, request, context):
+        """Stream the statistics: the current ones at once, then one message each time they change.
+
+        Sleeps on ``changed`` (no spinning), in slices of DISCONNECT_CHECK seconds: each slice it checks that the
+        client is still there and whether the usable barrels changed (a barrel dying or coming back raises no event
+        by itself). Searches, and pages becoming searchable, wake it at once. A message identical to the last one
+        sent is not sent. The call holds one Gateway thread for as long as the client watches.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            context (grpc.ServicerContext): The client's call.
+
+        Yields:
+            googol_pb2.StatsResponse: The statistics, each time they differ from the last message.
+        """
+        # ponytail: every search wakes every watcher, which asks each barrel its size; add a minimum gap between
+        # messages if many clients watch. Pages another Gateway's workers index do not wake this one (next change does)
+        version = -1
+        addresses = None
+        last = None
+        while context.is_active():
+            now = self._usable()
+            with self.changed:
+                if self.version == version and now == addresses:
+                    self.changed.wait(DISCONNECT_CHECK)
+                    now = self._usable()
+                    if self.version == version and now == addresses:
+                        continue
+                version = self.version
+            addresses = now
+            stats = self._stats()
+            if stats != last:
+                last = stats
+                yield stats
 
     def Health(self, request, context):
         """Return the Gateway's state.
@@ -339,4 +395,5 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             if request.url in self.queued_at:
                 self.index_seconds += time.monotonic() - self.queued_at.pop(request.url)
                 self.indexed += 1
+                self._bump()
         return empty_pb2.Empty()

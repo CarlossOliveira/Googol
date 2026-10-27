@@ -4,6 +4,8 @@ Layer 3 (wiring): the menu and how each answer is shown; GatewayClient picks the
 is in Portuguese, for the users; everything else is in English like the rest of the code.
 """
 
+import time
+
 import grpc
 from google.protobuf import empty_pb2
 
@@ -15,7 +17,7 @@ MENU = """
 Googol
   1 - Indexar URL
   2 - Pesquisar
-  3 - Estatísticas
+  3 - Estatísticas (em tempo real)
   4 - Ligações para um URL
   0 - Sair"""
 #: Results per page: the Gateway answers searches 10 at a time.
@@ -126,15 +128,29 @@ class Client:
                 return
 
     def stats(self):
-        """Option 3: show the statistics.
+        """Option 3: follow the statistics live, until Ctrl+C.
 
-        Indexed pages, average indexing time, active barrels with their processing time, and the top 10 searches.
+        The Gateway streams them: the current ones at once, then a new block each time they change. If the
+        Gateway dies the stream moves to another one (see GatewayClient.watch).
 
         Raises:
-            grpc.RpcError: No Gateway answered (see GatewayClient.call).
+            grpc.RpcError: No Gateway streamed (see GatewayClient.watch).
         """
-        s = self.gateway.call("Stats", empty_pb2.Empty())
-        print("\nPáginas indexadas:", s.indexed_pages)
+        print("\nEstatísticas em tempo real (só aparecem quando mudam). Ctrl+C para voltar ao menu.")
+        try:
+            for s in self.gateway.watch("WatchStats", empty_pb2.Empty()):
+                self._print_stats(s)
+        except KeyboardInterrupt:
+            print()
+
+    def _print_stats(self, s):
+        """Show one statistics message: indexed pages, average indexing time, active barrels, top 10 searches.
+
+        Args:
+            s (googol_pb2.StatsResponse): The statistics.
+        """
+        print("\n--- %s ---" % time.strftime("%H:%M:%S"))
+        print("Páginas indexadas:", s.indexed_pages)
         print("Tempo médio de indexação (do pedido até pesquisável): %.2f s" % s.avg_index_seconds)
         print("Barrels ativos (tempo médio de resposta às pesquisas, em décimas de segundo):")
         if len(s.barrels) == 0:

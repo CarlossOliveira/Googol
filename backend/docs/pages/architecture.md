@@ -19,7 +19,7 @@ flowchart LR
     end
     WEB[("Web")]
 
-    C -- "IndexUrl, Search, Inlinks, Stats" --> G
+    C -- "IndexUrl, Search, Inlinks, WatchStats" --> G
     G -- "Search, Inlinks, Size (um Barrel)" --> B
     B -- "RegisterBarrel (heartbeat)" --> G
     W -- "NextUrl (bloqueante), AddUrls, Indexed" --> G

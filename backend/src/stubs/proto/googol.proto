@@ -13,6 +13,8 @@ service Gateway {
     rpc Search (SearchRequest) returns (SearchResponse);
     rpc Inlinks (UrlRequest) returns (InlinksResponse);
     rpc Stats (google.protobuf.Empty) returns (StatsResponse);
+    // The current stats at once, then a new message each time they change (no periodic refresh), until the client cancels.
+    rpc WatchStats (google.protobuf.Empty) returns (stream StatsResponse);
     rpc Health (google.protobuf.Empty) returns (google.protobuf.Struct);
     rpc RegisterBarrel (RegisterBarrelRequest) returns (google.protobuf.Empty);  // also the barrel's heartbeat: call it every few seconds
     // Downloader workers: NextUrl blocks while the queue is empty and answers url "" when its wait runs out.
