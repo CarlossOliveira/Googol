@@ -19,19 +19,22 @@ import random
 import threading
 import time
 from collections import Counter
-from urllib.parse import urldefrag, urlparse
+from urllib.parse import urldefrag
 
 import grpc
 from google.protobuf import empty_pb2, json_format, struct_pb2
 
 from services.common.heartbeat.registry import Registry
 from services.common.text.words import words
+from services.common.url.is_safe_url import is_safe_url
 from services.gateway.components.barrel_info import BarrelInfo
 from services.gateway.components.seen import Seen
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
 #: Results per page of a search.
 PAGE_SIZE = 10
+#: Longest search query accepted, in characters (longer ones are refused, not cut).
+MAX_QUERY_LENGTH = 200
 #: gRPC codes meaning a barrel is unreachable (skip it), as opposed to one that answered with an error.
 DOWN = (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED)
 #: Seconds between NextUrl's checks that its worker is still connected (it blocks meanwhile, no spinning).
@@ -122,7 +125,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
     def _accept(self, url):
         """Queue a URL this Gateway never accepted before.
 
-        The fragment is dropped ("page#a" and "page" are the same page) and only http(s) is accepted.
+        The fragment is dropped ("page#a" and "page" are the same page) and it must pass is_safe_url (plain http(s), no control characters...).
 
         Args:
             url (str): The URL, from a client or found in a page.
@@ -131,7 +134,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             bool: True if it was queued.
         """
         url = urldefrag(url)[0]
-        if urlparse(url).scheme not in ("http", "https"):
+        if not is_safe_url(url):
             return False
         if not self.seen.add(url):
             return False
@@ -203,8 +206,11 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             googol_pb2.SearchResponse: Up to PAGE_SIZE results; none for an empty query or a negative page.
 
         Raises:
-            grpc.RpcError: UNAVAILABLE "no active barrels" (see _call).
+            grpc.RpcError: INVALID_ARGUMENT "query too long" (over MAX_QUERY_LENGTH); UNAVAILABLE "no active barrels"
+                (see _call).
         """
+        if len(request.query) > MAX_QUERY_LENGTH:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "query too long")
         terms = words(request.query)
         if not terms or request.page < 0:
             return googol_pb2.SearchResponse()
@@ -223,11 +229,13 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             context (grpc.ServicerContext): The call.
 
         Returns:
-            googol_pb2.InlinksResponse: Their URLs.
+            googol_pb2.InlinksResponse: Their URLs; none if the URL fails is_safe_url.
 
         Raises:
             grpc.RpcError: UNAVAILABLE "no active barrels" (see _call).
         """
+        if not is_safe_url(request.url):
+            return googol_pb2.InlinksResponse()
         return self._call(context, "Inlinks", request)
 
     def _stats(self):

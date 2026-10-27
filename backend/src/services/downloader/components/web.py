@@ -6,15 +6,21 @@ words() the Gateway uses on queries.
 
 import time
 from urllib.error import HTTPError
-from urllib.parse import quote, urldefrag, urljoin, urlparse
+from urllib.parse import quote, urldefrag, urljoin
 from urllib.request import Request, urlopen
 
 from bs4 import BeautifulSoup
 
+from services.common.text.clean_text import clean_text
 from services.common.text.words import words
+from services.common.url.is_safe_url import is_safe_url
 
 # ponytail: phrases are only found in the first MAX_WORDS words of a page (keeps a Page far below gRPC's 4 MB);
 # a positional index instead of the whole text if long pages must be searchable to the end
+#: Most characters of a page's title and of its snippet that are kept.
+MAX_TITLE = 200
+#: Most characters of the snippet.
+MAX_SNIPPET = 200
 #: Most words of a page that are kept (and searchable).
 MAX_WORDS = 20000
 #: User-Agent sent to every site the workers download from.
@@ -42,8 +48,11 @@ def fetch(url, timeout):
         str | None: The HTML, or None if the page is not HTML.
 
     Raises:
+        ValueError: The URL fails is_safe_url (the Gateway checked it, but a worker never trusts what it is given).
         urllib.error.URLError: The server cannot be reached, answers with an error or times out (a dead link).
     """
+    if not is_safe_url(url):
+        raise ValueError("unsafe url")
     pauses = list(RETRY_PAUSES)
     while True:
         try:
@@ -89,8 +98,9 @@ def parse(url, html):
         dict: The page, as googol.proto's Page:
 
         - url (str): The URL given.
-        - title (str): The <title>, or the URL if it has none.
-        - snippet (str): The first 200 characters of its text.
+        - title (str): The <title> as plain text (control characters removed), or the URL if it has none.
+        - snippet (str): The first MAX_SNIPPET characters of its text, as plain text (HTML is not escaped: whoever
+          shows it in a Web page must).
         - words (list[str]): Its words in order, repeats included (for phrase searches), at most MAX_WORDS.
         - links (list[str]): Its http(s) links to other pages, sorted, without repeats.
     """
@@ -100,10 +110,13 @@ def parse(url, html):
     text = " ".join(soup.get_text(" ").split())
     links = {urldefrag(urljoin(url, a["href"]))[0] for a in soup.select("a[href]")}
     me = urldefrag(url)[0]
+    title = ""
+    if soup.title and soup.title.string:
+        title = clean_text(soup.title.string, MAX_TITLE)
     return {
         "url": url,
-        "title": soup.title.string.strip() if soup.title and soup.title.string else url,
-        "snippet": text[:200],
+        "title": title or url,
+        "snippet": clean_text(text, MAX_SNIPPET),
         "words": words(text)[:MAX_WORDS],
-        "links": sorted(l for l in links if l != me and urlparse(l).scheme in ("http", "https")),
+        "links": sorted(l for l in links if l != me and is_safe_url(l)),
     }

@@ -13,7 +13,6 @@ Heartbeat: right away and every HEARTBEAT_INTERVAL seconds, RegisterBarrel goes 
 """
 
 import logging
-from urllib.parse import urlparse
 
 import grpc
 from google.protobuf import empty_pb2
@@ -21,9 +20,13 @@ from google.protobuf import empty_pb2
 from services.barrel.components.index import Index
 from services.common.config.resources import Resources
 from services.common.rpc.stubs import Stubs
+from services.common.text.clean_text import clean_text
 from services.common.threads.periodic import Periodic
+from services.common.url.is_safe_url import is_safe_url
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
+#: Most characters stored of a page's title and of its snippet.
+MAX_TEXT = 300
 #: This module's logger (the entry point decides where the logs go).
 log = logging.getLogger(__name__)
 
@@ -120,7 +123,7 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         """Store a page as pending (step 1 of the reliable multicast); answering is the ACK.
 
         A page already pending or committed is acked again. An invalid URL is acked and dropped: an error would make
-        the worker retry it forever.
+        the worker retry it forever. The title and snippet are cleaned (clean_text) and unsafe links dropped.
 
         Args:
             request (googol_pb2.Page): The page.
@@ -129,9 +132,18 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         Returns:
             google.protobuf.empty_pb2.Empty: The ACK.
         """
-        if urlparse(request.url).scheme in ("http", "https"):
+        if is_safe_url(request.url):
+            # a barrel is reachable by anyone on the network: it cleans what it stores, whoever sent it
+            links = []
+            for link in request.links:
+                if is_safe_url(link):
+                    links.append(link)
             self.index.add_pending(
-                request.url, request.title, request.snippet, list(request.words), list(request.links)
+                request.url,
+                clean_text(request.title, MAX_TEXT),
+                clean_text(request.snippet, MAX_TEXT),
+                list(request.words),
+                links,
             )
         return empty_pb2.Empty()
 
@@ -149,7 +161,7 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
             grpc.RpcError: Through context.abort: NOT_FOUND if this barrel never got the page (the worker sends
                 IndexPage again).
         """
-        if urlparse(request.url).scheme not in ("http", "https"):
+        if not is_safe_url(request.url):
             return empty_pb2.Empty()  # its IndexPage was dropped too
         if not self.index.commit(request.url):
             context.abort(grpc.StatusCode.NOT_FOUND, "page not received: send IndexPage again")
