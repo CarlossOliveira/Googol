@@ -95,17 +95,21 @@ class QueueTest(unittest.TestCase):
         self.assertTrue(index_url(self.gateway, "http://site.test/a"))
         self.assertEqual(self.gateway.Health(empty_pb2.Empty(), CONTEXT)["queued"], 1)
 
-    def test_repeated_url_is_not_queued_again(self):
-        """The same URL is crawled once; with or without #fragment it is the same page."""
+    def test_repeated_url_is_an_error(self):
+        """The same URL is crawled once; asking again, with or without #fragment, fails with ALREADY_EXISTS."""
         self.assertTrue(index_url(self.gateway, "http://site.test/a"))
-        self.assertFalse(index_url(self.gateway, "http://site.test/a"))
-        self.assertFalse(index_url(self.gateway, "http://site.test/a#section"))
+        for url in ("http://site.test/a", "http://site.test/a#section"):
+            with self.assertRaises(helpers.Aborted) as error:
+                index_url(self.gateway, url)
+            self.assertEqual(error.exception.code, grpc.StatusCode.ALREADY_EXISTS, url)
         self.assertEqual(self.gateway.Health(empty_pb2.Empty(), CONTEXT)["queued"], 1)
 
     def test_unsafe_urls_never_enter(self):
-        """Other schemes, spaces and CRLF are refused at the border."""
+        """Other schemes, spaces and CRLF are refused at the border with INVALID_ARGUMENT."""
         for url in ("javascript:alert(1)", "file:///etc/passwd", "http://exa mple.test/", "http://x.test/\r\nA: b", ""):
-            self.assertFalse(index_url(self.gateway, url), repr(url))
+            with self.assertRaises(helpers.Aborted) as error:
+                index_url(self.gateway, url)
+            self.assertEqual(error.exception.code, grpc.StatusCode.INVALID_ARGUMENT, repr(url))
         self.assertEqual(self.gateway.Health(empty_pb2.Empty(), CONTEXT)["queued"], 0)
 
     def test_first_come_first_served(self):

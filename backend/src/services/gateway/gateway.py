@@ -189,9 +189,18 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             context (grpc.ServicerContext): The call.
 
         Returns:
-            googol_pb2.IndexUrlResponse: is_new False if it was invalid or already accepted.
+            googol_pb2.IndexUrlResponse: is_new, always True: a URL that is not new is an error.
+
+        Raises:
+            grpc.RpcError: Through context.abort: INVALID_ARGUMENT if the URL is not safe http(s), ALREADY_EXISTS if
+                this Gateway already accepted it (queued, being indexed or indexed).
         """
-        return googol_pb2.IndexUrlResponse(is_new=self._accept(request.url))
+        url = urldefrag(request.url)[0]
+        if not is_safe_url(url):
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "invalid URL (only http and https)")
+        if not self._accept(url):
+            context.abort(grpc.StatusCode.ALREADY_EXISTS, "URL already known")
+        return googol_pb2.IndexUrlResponse(is_new=True)
 
     def Search(self, request, context):
         """Return one page of results: one word, or several as an exact phrase; most inbound links first.

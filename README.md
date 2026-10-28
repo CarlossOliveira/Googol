@@ -205,7 +205,7 @@ from google.protobuf import empty_pb2
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
 gateway = googol_pb2_grpc.GatewayStub(grpc.insecure_channel("localhost:9090"))
-gateway.IndexUrl(googol_pb2.UrlRequest(url="https://www.uc.pt")).is_new        # True se o URL é novo
+gateway.IndexUrl(googol_pb2.UrlRequest(url="https://www.uc.pt")).is_new        # True; ALREADY_EXISTS se o URL já é conhecido
 gateway.Search(googol_pb2.SearchRequest(query="universidade", page=0)).results  # 10 resultados, mais ligações recebidas primeiro
 gateway.Inlinks(googol_pb2.UrlRequest(url="https://www.uc.pt")).urls           # páginas que ligam para este URL
 gateway.Stats(empty_pb2.Empty())                                               # pesquisas mais comuns, Barrels e tempos
@@ -216,7 +216,7 @@ gateway.Health(empty_pb2.Empty())                                              #
 
 | Método                     | Devolve                                                                                                                                                                                                                                                           |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `IndexUrl(url)`           | `is_new`: `false` se o URL é inválido (só `http`/`https`) ou já conhecido                                                                                                                                                                             |
+| `IndexUrl(url)`           | `is_new` (sempre `true`); erro `INVALID_ARGUMENT` se o URL é inválido (só `http`/`https`) e `ALREADY_EXISTS` se já é conhecido                                                                                                                         |
 | `Search(query, page)`     | `results`: lista de `{url, title, snippet}`, 10 por página; uma palavra, ou várias como expressão exata                                                                                                                                                    |
 | `Inlinks(url)`            | `urls`: lista de URLs que ligam para `url`                                                                                                                                                                                                                    |
 | `Stats()`                 | `{top_searches, barrels: [{address, size, avg_ds}], indexed_pages, avg_index_seconds}`: `avg_ds` é o tempo médio de resposta às pesquisas por Barrel (décimas de segundo), `avg_index_seconds` o tempo médio do pedido até a página ser pesquisável |
@@ -256,6 +256,7 @@ backend/
     │   │   ├── config/                    #   Config (lê o .properties e relê-o quando muda), Resources (instâncias, pools, atribuições)
     │   │   ├── flow/                      #   Backoff
     │   │   ├── rpc/                       #   Stubs (um stub gRPC por endereço)
+    │   │   ├── terminal/                  #   KeyReader (lê uma tecla, setas incluídas), LineInput (lê uma linha; ↑/↓ voltam às linhas anteriores)
     │   │   ├── text/                      #   words (como se separa um texto em palavras)
     │   │   ├── threads/                   #   Loop, Periodic, ThreadPerTask
     │   │   └── heartbeat/                 #   Pulse, Registry

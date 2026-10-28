@@ -10,16 +10,24 @@ import grpc
 from google.protobuf import empty_pb2
 
 from services.client.components.gateway_client import GatewayClient
+from services.common.terminal.key_reader import KeyReader
+from services.common.terminal.line_input import LineInput
 from stubs.proto import googol_pb2
 
-#: The menu shown before each choice.
-MENU = """
-Googol
-  1 - Indexar URL
-  2 - Pesquisar
-  3 - Estatísticas (em tempo real)
-  4 - Ligações para um URL
-  0 - Sair"""
+#: The menu options, in the order the arrow keys go through them: (key, text).
+OPTIONS = [
+    ("1", "Indexar URL"),
+    ("2", "Pesquisar"),
+    ("3", "Estatísticas (em tempo real)"),
+    ("4", "Ligações para um URL"),
+    ("0", "Sair"),
+]
+#: The menu as a list, shown when the keys cannot be read one by one (input from a pipe or a file).
+MENU = "\nGoogol"
+for option_key, option_text in OPTIONS:
+    MENU += "\n  %s - %s" % (option_key, option_text)
+#: Width that clears the longest line of the highlighted option when the next one is drawn over it.
+OPTION_LINE_WIDTH = 50
 #: Results per page: the Gateway answers searches 10 at a time.
 PAGE_SIZE = 10
 
@@ -27,18 +35,29 @@ PAGE_SIZE = 10
 class Client:
     """The Googol client: index a URL, search (in pages of 10), stats and inbound links.
 
+    In a terminal the menu has one highlighted option that the left and right arrows change, and the arrows go
+    through the pages of a search. With input from a pipe or a file it reads whole lines instead.
+
     Attributes:
         gateway (GatewayClient): Calls the client's Gateways with failover.
+        keys (KeyReader): Reads the arrow keys.
+        lines (LineInput): Reads typed text; the up and down arrows bring back what was typed before.
     """
 
-    def __init__(self, gateways, timeout):
+    def __init__(self, gateways, timeout, keys=None):
         """Use the Gateways gateways() gives at each call.
 
         Args:
             gateways (Callable[[], list[str]]): The client's Gateways right now (host:port).
             timeout (float): Seconds per call to a Gateway.
+            keys (KeyReader | None): Where the keys come from; the terminal if None.
         """
         self.gateway = GatewayClient(gateways, timeout)
+        if keys is None:
+            self.keys = KeyReader()
+        else:
+            self.keys = keys
+        self.lines = LineInput()
 
     def run(self):
         """Show the menu until the user leaves (0 or end of input).
@@ -46,8 +65,7 @@ class Client:
         An error from a call is shown and the menu comes back: the client never stops on a failure.
         """
         while True:
-            print(MENU)
-            choice = self._ask("Opção: ")
+            choice = self._menu_choice()
             if choice is None or choice == "0":
                 return
             try:
@@ -66,17 +84,95 @@ class Client:
             except Exception as e:  # e.g. no Gateway in the config: report it and keep the menu
                 print("Erro:", e)
 
-    def _ask(self, prompt):
+    def _menu_choice(self):
+        """Ask which menu option to run.
+
+        In a terminal one option is highlighted: left/up and right/down change it, Enter picks it, and typing its
+        number picks it at once. Otherwise the whole menu is listed and a line is read.
+
+        Returns:
+            str | None: The key of the option ("1" ... "0"; anything else the user typed in line mode), or None at
+            the end of the input.
+        """
+        if not self.keys.is_interactive():
+            print(MENU)
+            return self._ask("Opção: ", "menu")
+        print("\nGoogol  (setas ← → mudam de opção, Enter escolhe, ou prime o número)")
+        position = 0
+        while True:
+            option_key, option_text = OPTIONS[position]
+            line = "  < %s - %s >" % (option_key, option_text)
+            print("\r" + line.ljust(OPTION_LINE_WIDTH), end="", flush=True)
+            pressed = self.keys.read()
+            if pressed in ("left", "up"):
+                position = (position - 1) % len(OPTIONS)
+            elif pressed in ("right", "down"):
+                position = (position + 1) % len(OPTIONS)
+            elif pressed == "enter":
+                print()
+                return option_key
+            elif pressed == "":
+                print()
+                return None
+            else:
+                for typed_key, _ in OPTIONS:
+                    if pressed == typed_key:
+                        print()
+                        return typed_key
+
+    def _page_choice(self, has_next, has_previous):
+        """Ask what to do after a page of results.
+
+        In a terminal: right arrow = next page, left arrow = previous page, Enter or Esc = back. Otherwise a line is
+        read: s = next, a = previous, anything else = back.
+
+        Args:
+            has_next (bool): There may be a next page.
+            has_previous (bool): There is a previous page.
+
+        Returns:
+            str: "next", "previous" or "back".
+        """
+        options = []
+        if not self.keys.is_interactive():
+            if has_next:
+                options.append("[s] seguinte")
+            if has_previous:
+                options.append("[a] anterior")
+            options.append("[Enter] voltar")
+            choice = self._ask("\n" + ", ".join(options) + ": ", "page")
+            if choice == "s" and has_next:
+                return "next"
+            if choice == "a" and has_previous:
+                return "previous"
+            return "back"
+        if has_next:
+            options.append("[→] seguinte")
+        if has_previous:
+            options.append("[←] anterior")
+        options.append("[Enter] voltar")
+        print("\n" + ", ".join(options))
+        while True:
+            pressed = self.keys.read()
+            if pressed == "right" and has_next:
+                return "next"
+            if pressed == "left" and has_previous:
+                return "previous"
+            if pressed in ("enter", "esc", ""):
+                return "back"
+
+    def _ask(self, prompt, kind):
         """Read a line typed by the user.
 
         Args:
             prompt (str): Shown before the input.
+            kind (str): Which history the up and down arrows use: "url", "search", "menu" or "page".
 
         Returns:
             str | None: The line without surrounding spaces, or None at the end of the input.
         """
         try:
-            return input(prompt).strip()
+            return self.lines.ask(prompt, kind).strip()
         except EOFError:
             return None
 
@@ -84,23 +180,22 @@ class Client:
         """Option 1: ask for a URL and queue it for indexing.
 
         Raises:
-            grpc.RpcError: No Gateway answered (see GatewayClient.call).
+            grpc.RpcError: No Gateway answered (see GatewayClient.call), the URL is invalid (INVALID_ARGUMENT) or the
+                Gateway already knows it (ALREADY_EXISTS).
         """
-        url = self._ask("URL: ")
+        url = self._ask("URL: ", "url")
         if not url:
             return
-        if self.gateway.call("IndexUrl", googol_pb2.UrlRequest(url=url)).is_new:
-            print("Na fila para indexar.")
-        else:
-            print("Não aceite: já conhecido (ou a ser indexado) ou não é http/https.")
+        self.gateway.call("IndexUrl", googol_pb2.UrlRequest(url=url))
+        print("Na fila para indexar.")
 
     def search(self):
-        """Option 2: ask for a search and show its results 10 at a time, with next and previous page.
+        """Option 2: ask for a search and show its results 10 at a time, with next and previous page (arrows).
 
         Raises:
             grpc.RpcError: No Gateway answered, or none has barrels (see GatewayClient.call).
         """
-        query = self._ask("Pesquisa (uma palavra, ou várias como expressão exata): ")
+        query = self._ask("Pesquisa (uma palavra, ou várias como expressão exata): ", "search")
         if not query:
             return
         page = 0
@@ -113,16 +208,10 @@ class Client:
             for r in results:
                 number += 1
                 print("\n%d. %s\n   %s\n   %s" % (number, r.title, r.url, r.snippet))
-            options = []
-            if len(results) == PAGE_SIZE:
-                options.append("[s] seguinte")
-            if page > 0:
-                options.append("[a] anterior")
-            options.append("[Enter] voltar")
-            choice = self._ask("\n" + ", ".join(options) + ": ")
-            if choice == "s" and len(results) == PAGE_SIZE:
+            choice = self._page_choice(len(results) == PAGE_SIZE, page > 0)
+            if choice == "next":
                 page += 1
-            elif choice == "a" and page > 0:
+            elif choice == "previous":
                 page -= 1
             else:
                 return
@@ -171,10 +260,10 @@ class Client:
         Raises:
             grpc.RpcError: No Gateway answered, or none has barrels (see GatewayClient.call).
         """
-        url = self._ask("URL: ")
+        url = self._ask("URL: ", "url")
         if not url:
             return
-        urls = self.gateway.call("Inlinks", googol_pb2.UrlRequest(url=url)).urls
+        urls =self.gateway.call("Inlinks", googol_pb2.UrlRequest(url=url)).urls
         if len(urls) == 0:
             print("Nenhuma página indexada liga para este URL.")
         for u in urls:
