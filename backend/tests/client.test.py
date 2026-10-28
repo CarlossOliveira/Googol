@@ -152,7 +152,7 @@ class PageTest(unittest.TestCase):
                 self.assertEqual(quietly(client._page_choice, True, True), wanted, typed)
 
     def test_without_a_terminal_s_needs_a_next_page(self):
-        """s on the last page and a on the first page go back."""
+        """Typing "s" on the last page, or "a" on the first, goes back to the menu."""
         client = make_client([], interactive=False)
         with mock.patch("builtins.input", return_value="s"):
             self.assertEqual(quietly(client._page_choice, False, True), "back")
