@@ -149,6 +149,20 @@ Para todos os Barrels terem as mesmas páginas, os Downloaders devem escrever em
 | `BARREL_TIMEOUT`      | Segundos até uma chamada gRPC a um Barrel ou Gateway contar como falhada                                                                    | `5`    |
 | `FETCH_TIMEOUT`       | Segundos até um servidor Web que não responde contar como link morto                                                                       | `10`   |
 
+Limites e pausas (lidos no arranque de cada processo):
+
+| Definição              | Quem                | Significado                                                                                                              | Exemplo |
+| ---------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------- |
+| `PAGE_SIZE`          | Gateway, cliente    | Resultados por página de uma pesquisa (a Gateway e o cliente têm de usar o mesmo valor)                                  | `10`  |
+| `MAX_QUERY_LENGTH`   | Gateway             | Maior pesquisa aceite, em caracteres (uma maior é recusada com `INVALID_ARGUMENT`)                                       | `200` |
+| `DISCONNECT_CHECK`   | Gateway             | Segundos entre as verificações de que o worker (`NextUrl`) ou o cliente (`WatchStats`) ainda está ligado                | `1`   |
+| `BARREL_WAIT_MAX`    | Downloader          | Maior pausa, em segundos, entre tentativas de entrega enquanto um Barrel do pool não responde                           | `30`  |
+| `GATEWAY_RETRY`      | Downloader          | Segundos que um worker espera depois de uma Gateway não responder (ou de um erro inesperado)                            | `1`   |
+| `MAX_WORDS`          | Downloader          | Palavras de uma página que se guardam (e onde uma expressão é encontrada); mantém a página abaixo dos 4 MB do gRPC      | `20000` |
+| `FETCH_RETRY_PAUSES` | Downloader          | Pausas, em segundos, entre as tentativas de um download com erro temporário do servidor (502/503/504); vazio = sem repetições | `1,2` |
+| `CALL_TIMEOUT`       | Cliente             | Segundos por chamada de um cliente a uma Gateway (uma pesquisa pode tentar vários Barrels)                              | `30`  |
+| `GATEWAY_ROUNDS`     | Cliente             | Vezes que o cliente tenta todas as suas Gateways antes de mostrar o erro (pausas de 1 s, 2 s…)                          | `3`   |
+
 Definições da recuperação de Barrels (lidas no arranque de cada processo):
 
 | Definição          | Significado                                                                                                                  | Exemplo |

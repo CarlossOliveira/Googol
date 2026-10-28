@@ -28,8 +28,6 @@ for option_key, option_text in OPTIONS:
     MENU += "\n  %s - %s" % (option_key, option_text)
 #: Width that clears the longest line of the highlighted option when the next one is drawn over it.
 OPTION_LINE_WIDTH = 50
-#: Results per page: the Gateway answers searches 10 at a time.
-PAGE_SIZE = 10
 
 
 class Client:
@@ -40,19 +38,23 @@ class Client:
 
     Attributes:
         gateway (GatewayClient): Calls the client's Gateways with failover.
+        page_size (int): Results per page: what the Gateway answers a search with (it must be the same number).
         keys (KeyReader): Reads the arrow keys.
         lines (LineInput): Reads typed text; the up and down arrows bring back what was typed before.
     """
 
-    def __init__(self, gateways, timeout, keys=None):
+    def __init__(self, gateways, timeout, keys=None, page_size=10, rounds=3):
         """Use the Gateways gateways() gives at each call.
 
         Args:
             gateways (Callable[[], list[str]]): The client's Gateways right now (host:port).
             timeout (float): Seconds per call to a Gateway.
             keys (KeyReader | None): Where the keys come from; the terminal if None.
+            page_size (int): Results per page of a search (the Gateway's PAGE_SIZE).
+            rounds (int): Times every Gateway is tried before giving up.
         """
-        self.gateway = GatewayClient(gateways, timeout)
+        self.gateway = GatewayClient(gateways, timeout, rounds)
+        self.page_size = page_size
         if keys is None:
             self.keys = KeyReader()
         else:
@@ -204,11 +206,11 @@ class Client:
             results = self.gateway.call("Search", request).results
             if len(results) == 0:
                 print("Sem resultados." if page == 0 else "Não há mais resultados.")
-            number = page * PAGE_SIZE
+            number = page * self.page_size
             for r in results:
                 number += 1
                 print("\n%d. %s\n   %s\n   %s" % (number, r.title, r.url, r.snippet))
-            choice = self._page_choice(len(results) == PAGE_SIZE, page > 0)
+            choice = self._page_choice(len(results) == self.page_size, page > 0)
             if choice == "next":
                 page += 1
             elif choice == "previous":
@@ -263,7 +265,7 @@ class Client:
         url = self._ask("URL: ", "url")
         if not url:
             return
-        urls =self.gateway.call("Inlinks", googol_pb2.UrlRequest(url=url)).urls
+        urls = self.gateway.call("Inlinks", googol_pb2.UrlRequest(url=url)).urls
         if len(urls) == 0:
             print("Nenhuma página indexada liga para este URL.")
         for u in urls:

@@ -33,16 +33,18 @@ RETRY_CODES = (502, 503, 504)
 RETRY_PAUSES = (1, 2)
 
 
-def fetch(url, timeout):
+def fetch(url, timeout, retry_pauses=None):
     """Download a page, if it is HTML.
 
     At most 2 MB are read; the text is decoded with the page's charset (UTF-8 if it has none), bad bytes replaced.
-    A temporary server error (RETRY_CODES) is tried again after each pause in RETRY_PAUSES; this blocks the calling
-    worker thread, which has nothing else to do with this URL anyway.
+    A temporary server error (RETRY_CODES) is tried again after each pause in ``retry_pauses``; this blocks the
+    calling worker thread, which has nothing else to do with this URL anyway.
 
     Args:
         url (str): An http(s) URL.
         timeout (float): Seconds the server may take to answer.
+        retry_pauses (tuple[float, ...] | None): Pauses in seconds between the tries; none means RETRY_PAUSES (read
+            at each call, so a test can shorten it).
 
     Returns:
         str | None: The HTML, or None if the page is not HTML.
@@ -53,7 +55,9 @@ def fetch(url, timeout):
     """
     if not is_safe_url(url):
         raise ValueError("unsafe url")
-    pauses = list(RETRY_PAUSES)
+    if retry_pauses is None:
+        retry_pauses = RETRY_PAUSES
+    pauses = list(retry_pauses)
     while True:
         try:
             return _download(url, timeout)
@@ -84,7 +88,7 @@ def _download(url, timeout):
         return r.read(2_000_000).decode(r.headers.get_content_charset() or "utf-8", "replace")
 
 
-def parse(url, html):
+def parse(url, html, max_words=MAX_WORDS):
     """Extract from a page what the barrels index.
 
     Scripts and styles are dropped. Links are made absolute and lose their fragment; links to the page itself
@@ -93,6 +97,7 @@ def parse(url, html):
     Args:
         url (str): The page's URL (base of its relative links).
         html (str): Its HTML.
+        max_words (int): Most words of the page that are kept.
 
     Returns:
         dict: The page, as googol.proto's Page:
@@ -101,7 +106,7 @@ def parse(url, html):
         - title (str): The <title> as plain text (control characters removed), or the URL if it has none.
         - snippet (str): The first MAX_SNIPPET characters of its text, as plain text (HTML is not escaped: whoever
           shows it in a Web page must).
-        - words (list[str]): Its words in order, repeats included (for phrase searches), at most MAX_WORDS.
+        - words (list[str]): Its words in order, repeats included (for phrase searches), at most ``max_words``.
         - links (list[str]): Its http(s) links to other pages, sorted, without repeats.
     """
     soup = BeautifulSoup(html, "html.parser")
@@ -117,6 +122,6 @@ def parse(url, html):
         "url": url,
         "title": title or url,
         "snippet": clean_text(text, MAX_SNIPPET),
-        "words": words(text)[:MAX_WORDS],
+        "words": words(text)[:max_words],
         "links": sorted(l for l in links if l != me and is_safe_url(l)),
     }

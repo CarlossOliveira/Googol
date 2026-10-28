@@ -30,14 +30,8 @@ from services.gateway.components.barrel_info import BarrelInfo
 from services.gateway.components.seen import Seen
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
-#: Results per page of a search.
-PAGE_SIZE = 10
-#: Longest search query accepted, in characters (longer ones are refused, not cut).
-MAX_QUERY_LENGTH = 200
 #: gRPC codes meaning a barrel is unreachable (skip it), as opposed to one that answered with an error.
 DOWN = (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED)
-#: Seconds between NextUrl's checks that its worker is still connected (it blocks meanwhile, no spinning).
-DISCONNECT_CHECK = 1
 
 
 class Gateway(googol_pb2_grpc.GatewayServicer):
@@ -46,6 +40,10 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
     Attributes:
         barrel_timeout (float): Seconds a barrel may take to answer before it counts as down.
         next_url_wait (float): Seconds NextUrl waits for a URL before answering "".
+        page_size (int): Results per page of a search.
+        max_query_length (int): Longest search query accepted, in characters (longer ones are refused, not cut).
+        disconnect_check (float): Seconds between the checks of NextUrl and WatchStats that their caller is still
+            connected (they block meanwhile, no spinning).
         lock (threading.Lock): Guards barrels (and the times in each BarrelInfo), searches, queued_at,
             index_seconds, indexed and version. Never held while calling another process.
         changed (threading.Condition): On lock; notified each time the stats may have changed (WatchStats waits on it).
@@ -62,7 +60,16 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         indexed (int): How many URLs Indexed reported.
     """
 
-    def __init__(self, barrels, heartbeat_interval=5, barrel_timeout=5, next_url_wait=10):
+    def __init__(
+        self,
+        barrels,
+        heartbeat_interval=5,
+        barrel_timeout=5,
+        next_url_wait=10,
+        page_size=10,
+        max_query_length=200,
+        disconnect_check=1,
+    ):
         """Start with an empty queue; the barrels assigned now get one grace period before their first heartbeat.
 
         Args:
@@ -70,9 +77,16 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             heartbeat_interval (float): Seconds between a barrel's heartbeats; 3 missed means dead.
             barrel_timeout (float): Seconds a barrel may take to answer.
             next_url_wait (float): Seconds NextUrl waits for a URL.
+            page_size (int): Results per page of a search.
+            max_query_length (int): Longest search query accepted, in characters.
+            disconnect_check (float): Seconds between the checks that the caller of NextUrl or WatchStats is still
+                connected.
         """
         self.barrel_timeout = barrel_timeout
         self.next_url_wait = next_url_wait
+        self.page_size = page_size
+        self.max_query_length = max_query_length
+        self.disconnect_check = disconnect_check
         self.lock = threading.Lock()
         self.changed = threading.Condition(self.lock)
         self.version = 0
@@ -239,13 +253,13 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             context (grpc.ServicerContext): The call.
 
         Returns:
-            googol_pb2.SearchResponse: Up to PAGE_SIZE results; none for an empty query or a negative page.
+            googol_pb2.SearchResponse: Up to ``page_size`` results; none for an empty query or a negative page.
 
         Raises:
-            grpc.RpcError: INVALID_ARGUMENT "query too long" (over MAX_QUERY_LENGTH); UNAVAILABLE "no active barrels"
+            grpc.RpcError: INVALID_ARGUMENT "query too long" (over ``max_query_length``); UNAVAILABLE "no active barrels"
                 (see _call).
         """
-        if len(request.query) > MAX_QUERY_LENGTH:
+        if len(request.query) > self.max_query_length:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "query too long")
         terms = words(request.query)
         if not terms or request.page < 0:
@@ -254,7 +268,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             self.searches[" ".join(terms)] += 1
             self._bump()
         found = self._call(context, "Search", googol_pb2.BarrelSearchRequest(terms=terms))
-        page = found.results[request.page * PAGE_SIZE : (request.page + 1) * PAGE_SIZE]
+        page = found.results[request.page * self.page_size : (request.page + 1) * self.page_size]
         return googol_pb2.SearchResponse(results=page)
 
     def Inlinks(self, request, context):
@@ -318,7 +332,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
     def WatchStats(self, request, context):
         """Stream the statistics: the current ones at once, then one message each time they change.
 
-        Sleeps on ``changed`` (no spinning), in slices of DISCONNECT_CHECK seconds: each slice it checks that the
+        Sleeps on ``changed`` (no spinning), in slices of ``disconnect_check`` seconds: each slice it checks that the
         client is still there and whether the usable barrels changed (a barrel dying or coming back raises no event
         by itself). Searches, and pages becoming searchable, wake it at once. A message identical to the last one
         sent is not sent. The call holds one Gateway thread for as long as the client watches.
@@ -339,7 +353,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             now = self._usable()
             with self.changed:
                 if self.version == version and now == addresses:
-                    self.changed.wait(DISCONNECT_CHECK)
+                    self.changed.wait(self.disconnect_check)
                     now = self._usable()
                     if self.version == version and now == addresses:
                         continue
@@ -385,7 +399,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
     def NextUrl(self, request, context):
         """Hand the next URL to a worker, waiting up to next_url_wait seconds for one.
 
-        Waits in slices of DISCONNECT_CHECK seconds and stops as soon as the worker disconnects, so the call's
+        Waits in slices of ``disconnect_check`` seconds and stops as soon as the worker disconnects, so the call's
         thread ends with it. A URL taken just as the worker disconnected goes back to the queue.
 
         Args:
@@ -401,7 +415,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             if remaining <= 0:
                 break
             try:
-                url = self.urls.get(timeout=min(remaining, DISCONNECT_CHECK))
+                url = self.urls.get(timeout=min(remaining, self.disconnect_check))
             except queue.Empty:
                 continue
             if not context.is_active():

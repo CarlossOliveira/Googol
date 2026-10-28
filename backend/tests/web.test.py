@@ -72,6 +72,11 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(len(page["words"]), MAX_WORDS)
         self.assertLessEqual(len(page["snippet"]), MAX_SNIPPET)
 
+    def test_number_of_words_is_a_setting(self):
+        """Parse keeps only max_words words when told so."""
+        page = parse(PAGE_URL, "<p>a b c d e</p>", max_words=3)
+        self.assertEqual(page["words"], ["a", "b", "c"])
+
     def test_broken_html_does_not_raise(self):
         """Invalid HTML gives a page, not an exception."""
         page = parse(PAGE_URL, "<<<>>> <a href='  <p>unclosed")
@@ -141,6 +146,15 @@ class FetchTest(unittest.TestCase):
         with self.assertRaises(HTTPError) as error:
             fetch(self.base + "/down", 5)
         self.assertEqual(error.exception.code, 503)
+        self.assertEqual(self.hits["/down"], 3)
+
+    def test_retry_pauses_are_a_setting(self):
+        """On a 503, one pause means one retry (2 requests); no pauses means no retry (1 more request)."""
+        with self.assertRaises(HTTPError):
+            fetch(self.base + "/down", 5, retry_pauses=(0,))
+        self.assertEqual(self.hits["/down"], 2)
+        with self.assertRaises(HTTPError):
+            fetch(self.base + "/down", 5, retry_pauses=())
         self.assertEqual(self.hits["/down"], 3)
 
     def test_unreachable_server(self):

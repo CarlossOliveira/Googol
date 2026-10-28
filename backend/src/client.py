@@ -12,9 +12,6 @@ from services.client.client import Client
 from services.common.config.config import Config
 from services.common.config.resources import Resources
 
-#: Seconds per call to a Gateway: a search may try several barrels before answering.
-CALL_TIMEOUT = 30
-
 #: The configuration, re-read when googol.properties changes.
 config = Config(Path(__file__).parent.parent / "googol.properties")
 #: Instances, pools and assignments of config.
@@ -41,4 +38,9 @@ if __name__ == "__main__":
         sys.exit(1)
     if len(sys.argv) == 2:
         me = sys.argv[1]
-    Client(gateways, CALL_TIMEOUT).run()
+    Client(
+        gateways,
+        float(config.get("CALL_TIMEOUT")),
+        page_size=int(config.get("PAGE_SIZE")),
+        rounds=int(config.get("GATEWAY_ROUNDS")),
+    ).run()

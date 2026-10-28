@@ -207,6 +207,16 @@ class SearchTest(unittest.TestCase):
             search(self.gateway, "a" * 201)
         self.assertEqual(error.exception.code, grpc.StatusCode.INVALID_ARGUMENT)
 
+    def test_page_size_and_query_limit_are_settings(self):
+        """A Gateway built with page_size=3 answers 3 results per page, and max_query_length=5 refuses a longer query."""
+        gateway = make_gateway({"b:1": self.barrel}, page_size=3, max_query_length=5)
+        everything = [r.url for r in self.barrel.results]
+        self.assertEqual(search(gateway, "coimb", 0), everything[0:3])
+        self.assertEqual(search(gateway, "coimb", 1), everything[3:6])
+        with self.assertRaises(helpers.Aborted) as error:
+            search(gateway, "coimbra")
+        self.assertEqual(error.exception.code, grpc.StatusCode.INVALID_ARGUMENT)
+
     def test_inlinks_are_asked_to_a_barrel(self):
         """The pages linking to a URL come from a Barrel; an unsafe URL gets none."""
         request = googol_pb2.UrlRequest(url="http://site.test/t")

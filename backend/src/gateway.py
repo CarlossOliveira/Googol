@@ -51,6 +51,9 @@ if __name__ == "__main__":
         float(config.get("HEARTBEAT_INTERVAL")),
         float(config.get("BARREL_TIMEOUT")),
         float(config.get("NEXT_URL_WAIT")),
+        int(config.get("PAGE_SIZE")),
+        int(config.get("MAX_QUERY_LENGTH")),
+        float(config.get("DISCONNECT_CHECK")),
     )
     limit = int(config.get("GATEWAY_MAX_THREADS"))
     server = grpc.server(ThreadPerTask(limit), maximum_concurrent_rpcs=limit)

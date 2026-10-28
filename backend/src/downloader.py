@@ -54,6 +54,9 @@ if __name__ == "__main__":
         int(config.get("MAX_RETRIES")),
         float(config.get("PROBE_INTERVAL")),
     )
+    retry_pauses = []
+    for pause in config.get_list("FETCH_RETRY_PAUSES"):
+        retry_pauses.append(float(pause))
     workers = []
     for i in range(int(config.get("WORKERS"))):
         worker = Worker(
@@ -64,6 +67,10 @@ if __name__ == "__main__":
             float(config.get("FETCH_TIMEOUT")),
             float(config.get("BARREL_TIMEOUT")),
             float(config.get("NEXT_URL_WAIT")),
+            float(config.get("BARREL_WAIT_MAX")),
+            float(config.get("GATEWAY_RETRY")),
+            int(config.get("MAX_WORDS")),
+            retry_pauses,
         )
         worker.start()
         workers.append(worker)

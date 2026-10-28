@@ -9,7 +9,7 @@ Layer 3 (wiring). There is no orchestrator: src/downloader.py starts WORKERS of 
    Gateway it came from is told (Indexed), for the indexing time in its stats.
 
 If a delivery fails (a barrel missing: inconsistent, nothing new searchable), the worker stops sending (Backoff: 1 s,
-2 s, 4 s ... BARREL_WAIT_MAX) but keeps crawling into the buffer; when the buffer is full it stops taking URLs and
+2 s, 4 s ... ``barrel_wait_max``) but keeps crawling into the buffer; when the buffer is full it stops taking URLs and
 sleeps until the pause is over, then tries the oldest page again. A worker never dies on a URL: any exception is
 logged and the loop goes on. Only stop() (Ctrl+C in src/downloader.py) ends it.
 """
@@ -24,15 +24,11 @@ from google.protobuf import empty_pb2
 from services.common.flow.backoff import Backoff
 from services.common.rpc.stubs import Stubs
 from services.common.threads.loop import Loop
-from services.downloader.components.web import fetch, parse
+from services.downloader.components.web import MAX_WORDS, RETRY_PAUSES, fetch, parse
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
 #: This module's logger (the entry point decides where the logs go).
 log = logging.getLogger(__name__)
-#: Seconds: longest pause between delivery tries while some barrel does not answer.
-BARREL_WAIT_MAX = 30
-#: Seconds to wait after a Gateway did not answer (or after an unexpected error), before going on.
-GATEWAY_RETRY = 1
 
 
 class Worker(Loop):
@@ -48,12 +44,29 @@ class Worker(Loop):
         fetch_timeout (float): Seconds a web server may take before the link counts as dead.
         rpc_timeout (float): Seconds for a Gateway call, on top of NextUrl's own wait.
         next_url_wait (float): Seconds the Gateway holds NextUrl while its queue is empty.
+        gateway_retry (float): Seconds to wait after a Gateway did not answer (or after an unexpected error), before
+            going on.
+        max_words (int): Most words of a page that are kept.
+        retry_pauses (tuple[float, ...]): Pauses between the tries of one download.
         backoff (Backoff): The pause of the deliveries (only this thread uses it).
         stopping (threading.Event): Set by stop(); the worker ends at its next round.
         turn (int): Which Gateway of the list to ask next.
     """
 
-    def __init__(self, name, gateways, publisher, buffer_size, fetch_timeout, rpc_timeout, next_url_wait):
+    def __init__(
+        self,
+        name,
+        gateways,
+        publisher,
+        buffer_size,
+        fetch_timeout,
+        rpc_timeout,
+        next_url_wait,
+        barrel_wait_max=30,
+        gateway_retry=1,
+        max_words=MAX_WORDS,
+        retry_pauses=RETRY_PAUSES,
+    ):
         """Create the thread; start() runs it.
 
         Args:
@@ -64,6 +77,10 @@ class Worker(Loop):
             fetch_timeout (float): Seconds a web server may take to answer.
             rpc_timeout (float): Seconds for a Gateway call.
             next_url_wait (float): Seconds the Gateway holds NextUrl while its queue is empty.
+            barrel_wait_max (float): Seconds: longest pause between delivery tries while some barrel does not answer.
+            gateway_retry (float): Seconds to wait after a Gateway did not answer, before going on.
+            max_words (int): Most words of a page that are kept (and searchable).
+            retry_pauses (tuple[float, ...]): Pauses in seconds between the tries of one download.
         """
         super().__init__(name, self.step)
         self.gateways = gateways
@@ -74,7 +91,10 @@ class Worker(Loop):
         self.fetch_timeout = fetch_timeout
         self.rpc_timeout = rpc_timeout
         self.next_url_wait = next_url_wait
-        self.backoff = Backoff(BARREL_WAIT_MAX)
+        self.gateway_retry = gateway_retry
+        self.max_words = max_words
+        self.retry_pauses = retry_pauses
+        self.backoff = Backoff(barrel_wait_max)
         self.turn = 0
         self.stopping = threading.Event()
 
@@ -101,7 +121,7 @@ class Worker(Loop):
                 self._wait_for_barrels()
         except Exception:  # a bug must not kill the worker; the pause keeps it from spinning
             log.exception("worker step failed")
-            time.sleep(GATEWAY_RETRY)
+            time.sleep(self.gateway_retry)
         return True
 
     def _finish(self):
@@ -147,12 +167,12 @@ class Worker(Loop):
     def _crawl_one(self):
         """Take one URL from the next Gateway, crawl it, send its links back and buffer the page.
 
-        A Gateway that does not answer costs GATEWAY_RETRY seconds and the next one is asked next time; a dead link
+        A Gateway that does not answer costs ``gateway_retry`` seconds and the next one is asked next time; a dead link
         or bad HTML is skipped.
         """
         addresses = self.gateways()
         if not addresses:
-            time.sleep(GATEWAY_RETRY)
+            time.sleep(self.gateway_retry)
             return
         address = addresses[self.turn % len(addresses)]
         self.turn += 1
@@ -161,15 +181,15 @@ class Worker(Loop):
             url = stub.NextUrl(empty_pb2.Empty(), timeout=self.next_url_wait + self.rpc_timeout).url
         except Exception as e:  # down, restarting or at its call limit: try the next one after a short wait
             log.warning("gateway failed", extra={"gateway": address, "error": repr(e)})
-            time.sleep(GATEWAY_RETRY)
+            time.sleep(self.gateway_retry)
             return
         if url == "":
             return  # the queue stayed empty for next_url_wait seconds: ask again
         try:
-            html = fetch(url, self.fetch_timeout)
+            html = fetch(url, self.fetch_timeout, self.retry_pauses)
             if html is None:
                 return
-            page = parse(url, html)
+            page = parse(url, html, self.max_words)
         except Exception as e:  # dead link, bad HTML...: skip it
             log.info("skipped url", extra={"url": url, "error": str(e)})
             return

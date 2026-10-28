@@ -8,8 +8,10 @@ import grpc
 
 
 import helpers
-from services.client.components.gateway_client import ROUNDS, GatewayClient
+from services.client.components.gateway_client import GatewayClient
 
+#: Rounds a GatewayClient makes when it is not told otherwise.
+ROUNDS = 3
 UNAVAILABLE = grpc.StatusCode.UNAVAILABLE
 
 
@@ -166,6 +168,17 @@ class GatewayClientTest(unittest.TestCase):
         self.assertEqual(error.exception.code(), UNAVAILABLE)
         self.assertEqual((a.calls, b.calls), (ROUNDS, ROUNDS))
         self.assertEqual([c.args[0] for c in self.sleep.call_args_list], [1, 2])
+
+    def test_number_of_rounds_is_a_setting(self):
+        """With rounds=1 every Gateway is tried once and the error comes at once, with no pause."""
+        a = FakeGateway([helpers.FakeRpcError(UNAVAILABLE)])
+        self.addresses = ["a:1"]
+        client = GatewayClient(self.gateways, 1, rounds=1)
+        client.stubs = helpers.FakeStubs({"a:1": a})
+        with self.assertRaises(grpc.RpcError):
+            client.call("Search", None)
+        self.assertEqual(a.calls, 1)
+        self.assertEqual(self.sleep.call_args_list, [])
 
     def test_gateway_that_recovers_in_a_later_round(self):
         """A Gateway that was restarting answers in the next round: the user never sees the failure."""
