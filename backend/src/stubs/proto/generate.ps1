@@ -3,7 +3,8 @@
 $python = $env:PYTHON
 if (-not $python) {
     if ($env:OS -eq "Windows_NT") {
-        $python = ".venv\Scripts\python.exe"
+        # The .\ prefix matters: without it PowerShell reads ".venv\Scripts\python.exe" as module ".venv", command "Scripts\python.exe".
+        $python = ".\.venv\Scripts\python.exe"
     } else {
         $python = ".venv/bin/python"
     }
