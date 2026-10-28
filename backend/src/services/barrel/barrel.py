@@ -12,6 +12,10 @@ SYNC_INTERVAL seconds.
 Heartbeat: every HEARTBEAT_INTERVAL seconds, RegisterBarrel goes to this barrel's Gateways (``<host:port>.gateways``
 in the config, or every one), re-read at each round. None is sent until the first sync round has completed (right
 after it, one goes out at once), so the Gateways never search a barrel that is still catching up.
+
+Membership: the config is the truth about who is part of the system. A barrel whose address is not in BARRELS (never
+listed, or taken out while it runs) is disconnected: it sends no heartbeats and does not sync, until it is listed.
+Gateways, Downloaders and the other barrels stop using it by themselves, as they re-read the same list.
 """
 
 import logging
@@ -47,6 +51,8 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         gateways (Stubs): One GatewayStub per Gateway.
         peer_sync (PeerSync): Fetches the pages this barrel lacks from the other barrels.
         ready (threading.Event): Set once the first sync round has completed; heartbeats are only sent after that.
+            Cleared when the barrel is taken out of BARRELS.
+        listed (bool): Whether the last check found this barrel's address in BARRELS (only for logging the changes).
     """
 
     def __init__(self, address, path, config):
@@ -66,6 +72,7 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         self.gateways = Stubs(googol_pb2_grpc.GatewayStub)
         self.peer_sync = PeerSync(self.index, self._peers, self.timeout)
         self.ready = threading.Event()
+        self.listed = True
         Periodic("heartbeat", float(config.get("HEARTBEAT_INTERVAL")), self._heartbeat).start()
         Loop("sync", self._sync_step).start()
 
@@ -84,13 +91,46 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
                 others.append(address)
         return others
 
+    def _is_listed(self):
+        """Tell whether this barrel is part of the system: its address is in BARRELS (re-read at each call).
+
+        Returns:
+            bool: True if it is, or if the list cannot be read (a broken config must not disconnect anyone).
+        """
+        try:
+            return self.address in self.resources.every("barrels")
+        except KeyError:
+            return True
+
     def _sync_step(self):
-        """Run one PeerSync round, then sleep until the next. The first round that completes makes the barrel ready.
+        """Run one PeerSync round if this barrel is listed, then sleep until the next.
+
+        A barrel taken out of BARRELS disconnects: it stops syncing and stops being ready, even though its process
+        keeps running. Listed again, it must complete a sync round before its heartbeats start again.
 
         Never raises (an exception would end the thread): a failed round is logged and tried again next time.
 
         Returns:
             bool: Always True: the thread never ends by itself.
+        """
+        listed = self._is_listed()
+        if listed != self.listed:
+            self.listed = listed
+            if listed:
+                log.info("listed in BARRELS: connected")
+            else:
+                log.info("not in BARRELS: disconnected until it is listed again")
+        if listed:
+            self._sync_round()
+        else:
+            self.ready.clear()
+        time.sleep(self.sync_interval)
+        return True
+
+    def _sync_round(self):
+        """Run one PeerSync round. The first round that completes makes the barrel ready.
+
+        Never raises: a failed round is logged and tried again at the next step.
         """
         try:
             complete = self.peer_sync.run()
@@ -101,15 +141,16 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
             self.ready.set()
             log.info("synced: ready for searches")
             self._heartbeat()  # right away: no need to wait an interval before the Gateways use it
-        time.sleep(self.sync_interval)
-        return True
 
     def _heartbeat(self):
         """Send RegisterBarrel to each of this barrel's Gateways, once the first sync round has completed.
 
-        Never raises: a Gateway that does not answer gets the next heartbeat, a broken config is reported and
-        tried again next round.
+        Nothing is sent while the barrel is not in BARRELS. Never raises: a Gateway that does not answer gets the
+        next heartbeat, a broken config is reported and tried again next round.
         """
+        if not self._is_listed():
+            self.ready.clear()  # when it is listed again it must catch up first
+            return
         if not self.ready.is_set():
             return  # still catching up: the Gateways must not search a barrel that lacks pages
         try:

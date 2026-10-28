@@ -160,9 +160,8 @@ class NewBarrelTest(unittest.TestCase):
 
     def start_b(self):
         """Start barrel B, empty, whose only peer is A, syncing every 0.2 s."""
-        config = "BARREL_TIMEOUT=2\nHEARTBEAT_INTERVAL=60\nSYNC_INTERVAL=0.2\nGATEWAYS=\nBARRELS=%s\n" % self.address_a
-        helpers.write_config(Path(self.directory_b.name) / "googol.properties", config)
-        self.barrel_b, self.server_b, _ = helpers.start_barrel(self.directory_b.name, "b")
+        config = "BARREL_TIMEOUT=2\nHEARTBEAT_INTERVAL=60\nSYNC_INTERVAL=0.2\nGATEWAYS=\nBARRELS={address},%s\n"
+        self.barrel_b, self.server_b, _ = helpers.start_barrel(self.directory_b.name, "b", config % self.address_a)
 
     def test_new_barrel_has_the_pages_when_it_becomes_ready(self):
         """By the time the first round completes (ready), B has all of A's pages."""
@@ -206,9 +205,8 @@ class HeartbeatGateTest(unittest.TestCase):
 
     def test_no_heartbeat_until_the_first_sync_completes(self):
         """While the peer fails halfway the barrel is not ready and the Gateway hears nothing; once fine, at once."""
-        config = "BARREL_TIMEOUT=2\nHEARTBEAT_INTERVAL=0.1\nSYNC_INTERVAL=0.2\nGATEWAYS=gw:1\nBARRELS=%s\n"
-        helpers.write_config(Path(self.directory.name) / "googol.properties", config % self.peer_address)
-        self.barrel, self.server, address = helpers.start_barrel(self.directory.name, "b")
+        config = "BARREL_TIMEOUT=2\nHEARTBEAT_INTERVAL=0.1\nSYNC_INTERVAL=0.2\nGATEWAYS=gw:1\nBARRELS={address},%s\n"
+        self.barrel, self.server, address = helpers.start_barrel(self.directory.name, "b", config % self.peer_address)
         gateway = FakeGateway()
         self.barrel.gateways = helpers.FakeStubs({"gw:1": gateway})
         time.sleep(0.6)  # several heartbeat intervals and sync rounds
@@ -221,14 +219,36 @@ class HeartbeatGateTest(unittest.TestCase):
 
     def test_barrel_without_peers_is_ready_and_sends_heartbeats(self):
         """A lone barrel has nobody to wait for: it becomes ready and the Gateway hears it."""
-        config = "BARREL_TIMEOUT=2\nHEARTBEAT_INTERVAL=0.1\nSYNC_INTERVAL=0.2\nGATEWAYS=gw:1\nBARRELS=\n"
-        helpers.write_config(Path(self.directory.name) / "googol.properties", config)
-        self.barrel, self.server, address = helpers.start_barrel(self.directory.name, "b")
+        config = "BARREL_TIMEOUT=2\nHEARTBEAT_INTERVAL=0.1\nSYNC_INTERVAL=0.2\nGATEWAYS=gw:1\nBARRELS={address}\n"
+        self.barrel, self.server, address = helpers.start_barrel(self.directory.name, "b", config)
         gateway = FakeGateway()
         self.barrel.gateways = helpers.FakeStubs({"gw:1": gateway})
         self.assertTrue(self.barrel.ready.wait(5))
         self.assertTrue(gateway.beat.wait(5))
         self.assertEqual(gateway.addresses[0], address)
+
+    def test_barrel_taken_out_of_barrels_disconnects_and_returns_when_listed(self):
+        """Out of BARRELS a running barrel sends no heartbeats and is no longer ready; listed again, it is back."""
+        config = "BARREL_TIMEOUT=2\nHEARTBEAT_INTERVAL=0.1\nSYNC_INTERVAL=0.2\nGATEWAYS=gw:1\nBARRELS={address}\n"
+        gateway = FakeGateway()
+        self.barrel, self.server, address = helpers.start_barrel(self.directory.name, "b", config)
+        self.barrel.gateways = helpers.FakeStubs({"gw:1": gateway})
+        self.assertTrue(gateway.beat.wait(5))
+        config_path = Path(self.directory.name) / "googol.properties"
+
+        helpers.write_config(config_path, config.format(address="localhost:1"))  # B is no longer listed
+        time.sleep(0.5)  # a heartbeat or sync round that was already running ends
+        self.assertFalse(self.barrel.ready.is_set())
+        sent = len(gateway.addresses)
+        time.sleep(0.5)
+        self.assertEqual(len(gateway.addresses), sent)
+
+        helpers.write_config(config_path, config.format(address=address))  # listed again
+        deadline = time.monotonic() + 5
+        while len(gateway.addresses) == sent and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertGreater(len(gateway.addresses), sent)
+        self.assertTrue(self.barrel.ready.is_set())
 
 
 if __name__ == "__main__":

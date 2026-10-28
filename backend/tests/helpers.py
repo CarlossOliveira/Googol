@@ -227,21 +227,27 @@ def write_config(path, text):
         os.utime(path, ns=(before + 10**9, before + 10**9))
 
 
-def start_barrel(directory, name):
+def start_barrel(directory, name, config=None):
     """Start a real Barrel on an ephemeral port, with its index in directory.
 
     Args:
         directory (str): A folder for the config and the index file.
         name (str): The index file name (without ``.fs``).
+        config (str | None): The text of the folder's config, with ``{address}`` where the Barrel's own host:port
+            goes (the port is only known once the server is bound): a Barrel only takes part in the system if its
+            address is in BARRELS. If None, the folder's config is left as it is, or created with no Barrel listed
+            (the Barrel then neither syncs nor sends heartbeats).
 
     Returns:
         tuple[Barrel, grpc.Server, str]: The Barrel, its server and its host:port.
     """
     config_path = Path(directory) / "googol.properties"
-    if not config_path.exists():
-        write_config(config_path, "BARREL_TIMEOUT=2\nHEARTBEAT_INTERVAL=60\nSYNC_INTERVAL=60\nGATEWAYS=\nBARRELS=\n")
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
     address = "localhost:%d" % server.add_insecure_port("localhost:0")
+    if config is not None:
+        write_config(config_path, config.format(address=address))
+    elif not config_path.exists():
+        write_config(config_path, "BARREL_TIMEOUT=2\nHEARTBEAT_INTERVAL=60\nSYNC_INTERVAL=60\nGATEWAYS=\nBARRELS=\n")
     barrel = Barrel(address, str(Path(directory) / (name + ".fs")), Config(config_path))
     googol_pb2_grpc.add_BarrelServicer_to_server(barrel, server)
     server.start()

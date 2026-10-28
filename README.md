@@ -86,6 +86,16 @@ Um Barrel novo, reposto de um ficheiro antigo ou expulso do pool de um Downloade
 
 O heartbeat de um Barrel só começa depois da primeira ronda completa (um vizinho que não responde conta como saltado até à ronda seguinte), por isso a Gateway não lhe manda pesquisas enquanto ele está a pôr-se em dia.
 
+### Entrada e saída de Barrels
+
+O `BARRELS` do `googol.properties` diz quem faz parte do sistema, e é relido em runtime:
+
+- **Acrescentar** um endereço: as Gateways usam o Barrel a partir do primeiro heartbeat (que só sai depois de ele se sincronizar), os Downloaders passam a escrever nele e os outros Barrels passam a sincronizar com ele. Pode-se acrescentar o endereço antes ou depois de arrancar o processo.
+- **Tirar** um endereço, com o Barrel ainda a correr: as Gateways deixam de lhe mandar pesquisas, os Downloaders deixam de lhe escrever, os outros Barrels deixam de sincronizar com ele, e o próprio Barrel **fica parado** (não envia heartbeats nem sincroniza). Se o listarem outra vez, tem de completar uma ronda de sync antes de voltar a ser usado.
+- Um Barrel arrancado com um endereço que não está em `BARRELS` fica parado do mesmo modo.
+
+O endereço compara-se como texto (`localhost:8001` e `127.0.0.1:8001` são diferentes): tem de ser igual ao que se passa a `src/barrel.py`. Se a lista `BARRELS` não se consegue ler, o Barrel não se desliga.
+
 ### Failover e heartbeats
 
 - **Barrels:** a Gateway reparte as pesquisas pelos Barrels que tem atribuídos e com heartbeat recente (**balanceamento de carga**): escolhe o que tem menos chamadas em curso e os empates vão à vez (um Barrel lento tem chamadas pendentes mais tempo, por isso recebe menos). Se falhar a ligação, retira o Barrel e repete o pedido no seguinte. Os Barrels enviam um *heartbeat* às suas Gateways (chamam `RegisterBarrel`) a cada `HEARTBEAT_INTERVAL` segundos; sem heartbeat durante 3 intervalos deixam de ser usados, e um Barrel retirado ou reiniciado volta com o heartbeat seguinte.
