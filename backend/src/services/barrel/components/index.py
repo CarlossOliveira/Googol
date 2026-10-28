@@ -5,12 +5,17 @@ add_pending stores it apart, not searchable; commit moves it into the index once
 Each step is one transaction: either all of it (docs, words, inlinks) is on disk or none of it is. A URL is the page's
 identity (each URL is crawled once), so a page already there is ignored: both steps are safe to repeat.
 
-The ZODB root holds four OOBTrees:
+The ZODB root holds six OOBTrees:
 
 - pending: url -> (title, snippet, words, links): acked, waiting for its commit, not searchable.
 - docs: url -> the same tuple, for the searchable pages (words in order, kept whole for phrase searches).
 - index: word -> OOTreeSet of the urls that have it (the inverted index).
 - inlinks: url -> OOTreeSet of the urls that link to it (the relevance of a result).
+- groups: group number -> OOTreeSet of the committed urls in it (``hash64(url) % GROUPS``).
+- group_prints: group number -> fingerprint of the group, the XOR of the hashes of its urls.
+
+The last two let two barrels find out what one lacks (PeerSync): equal fingerprints mean equal groups, so only the
+groups that differ are compared url by url. Both are updated in the same transaction as the commit that changes them.
 """
 
 import threading
@@ -19,6 +24,11 @@ import transaction
 import ZODB
 import ZODB.FileStorage
 from BTrees.OOBTree import OOBTree, OOTreeSet, intersection
+
+from services.common.text.hash64 import hash64
+
+#: Number of groups the committed urls are split into (and so of fingerprints a barrel offers its peers).
+GROUPS = 256
 
 
 class Index:
@@ -33,6 +43,8 @@ class Index:
         pending (BTrees.OOBTree.OOBTree): url -> the same tuple, acked but not committed.
         index (BTrees.OOBTree.OOBTree): word -> OOTreeSet of urls.
         inlinks (BTrees.OOBTree.OOBTree): url -> OOTreeSet of the urls linking to it.
+        groups (BTrees.OOBTree.OOBTree): group number -> OOTreeSet of the committed urls in it.
+        group_prints (BTrees.OOBTree.OOBTree): group number -> fingerprint (XOR of the 64-bit hashes of its urls).
     """
 
     def __init__(self, path):
@@ -53,11 +65,21 @@ class Index:
             root["pending"] = OOBTree()
             root["index"] = OOBTree()
             root["inlinks"] = OOBTree()
-            self.tm.commit()
         self.docs = root["docs"]
         self.pending = root["pending"]
         self.index = root["index"]
         self.inlinks = root["inlinks"]
+        build_groups = "groups" not in root
+        if build_groups:
+            root["groups"] = OOBTree()
+            root["group_prints"] = OOBTree()
+        self.groups = root["groups"]
+        self.group_prints = root["group_prints"]
+        if build_groups:
+            # a new file, or one made before the groups existed: group the pages it already has
+            for url in self.docs:
+                self._register(url)
+        self.tm.commit()
 
     def add_pending(self, url, title, snippet, words, links):
         """Store a page as pending (step 1), in one transaction.
@@ -101,19 +123,67 @@ class Index:
             if url not in self.pending:
                 return False
             doc = self.pending[url]
-            title, snippet, words, links = doc
             try:
                 del self.pending[url]
-                self.docs[url] = doc
-                for word in set(words):
-                    self._add_to(self.index, word, url)
-                for target in links:
-                    self._add_to(self.inlinks, target, url)
+                self._store(url, doc)
                 self.tm.commit()
             except Exception:
                 self.tm.abort()  # undo the half-made changes, in memory too
                 raise
             return True
+
+    def add(self, url, title, snippet, words, links):
+        """Make a page searchable at once, in one transaction: one another barrel already committed (PeerSync).
+
+        It skips the pending step: a page pending here (acked, but its commit never came) is promoted.
+
+        Args:
+            url (str): The page's URL (its identity).
+            title (str): Its title.
+            snippet (str): Its short quote.
+            words (list[str]): Its words in order, repeats included.
+            links (list[str]): The URLs it links to.
+
+        Returns:
+            bool: False if it was already committed (nothing changes), True if stored now.
+        """
+        with self.lock:
+            if url in self.docs:
+                return False
+            try:
+                if url in self.pending:
+                    del self.pending[url]
+                self._store(url, (title, snippet, tuple(words), tuple(links)))
+                self.tm.commit()
+            except Exception:
+                self.tm.abort()
+                raise
+            return True
+
+    def _store(self, url, doc):
+        """Make a page searchable: docs, index, inlinks and its group. Call with lock held, inside a transaction.
+
+        Args:
+            url (str): The page's URL.
+            doc (tuple): (title, snippet, words, links), words and links as tuples.
+        """
+        _, _, words, links = doc
+        self.docs[url] = doc
+        for word in set(words):
+            self._add_to(self.index, word, url)
+        for target in links:
+            self._add_to(self.inlinks, target, url)
+        self._register(url)
+
+    def _register(self, url):
+        """Put a committed URL in its group and in the group's fingerprint. Call with lock held, inside a transaction.
+
+        Args:
+            url (str): The committed page's URL, not yet in its group (a second XOR would undo the first).
+        """
+        group = hash64(url) % GROUPS
+        self._add_to(self.groups, group, url)
+        self.group_prints[group] = self.group_prints.get(group, 0) ^ hash64(url)  # replaced: an int is not tracked
 
     def _add_to(self, tree, key, url):
         """Add a URL to the set of a key, creating the set the first time. Call with lock held, inside a transaction.
@@ -207,6 +277,70 @@ class Index:
             if url in self.inlinks:
                 return list(self.inlinks[url])
             return []
+
+    def fingerprints(self):
+        """Return the fingerprint of each group of committed URLs.
+
+        Returns:
+            list[int]: GROUPS numbers, each the XOR of the 64-bit hashes of the group's URLs (0 for an empty group).
+            Two barrels with the same URLs in a group have the same number there.
+        """
+        with self.lock:
+            prints = []
+            for group in range(GROUPS):
+                prints.append(self.group_prints.get(group, 0))
+            return prints
+
+    def urls_in(self, group):
+        """Return the committed URLs of one group.
+
+        Args:
+            group (int): The group number, 0 to GROUPS - 1.
+
+        Returns:
+            list[str]: Its URLs (none for an empty group).
+        """
+        with self.lock:
+            if group in self.groups:
+                return list(self.groups[group])
+            return []
+
+    def missing(self, urls):
+        """Return the URLs that are not committed here.
+
+        A page that is only pending counts as missing: it is not searchable.
+
+        Args:
+            urls (list[str]): URLs another barrel has committed.
+
+        Returns:
+            list[str]: Those not in docs, in the same order.
+        """
+        with self.lock:
+            absent = []
+            for url in urls:
+                if url not in self.docs:
+                    absent.append(url)
+            return absent
+
+    def pages(self, urls):
+        """Return the committed pages among some URLs, whole.
+
+        Args:
+            urls (list[str]): The URLs asked for.
+
+        Returns:
+            list[dict]: {url, title, snippet, words, links} of each one committed here (the others are skipped).
+        """
+        with self.lock:
+            found = []
+            for url in urls:
+                if url in self.docs:
+                    title, snippet, words, links = self.docs[url]
+                    found.append(
+                        {"url": url, "title": title, "snippet": snippet, "words": list(words), "links": list(links)}
+                    )
+            return found
 
     def close(self):
         """Close the database, after the operation in progress (it holds the lock) has finished.

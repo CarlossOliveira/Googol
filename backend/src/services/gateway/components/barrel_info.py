@@ -9,17 +9,19 @@ from dataclasses import dataclass
 
 @dataclass
 class BarrelInfo:
-    """A barrel's stub and answer times. Not thread-safe: guarded by Gateway.lock.
+    """A barrel's stub, load and answer times. Not thread-safe: guarded by Gateway.lock.
 
     Attributes:
         stub (object): Its BarrelStub; gRPC channels are thread-safe, so every call shares it.
         seconds (float): Total time its answers took.
         calls (int): Answers counted in seconds.
+        in_flight (int): Calls sent to it that have not been answered yet (its load, for the balancing).
     """
 
     stub: object
     seconds: float = 0.0
     calls: int = 0
+    in_flight: int = 0
 
     def record(self, seconds):
         """Count one answer.

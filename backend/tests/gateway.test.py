@@ -294,6 +294,43 @@ class FailoverTest(unittest.TestCase):
         self.assertEqual(len(search(gateway, "x")), 4)
 
 
+class BalancingTest(unittest.TestCase):
+    """Searches are spread over the usable Barrels: the least busy first, ties round-robin."""
+
+    def test_idle_barrels_share_the_searches_evenly(self):
+        """With nothing in progress the searches take turns, so each Barrel gets the same number."""
+        a = helpers.FakeBarrel(helpers.results(1))
+        b = helpers.FakeBarrel(helpers.results(1))
+        c = helpers.FakeBarrel(helpers.results(1))
+        gateway = make_gateway({"a:1": a, "b:2": b, "c:3": c})
+        for _ in range(12):
+            search(gateway, "coimbra")
+        self.assertEqual([len(a.searched), len(b.searched), len(c.searched)], [4, 4, 4])
+
+    def test_busy_barrel_is_avoided(self):
+        """A Barrel with calls still in progress only gets a search when the others are busier."""
+        a = helpers.FakeBarrel(helpers.results(1))
+        b = helpers.FakeBarrel(helpers.results(1))
+        gateway = make_gateway({"a:1": a, "b:2": b})
+        gateway.barrels["a:1"].in_flight = 3
+        for _ in range(6):
+            search(gateway, "coimbra")
+        self.assertEqual(len(a.searched), 0)
+        self.assertEqual(len(b.searched), 6)
+
+    def test_nothing_stays_in_progress_after_a_call(self):
+        """The load goes back to zero after an answer, after a Barrel down and after a Barrel's error."""
+        down = helpers.FakeBarrel(error=helpers.FakeRpcError(UNAVAILABLE))
+        gateway = make_gateway({"a:1": down, "b:2": helpers.FakeBarrel(helpers.results(1))})
+        search(gateway, "coimbra")
+        broken = make_gateway({"a:1": helpers.FakeBarrel(error=helpers.FakeRpcError(grpc.StatusCode.INTERNAL))})
+        with self.assertRaises(helpers.Aborted):
+            search(broken, "coimbra")
+        for built in (gateway, broken):
+            for info in built.barrels.values():
+                self.assertEqual(info.in_flight, 0)
+
+
 class StatsTest(unittest.TestCase):
     """The statistics asked by the enunciado: top searches, active Barrels with size, answer times."""
 

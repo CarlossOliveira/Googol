@@ -5,8 +5,8 @@ served by src/gateway.py, which passes ``barrels``: a callable giving the barrel
 (``<host:port>.barrels`` in the config, or every one), re-read at every search.
 
 Barrels: never polled. Each one calls RegisterBarrel every few seconds; silent for 3 intervals means not used until
-its next heartbeat. Each search goes to one barrel that is both assigned and alive, starting at a random one; one
-that does not answer is skipped until its next heartbeat.
+its next heartbeat. Load balancing: each search goes to the barrel that is both assigned and alive with the fewest
+calls in progress (ties go round-robin); one that does not answer is skipped until its next heartbeat.
 
 URL queue: one, in memory (lost if the Gateway restarts). Client URLs (IndexUrl) and links found by the workers
 (AddUrls) go to the back if this Gateway never accepted them before (Seen). Workers take them with NextUrl, which
@@ -15,7 +15,6 @@ worker disconnects. queue.Queue hands each URL to exactly one caller.
 """
 
 import queue
-import random
 import threading
 import time
 from collections import Counter
@@ -52,6 +51,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         changed (threading.Condition): On lock; notified each time the stats may have changed (WatchStats waits on it).
         version (int): Counts those changes.
         barrels (dict[str, BarrelInfo]): Every barrel that ever sent a heartbeat (or was assigned at start).
+        turn (int): Counts the calls sent to barrels; the tie-break of the balancing rotates with it.
         assigned (Callable[[], list[str]]): The barrels this Gateway may search right now.
         barrel_beats (Registry): Which barrels sent a recent heartbeat.
         searches (collections.Counter): How many times each query was searched.
@@ -77,6 +77,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         self.changed = threading.Condition(self.lock)
         self.version = 0
         self.barrels = {}
+        self.turn = 0
         self.assigned = barrels
         self.barrel_beats = Registry(3 * heartbeat_interval)
         for address in barrels():
@@ -143,11 +144,34 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         self.urls.put(url)
         return True
 
-    def _call(self, context, method, request):
-        """Call a method on one usable barrel, starting at a random one and skipping those that do not answer.
+    def _by_load(self, addresses):
+        """Order barrels for the balancing: fewest calls in progress first, ties in rotating order.
 
-        A barrel that does not answer is stopped in barrel_beats until its next heartbeat; its answer time is
-        recorded otherwise.
+        Args:
+            addresses (list[str]): The usable barrels.
+
+        Returns:
+            list[str]: The same barrels, the one to try first at the front.
+        """
+        with self.lock:
+            start = self.turn
+            self.turn += 1
+            ranked = []
+            for position in range(len(addresses)):
+                address = addresses[(start + position) % len(addresses)]
+                ranked.append((self.barrels[address].in_flight, position, address))
+        ranked.sort()  # position is unique, so addresses are never compared
+        ordered = []
+        for _, _, address in ranked:
+            ordered.append(address)
+        return ordered
+
+    def _call(self, context, method, request):
+        """Call a method on one usable barrel, the least busy first, skipping those that do not answer.
+
+        The balancing is by load: the barrel with the fewest calls in progress goes first, ties round-robin (a slow
+        barrel keeps calls in progress longer, so it gets fewer). A barrel that does not answer is stopped in
+        barrel_beats until its next heartbeat; its answer time is recorded otherwise.
 
         Args:
             context (grpc.ServicerContext): The client's call, aborted if no barrel answers.
@@ -161,10 +185,10 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             grpc.RpcError: Through context.abort: UNAVAILABLE "no active barrels", or the error a barrel answered.
         """
         addresses = self._usable()
-        start = random.randrange(len(addresses)) if addresses else 0
-        for i in range(len(addresses)):
-            address = addresses[(start + i) % len(addresses)]
+        for address in self._by_load(addresses):
             info = self.barrels[address]
+            with self.lock:
+                info.in_flight += 1
             t = time.perf_counter()
             try:
                 result = getattr(info.stub, method)(request, timeout=self.barrel_timeout)
@@ -173,6 +197,9 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
                     self.barrel_beats.stop(address)  # out until its next heartbeat (its stats are kept)
                     continue
                 context.abort(e.code(), e.details())  # the barrel answered with an error: pass it on
+            finally:
+                with self.lock:
+                    info.in_flight -= 1
             with self.lock:
                 info.record(time.perf_counter() - t)
                 self._bump()

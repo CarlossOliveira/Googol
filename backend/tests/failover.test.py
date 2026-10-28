@@ -47,7 +47,7 @@ class FailoverTest(unittest.TestCase):
         self.barrel_a, self.server_a, self.a = self.start("a")
         self.barrel_b, self.server_b, self.b = self.start("b")
         self.pool = [self.a, self.b]
-        self.publisher = Publisher(self.current_pool, 3)
+        self.publisher = Publisher(self.current_pool, 3, 1000, 30)  # never expels: these tests are about the pool
         for number, links in ((1, [2]), (2, []), (3, [2])):
             self.assertTrue(self.publisher.deliver(page(number, links)))
         self.gateway = Gateway(self.current_pool, 60, 3, 0.05)

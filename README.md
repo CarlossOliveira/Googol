@@ -6,7 +6,7 @@
 
 Projeto de Sistemas Distribuídos 2026/27, Meta 1. Um motor de pesquisa com crawler automático e pesquisa sobre um índice invertido, em arquitetura distribuída com RPC (gRPC), redundância e failover. O enunciado está em [docs/Enunciado_Meta_1.pdf](docs/Enunciado_Meta_1.pdf).
 
-> **Estado:** Gateway, Downloaders, Index Storage Barrels (persistentes, com reliable multicast) e cliente implementados. Em falta: stop words distribuídas.
+> **Estado:** Gateway (com balanceamento de carga entre Barrels), Downloaders, Index Storage Barrels (persistentes, com reliable multicast e sincronização entre réplicas) e cliente implementados. Em falta: stop words distribuídas.
 
 ## Arquitetura
 
@@ -26,8 +26,9 @@ flowchart LR
     CFG[/"googol.properties<br/>instâncias por host:port, pools,<br/>atribuições (relido em runtime)"/]
 
     C -- "gRPC: IndexUrl, Search,<br/>Inlinks, WatchStats" --> G
-    G -- "gRPC: Search, Inlinks, Size<br/>(um Barrel, failover)" --> B
+    G -- "gRPC: Search, Inlinks, Size<br/>(o Barrel menos ocupado, failover)" --> B
     B -- "gRPC: RegisterBarrel<br/>(heartbeat)" --> G
+    B -- "gRPC: Fingerprints, GroupUrls,<br/>GetPages (PeerSync)" --> B
     W -- "gRPC: NextUrl (bloqueante),<br/>AddUrls, Indexed" --> G
     W -- "gRPC: 1. IndexPage → ACK de todos<br/>2. Commit a todos" --> B
     W -- "HTTP GET" --> WEB
@@ -41,17 +42,17 @@ flowchart LR
 | Cliente → Gateway        | `IndexUrl`, `Search`, `Inlinks`, `WatchStats`             | As opções do menu; failover para a Gateway seguinte (também a meio do stream das estatísticas) |
 | Worker → Gateway         | `NextUrl` (bloqueia com a fila vazia), `AddUrls`, `Indexed` | Ir buscar trabalho, devolver os links encontrados, reportar o tempo de indexação                 |
 | Worker → Barrels do pool | `IndexPage` → ACK, depois `Commit`                           | Reliable multicast: a página só fica pesquisável com o ACK de todos                             |
-| Gateway → um Barrel      | `Search`, `Inlinks`, `Size`                                 | Responder ao cliente, com failover para outro Barrel                                               |
-| Barrel → Gateways        | `RegisterBarrel`                                                | Heartbeat: sem ele durante 3 intervalos, o Barrel deixa de ser usado                               |
+| Gateway → um Barrel      | `Search`, `Inlinks`, `Size`                                 | Responder ao cliente: o Barrel menos ocupado primeiro, com failover para outro                                               |
+| Barrel → Gateways        | `RegisterBarrel`                                                | Heartbeat (só depois do primeiro sync): sem ele durante 3 intervalos, o Barrel deixa de ser usado                               |
 | Worker → Web             | HTTP `GET`                                                      | Descarregar as páginas                                                                            |
 
 Quatro tipos de processo, cada um com quantas instâncias se quiser: `src/gateway.py`, `src/downloader.py`, `src/barrel.py` e `src/client.py`.
 
 | Componente                     | Função                                                                                                                                                                                                                                                                             |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Gateway**              | Porta de entrada dos clientes. Escolhe um Barrel para cada pesquisa e faz failover para outro se falhar. Tem a **fila única de URLs** dos Downloaders (em memória) e o registo dos URLs já aceites, para nenhum ser descarregado duas vezes.                                |
+| **Gateway**              | Porta de entrada dos clientes. Faz o **balanceamento de carga** das pesquisas: escolhe o Barrel com menos chamadas em curso (empates à vez) e faz failover para outro se falhar. Tem a **fila única de URLs** dos Downloaders (em memória) e o registo dos URLs já aceites, para nenhum ser descarregado duas vezes.                                |
 | **Downloader**           | Um processo com `WORKERS` threads independentes, sem orquestrador. Cada worker pede um URL à Gateway, descarrega e analisa a página (BeautifulSoup), devolve à Gateway os links encontrados e entrega a página a todos os Barrels a partir do seu buffer de saída.            |
-| **Index Storage Barrel** | Uma réplica do índice invertido, num processo próprio, guardada num ficheiro ZODB: cada passo entra numa só transação, por isso um crash nunca deixa uma página a meio. Só responde às pesquisas com páginas confirmadas (com commit), ordenadas por ligações recebidas. |
+| **Index Storage Barrel** | Uma réplica do índice invertido, num processo próprio, guardada num ficheiro ZODB: cada passo entra numa só transação, por isso um crash nunca deixa uma página a meio. Só responde às pesquisas com páginas confirmadas (com commit), ordenadas por ligações recebidas. Sincroniza-se com os outros Barrels (PeerSync) para ficar igual a eles. |
 | **Cliente**              | Menu de texto (`src/client.py`): indexar um URL, pesquisar (10 resultados por página), estatísticas e ligações para um URL. Usa a primeira das suas Gateways que responder e repete o pedido quando nenhuma responde.                                                          |
 
 ### Pesquisa
@@ -73,11 +74,21 @@ Cada página passa por dois passos, enviados pelo worker a **todos** os Barrels 
 
 Se faltar um ACK (ou um commit), o estado é inconsistente e nada de novo fica pesquisável. O worker deixa então de enviar aos Barrels, com pausas crescentes (1 s, 2 s, 4 s… até 30 s), mas continua a descarregar páginas para o seu buffer. Quando o buffer (`BUFFER_SIZE`) enche, deixa de pedir URLs e dorme até ao fim da pausa. Depois tenta outra vez a página mais antiga e, quando passar, entrega o buffer por ordem. Os dois passos podem ser repetidos sem efeito (uma página é identificada pelo seu URL), por isso tentar de novo é sempre seguro.
 
-**Um Barrel do pool em baixo pára a indexação desse Downloader** (as pesquisas continuam, sobre o que já tem commit). Para a deixar continuar sem ele, tira-se o seu endereço do pool, com o sistema a correr. Os Barrels fora do pool **não** recebem essas páginas: por agora não há sincronização entre Barrels (está planeada como funcionalidade opcional).
+**Um Barrel do pool em baixo pára a indexação desse Downloader** (as pesquisas continuam, sobre o que já tem commit), mas só durante algum tempo: ao fim de `MAX_RETRIES` falhas seguidas (no máximo uma contada por segundo, para os workers que falham juntos contarem como uma) o Downloader **expulsa** o Barrel do seu pool e a indexação continua com os restantes. A cada `PROBE_INTERVAL` segundos pergunta-lhe o tamanho (`Size`) e, quando responde, o Barrel volta ao pool. Também se pode tirar o endereço do pool à mão, com o sistema a correr. As páginas que o Barrel perdeu entretanto, ou nunca recebeu por estar fora do pool, chegam-lhe pelo PeerSync.
+
+### Recuperação e sincronização entre Barrels (PeerSync)
+
+Um Barrel novo, reposto de um ficheiro antigo ou expulso do pool de um Downloader não tem as páginas que os outros têm. Por isso cada Barrel faz, no arranque e a cada `SYNC_INTERVAL` segundos, uma ronda com cada um dos outros Barrels (todos os de `BARRELS`, sejam quais forem os pools):
+
+1. Os URLs confirmados dividem-se em 256 grupos (`hash64(url) % 256`, um hash de 64 bits igual em todas as máquinas, o `blake2b`). Cada grupo tem uma **impressão digital**, o XOR dos hashes dos seus URLs, guardada no ZODB na mesma transação do `commit`.
+2. O Barrel pede as 256 impressões do vizinho (`Fingerprints`) e só nos grupos diferentes pede os URLs (`GroupUrls`). Filtra os que lhe faltam e pede essas páginas, 10 de cada vez (`GetPages`). Cada página entra com `Index.add`, que também promove uma página que ficou só pendente (ACK dado, `Commit` nunca recebido).
+3. Como cada Barrel puxa dos outros o que lhe falta, todos convergem. O URL é a identidade da página e as páginas não mudam, por isso uma ronda pode ser repetida ou interrompida sem estragar nada. O que vem de outro Barrel é limpo como o que vem de um Downloader (URL seguro, texto sem caracteres de controlo, só links seguros).
+
+O heartbeat de um Barrel só começa depois da primeira ronda completa (um vizinho que não responde conta como saltado até à ronda seguinte), por isso a Gateway não lhe manda pesquisas enquanto ele está a pôr-se em dia.
 
 ### Failover e heartbeats
 
-- **Barrels:** a Gateway tenta um Barrel (escolhido aleatoriamente); se falhar a ligação, retira-o e repete o pedido noutro. Os Barrels enviam um *heartbeat* às suas Gateways (chamam `RegisterBarrel`) a cada `HEARTBEAT_INTERVAL` segundos; sem heartbeat durante 3 intervalos deixam de ser usados, e um Barrel retirado ou reiniciado volta com o heartbeat seguinte.
+- **Barrels:** a Gateway reparte as pesquisas pelos Barrels que tem atribuídos e com heartbeat recente (**balanceamento de carga**): escolhe o que tem menos chamadas em curso e os empates vão à vez (um Barrel lento tem chamadas pendentes mais tempo, por isso recebe menos). Se falhar a ligação, retira o Barrel e repete o pedido no seguinte. Os Barrels enviam um *heartbeat* às suas Gateways (chamam `RegisterBarrel`) a cada `HEARTBEAT_INTERVAL` segundos; sem heartbeat durante 3 intervalos deixam de ser usados, e um Barrel retirado ou reiniciado volta com o heartbeat seguinte.
 - **Gateways:** um worker que não consegue falar com uma Gateway espera 1 s e passa à seguinte das suas.
 - **Gateway:** `Health()` devolve `{healthy, barrels, queued}`.
 - **Threads da Gateway:** cada chamada recebida tem uma thread nova, que termina quando a chamada acaba: respondida, ou porque quem chamou se desligou (um `NextUrl` à espera repara nisso em até 1 s). Nenhuma thread fica parada entre chamadas. No máximo `GATEWAY_MAX_THREADS` ao mesmo tempo; acima disso a chamada é recusada logo (`RESOURCE_EXHAUSTED`) e o cliente ou o worker passa à Gateway seguinte. Cada worker à espera de um URL ocupa uma thread, por isso o limite deve ficar bem acima do número de workers.
@@ -137,6 +148,14 @@ Para todos os Barrels terem as mesmas páginas, os Downloaders devem escrever em
 | `HEARTBEAT_INTERVAL`  | Segundos entre heartbeats dos Barrels; 3 em falta = morto                                                                                    | `5`    |
 | `BARREL_TIMEOUT`      | Segundos até uma chamada gRPC a um Barrel ou Gateway contar como falhada                                                                    | `5`    |
 | `FETCH_TIMEOUT`       | Segundos até um servidor Web que não responde contar como link morto                                                                       | `10`   |
+
+Definições da recuperação de Barrels (lidas no arranque de cada processo):
+
+| Definição          | Significado                                                                                                                  | Exemplo |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `SYNC_INTERVAL`  | Segundos entre as rondas em que um Barrel vai buscar aos outros as páginas que lhe faltam (PeerSync)                         | `30`  |
+| `MAX_RETRIES`    | Falhas seguidas (no máximo uma contada por segundo) ao fim das quais um Downloader expulsa um Barrel do seu pool            | `5`   |
+| `PROBE_INTERVAL` | Segundos entre as sondagens com que um Downloader vê se um Barrel expulso já voltou                                         | `30`  |
 
 ## Execução
 
@@ -237,6 +256,14 @@ gateway.Health(empty_pb2.Empty())                                              #
 | `IndexPage(Page)` | passo 1: guarda a página como pendente; responder é o ACK (também para uma página que já tem)                                                                         |
 | `Commit(url)`     | passo 2: a página pendente fica pesquisável; `NOT_FOUND` se o Barrel nunca a recebeu                                                                                   |
 
+Entre Barrels (PeerSync, não são para os clientes):
+
+| Método               | Descrição                                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `Fingerprints()`   | as 256 impressões digitais dos grupos de URLs confirmados (iguais = grupos iguais)                                 |
+| `GroupUrls(group)` | os URLs confirmados de um grupo; `INVALID_ARGUMENT` se o grupo não está entre 0 e 255                              |
+| `GetPages(urls)`   | as páginas inteiras desses URLs (as que não conhece são saltadas); `INVALID_ARGUMENT` se pedir mais de 10 de uma vez |
+
 ## Estrutura do código
 
 ```text
@@ -257,18 +284,18 @@ backend/
     │   │   ├── flow/                      #   Backoff
     │   │   ├── rpc/                       #   Stubs (um stub gRPC por endereço)
     │   │   ├── terminal/                  #   KeyReader (lê uma tecla, setas incluídas), LineInput (lê uma linha; ↑/↓ voltam às linhas anteriores)
-    │   │   ├── text/                      #   words (como se separa um texto em palavras)
+    │   │   ├── text/                      #   words (como se separa um texto em palavras), hash64 (hash de 64 bits igual em todas as máquinas)
     │   │   ├── threads/                   #   Loop, Periodic, ThreadPerTask
     │   │   └── heartbeat/                 #   Pulse, Registry
     │   ├── gateway/
     │   │   ├── gateway.py                 # camada 3: Gateway (gRPC)
-    │   │   └── components/                # camada 2: BarrelInfo, Seen
+    │   │   └── components/                # camada 2: BarrelInfo (carga e tempos de cada Barrel), Seen
     │   ├── downloader/
     │   │   ├── worker.py                  # camada 3: Worker (uma thread)
-    │   │   └── components/                # camada 2: Publisher (reliable multicast), web (fetch/parse)
+    │   │   └── components/                # camada 2: Publisher (reliable multicast, expulsão e readmissão de Barrels), web (fetch/parse)
     │   ├── barrel/
     │   │   ├── barrel.py                  # camada 3: Barrel (gRPC)
-    │   │   └── components/                # camada 2: Index (ZODB)
+    │   │   └── components/                # camada 2: Index (ZODB), PeerSync (sincronização entre Barrels), clean_page
     │   └── client/
     │       ├── client.py                  # camada 3: Client (o menu)
     │       └── components/                # camada 2: GatewayClient (failover e retry entre Gateways)
@@ -301,6 +328,8 @@ flowchart TB
         Publisher["Publisher"]
         Web["web.py<br/>fetch · parse"]
         Index["Index"]
+        PeerSync["PeerSync"]
+        CleanPage["clean_page"]
         GatewayClient["GatewayClient"]
     end
 
@@ -315,6 +344,7 @@ flowchart TB
         ThreadPerTask["ThreadPerTask"]
         Loop["Loop"]
         Backoff["Backoff"]
+        Hash64["hash64"]
     end
 
     subgraph EXT["Bibliotecas externas"]
@@ -351,8 +381,15 @@ flowchart TB
     Web --> BS4
 
     Barrel --> Index
+    Barrel --> PeerSync
+    Barrel --> CleanPage
     Barrel --> Periodic
+    Barrel --> Loop
     Barrel --> Stubs
+    PeerSync --> Index
+    PeerSync --> CleanPage
+    PeerSync --> Stubs
+    Index --> Hash64
     Index --> ZODB
 
     Registry --> Pulse
@@ -372,8 +409,8 @@ flowchart TB
     classDef l1 fill:#d4edda,stroke:#2e7d32,color:#222
     classDef ext fill:#e8e8e8,stroke:#777,color:#222
     class Gateway,Worker,Barrel,Client l3
-    class BarrelInfo,Seen,Publisher,Web,Index,GatewayClient l2
-    class Config,Resources,Stubs,Words,Registry,Pulse,Periodic,ThreadPerTask,Loop,Backoff l1
+    class BarrelInfo,Seen,Publisher,Web,Index,PeerSync,CleanPage,GatewayClient l2
+    class Config,Resources,Stubs,Words,Registry,Pulse,Periodic,ThreadPerTask,Loop,Backoff,Hash64 l1
     class GrpcStubs,BS4,ZODB ext
 ```
 
@@ -381,10 +418,11 @@ Os atalhos deliberados estão assinalados no código com comentários `ponytail:
 
 ## Limitações conhecidas
 
-- **Um Barrel em baixo pára a indexação dos Downloaders de cujo pool faz parte**, até voltar ou ser tirado do pool (escolha deliberada: consistência antes de disponibilidade). As pesquisas continuam. Um Barrel fora do pool de um Downloader nunca recebe as páginas desse Downloader, e um Barrel novo não recebe as que já existiam: não há sincronização entre Barrels.
+- **Um Barrel em baixo pára a indexação dos Downloaders de cujo pool faz parte** até ser expulso do pool, ao fim de `MAX_RETRIES` falhas (escolha deliberada: consistência antes de disponibilidade durante esse tempo; depois, consistência eventual com o PeerSync). As pesquisas continuam. Um Barrel atrasado só converge na ronda seguinte (até `SYNC_INTERVAL` s), e até lá uma pesquisa nele devolve menos resultados.
 - A fila de URLs e os URLs já aceites vivem só na memória da Gateway: perdem-se se ela reiniciar. Com várias Gateways, cada uma tem a sua fila.
 - Os URLs que um worker tem no buffer, ou está a processar, perdem-se se o processo Downloader morrer (já saíram da fila e já estão marcados como aceites).
 - Cada Barrel faz uma operação de cada vez (um lock à volta do ZODB): uma pesquisa espera por um `IndexPage`/`Commit` e vice-versa.
-- Uma Gateway pode mandar uma pesquisa a um Barrel novo, ou fora do pool, que não tem todas as páginas.
+- Uma Gateway pode mandar uma pesquisa a um Barrel que ainda não convergiu (entre duas rondas do PeerSync). Só um Barrel que nunca completou a primeira ronda é poupado, porque ainda não envia heartbeats.
+- O PeerSync tem um custo de O(256) impressões por vizinho em cada ronda, e uma lista de URLs por grupo diferente; para um índice muito grande, uma caixa de saída por Barrel vizinho encurtaria o atraso.
 - O tempo de indexação é medido por cada Gateway, só para os URLs que entraram na sua fila.
 - Uma expressão só é encontrada nas primeiras 20 000 palavras de uma página.

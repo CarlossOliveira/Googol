@@ -1,0 +1,235 @@
+"""Tests of the Barrel's side of the sync: its PeerSync RPCs, a new barrel catching up, and heartbeats held back."""
+
+import tempfile
+import threading
+import time
+import unittest
+from concurrent import futures
+from pathlib import Path
+
+import grpc
+from google.protobuf import empty_pb2
+
+import helpers
+from services.barrel.components.index import GROUPS
+from services.barrel.components.peer_sync import BATCH
+from services.common.text.words import words
+from stubs.proto import googol_pb2, googol_pb2_grpc
+
+CONTEXT = helpers.FakeContext()
+
+
+def add_page(barrel, url, text):
+    """Store a page on a barrel and commit it.
+
+    Args:
+        barrel (Barrel): The barrel.
+        url (str): The page's URL.
+        text (str): Its text (split with words()).
+    """
+    barrel.index.add_pending(url, "title " + url, "snippet of " + url, words(text), [])
+    barrel.index.commit(url)
+
+
+class BrokenThenFine(googol_pb2_grpc.BarrelServicer):
+    """A barrel service whose Fingerprints answers the wrong number of groups, until it is fixed.
+
+    Attributes:
+        fixed (bool): If True it answers GROUPS zeros (equal to an empty barrel's), otherwise 3 numbers.
+    """
+
+    def __init__(self):
+        """Start broken."""
+        self.fixed = False
+
+    def Fingerprints(self, request, context):
+        """Answer fingerprints that the PeerSync of an empty barrel refuses, or accepts once fixed.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            context (grpc.ServicerContext): The call.
+
+        Returns:
+            googol_pb2.FingerprintsResponse: 3 numbers while broken, GROUPS zeros after.
+        """
+        if self.fixed:
+            return googol_pb2.FingerprintsResponse(groups=[0] * GROUPS)
+        return googol_pb2.FingerprintsResponse(groups=[0, 0, 0])
+
+
+class FakeGateway:
+    """A GatewayStub that records the heartbeats.
+
+    Attributes:
+        beat (threading.Event): Set at the first heartbeat.
+        addresses (list[str]): The barrel address of each heartbeat.
+    """
+
+    def __init__(self):
+        """Start without heartbeats."""
+        self.beat = threading.Event()
+        self.addresses = []
+
+    def RegisterBarrel(self, request, timeout=None):
+        """Record a heartbeat.
+
+        Args:
+            request (googol_pb2.RegisterBarrelRequest): The barrel's address.
+            timeout (float | None): Ignored.
+
+        Returns:
+            google.protobuf.empty_pb2.Empty: Nothing.
+        """
+        self.addresses.append(request.address)
+        self.beat.set()
+        return empty_pb2.Empty()
+
+
+class BarrelRpcTest(unittest.TestCase):
+    """The RPCs the other barrels use to sync."""
+
+    def setUp(self):
+        """Start one barrel."""
+        self.directory = tempfile.TemporaryDirectory()
+        self.barrel, self.server, self.address = helpers.start_barrel(self.directory.name, "a")
+
+    def tearDown(self):
+        """Stop the server, close the index and remove the folder."""
+        self.server.stop(0).wait()
+        self.barrel.index.close()
+        self.directory.cleanup()
+
+    def test_fingerprints_cover_every_group(self):
+        """GROUPS numbers, all zero when empty and not all zero after a commit."""
+        empty = self.barrel.Fingerprints(empty_pb2.Empty(), CONTEXT)
+        self.assertEqual(list(empty.groups), [0] * GROUPS)
+        add_page(self.barrel, "http://site.test/a", "coimbra")
+        after = self.barrel.Fingerprints(empty_pb2.Empty(), CONTEXT)
+        self.assertEqual(len(after.groups), GROUPS)
+        self.assertNotEqual(list(after.groups), [0] * GROUPS)
+
+    def test_group_out_of_range_is_refused(self):
+        """A group below 0 or from GROUPS up is INVALID_ARGUMENT."""
+        for group in (-1, GROUPS):
+            with self.assertRaises(helpers.Aborted) as caught:
+                self.barrel.GroupUrls(googol_pb2.GroupRequest(group=group), CONTEXT)
+            self.assertEqual(caught.exception.code, grpc.StatusCode.INVALID_ARGUMENT)
+
+    def test_get_pages_returns_whole_pages_and_skips_unknown(self):
+        """A committed page comes whole; an unknown URL is skipped."""
+        add_page(self.barrel, "http://site.test/a", "uma pagina de coimbra")
+        request = googol_pb2.UrlList(urls=["http://site.test/a", "http://site.test/unknown"])
+        response = self.barrel.GetPages(request, CONTEXT)
+        self.assertEqual(len(response.pages), 1)
+        page = response.pages[0]
+        self.assertEqual(page.url, "http://site.test/a")
+        self.assertEqual(list(page.words), ["uma", "pagina", "de", "coimbra"])
+
+    def test_get_pages_refuses_more_than_a_batch(self):
+        """Asking for more than BATCH pages at once is INVALID_ARGUMENT (the answer could pass the gRPC limit)."""
+        urls = []
+        for i in range(BATCH + 1):
+            urls.append("http://site.test/%d" % i)
+        with self.assertRaises(helpers.Aborted) as caught:
+            self.barrel.GetPages(googol_pb2.UrlList(urls=urls), CONTEXT)
+        self.assertEqual(caught.exception.code, grpc.StatusCode.INVALID_ARGUMENT)
+
+
+class NewBarrelTest(unittest.TestCase):
+    """A barrel that starts empty catches up by itself, and keeps catching up."""
+
+    def setUp(self):
+        """Start barrel A with five pages, in its own folder."""
+        self.directory_a = tempfile.TemporaryDirectory()
+        self.directory_b = tempfile.TemporaryDirectory()
+        self.barrel_a, self.server_a, self.address_a = helpers.start_barrel(self.directory_a.name, "a")
+        for i in range(5):
+            add_page(self.barrel_a, "http://site.test/%d" % i, "coimbra")
+        self.barrel_b = None
+        self.server_b = None
+
+    def tearDown(self):
+        """Stop the servers, close the indexes and remove the folders."""
+        self.server_a.stop(0).wait()
+        self.barrel_a.index.close()
+        if self.barrel_b is not None:
+            self.server_b.stop(0).wait()
+            self.barrel_b.index.close()
+        self.directory_b.cleanup()
+        self.directory_a.cleanup()
+
+    def start_b(self):
+        """Start barrel B, empty, whose only peer is A, syncing every 0.2 s."""
+        config = "BARREL_TIMEOUT=2\nHEARTBEAT_INTERVAL=60\nSYNC_INTERVAL=0.2\nGATEWAYS=\nBARRELS=%s\n" % self.address_a
+        helpers.write_config(Path(self.directory_b.name) / "googol.properties", config)
+        self.barrel_b, self.server_b, _ = helpers.start_barrel(self.directory_b.name, "b")
+
+    def test_new_barrel_has_the_pages_when_it_becomes_ready(self):
+        """By the time the first round completes (ready), B has all of A's pages."""
+        self.start_b()
+        self.assertTrue(self.barrel_b.ready.wait(5))
+        self.assertEqual(self.barrel_b.index.size(), 5)
+        self.assertEqual(self.barrel_b.index.fingerprints(), self.barrel_a.index.fingerprints())
+
+    def test_pages_that_arrive_later_are_fetched_in_a_later_round(self):
+        """A page A gets after B is ready reaches B at a following round, with nothing restarted."""
+        self.start_b()
+        self.assertTrue(self.barrel_b.ready.wait(5))
+        add_page(self.barrel_a, "http://site.test/late", "coimbra")
+        deadline = time.monotonic() + 5
+        while self.barrel_b.index.size() < 6 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(self.barrel_b.index.size(), 6)
+
+
+class HeartbeatGateTest(unittest.TestCase):
+    """A barrel sends no heartbeat until its first sync round has completed."""
+
+    def setUp(self):
+        """Start a fake peer that is broken, and remember what to stop."""
+        self.directory = tempfile.TemporaryDirectory()
+        self.peer = BrokenThenFine()
+        self.peer_server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
+        googol_pb2_grpc.add_BarrelServicer_to_server(self.peer, self.peer_server)
+        self.peer_address = "localhost:%d" % self.peer_server.add_insecure_port("localhost:0")
+        self.peer_server.start()
+        self.barrel = None
+        self.server = None
+
+    def tearDown(self):
+        """Stop the servers, close the index and remove the folder."""
+        self.peer_server.stop(0).wait()
+        if self.barrel is not None:
+            self.server.stop(0).wait()
+            self.barrel.index.close()
+        self.directory.cleanup()
+
+    def test_no_heartbeat_until_the_first_sync_completes(self):
+        """While the peer fails halfway the barrel is not ready and the Gateway hears nothing; once fine, at once."""
+        config = "BARREL_TIMEOUT=2\nHEARTBEAT_INTERVAL=0.1\nSYNC_INTERVAL=0.2\nGATEWAYS=gw:1\nBARRELS=%s\n"
+        helpers.write_config(Path(self.directory.name) / "googol.properties", config % self.peer_address)
+        self.barrel, self.server, address = helpers.start_barrel(self.directory.name, "b")
+        gateway = FakeGateway()
+        self.barrel.gateways = helpers.FakeStubs({"gw:1": gateway})
+        time.sleep(0.6)  # several heartbeat intervals and sync rounds
+        self.assertFalse(self.barrel.ready.is_set())
+        self.assertEqual(gateway.addresses, [])
+        self.peer.fixed = True
+        self.assertTrue(gateway.beat.wait(5))
+        self.assertTrue(self.barrel.ready.is_set())
+        self.assertEqual(gateway.addresses[0], address)
+
+    def test_barrel_without_peers_is_ready_and_sends_heartbeats(self):
+        """A lone barrel has nobody to wait for: it becomes ready and the Gateway hears it."""
+        config = "BARREL_TIMEOUT=2\nHEARTBEAT_INTERVAL=0.1\nSYNC_INTERVAL=0.2\nGATEWAYS=gw:1\nBARRELS=\n"
+        helpers.write_config(Path(self.directory.name) / "googol.properties", config)
+        self.barrel, self.server, address = helpers.start_barrel(self.directory.name, "b")
+        gateway = FakeGateway()
+        self.barrel.gateways = helpers.FakeStubs({"gw:1": gateway})
+        self.assertTrue(self.barrel.ready.wait(5))
+        self.assertTrue(gateway.beat.wait(5))
+        self.assertEqual(gateway.addresses[0], address)
+
+
+if __name__ == "__main__":
+    unittest.main()

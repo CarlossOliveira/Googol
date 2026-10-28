@@ -5,28 +5,32 @@ per barrel.
 
 Replication (reliable multicast): a Downloader worker sends each page to every barrel of its pool (IndexPage: stored
 as pending, the answer is the ACK) and only when ALL of them acked sends Commit, which makes it searchable there.
-A barrel outside that pool, or added later, does not get the page (a self-healing sync between barrels is a future
-option, see CLAUDE.md).
+A barrel outside that pool, added later, or expelled from the pool after failing, does not get those pages that way:
+PeerSync fetches them from the other barrels (every barrel in BARRELS), in a round at the start and every
+SYNC_INTERVAL seconds.
 
-Heartbeat: right away and every HEARTBEAT_INTERVAL seconds, RegisterBarrel goes to this barrel's Gateways
-(``<host:port>.gateways`` in the config, or every one), re-read at each round.
+Heartbeat: every HEARTBEAT_INTERVAL seconds, RegisterBarrel goes to this barrel's Gateways (``<host:port>.gateways``
+in the config, or every one), re-read at each round. None is sent until the first sync round has completed (right
+after it, one goes out at once), so the Gateways never search a barrel that is still catching up.
 """
 
 import logging
+import threading
+import time
 
 import grpc
 from google.protobuf import empty_pb2
 
-from services.barrel.components.index import Index
+from services.barrel.components.clean_page import clean_page
+from services.barrel.components.index import GROUPS, Index
+from services.barrel.components.peer_sync import BATCH, PeerSync
 from services.common.config.resources import Resources
 from services.common.rpc.stubs import Stubs
-from services.common.text.clean_text import clean_text
+from services.common.threads.loop import Loop
 from services.common.threads.periodic import Periodic
 from services.common.url.is_safe_url import is_safe_url
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
-#: Most characters stored of a page's title and of its snippet.
-MAX_TEXT = 300
 #: This module's logger (the entry point decides where the logs go).
 log = logging.getLogger(__name__)
 
@@ -37,33 +41,77 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
     Attributes:
         address (str): host:port the others reach this barrel at (its identity in the config).
         resources (Resources): Its Gateways, from the config.
-        timeout (float): Seconds a Gateway may take to answer a heartbeat.
+        timeout (float): Seconds a Gateway or a peer may take to answer.
+        sync_interval (float): Seconds between the PeerSync rounds.
         index (Index): The index.
         gateways (Stubs): One GatewayStub per Gateway.
+        peer_sync (PeerSync): Fetches the pages this barrel lacks from the other barrels.
+        ready (threading.Event): Set once the first sync round has completed; heartbeats are only sent after that.
     """
 
     def __init__(self, address, path, config):
-        """Open the index, send the first heartbeat and start the periodic ones.
+        """Open the index and start the heartbeats and the sync rounds (the first round starts at once).
 
         Args:
             address (str): This barrel's host:port.
             path (str): Its ZODB file.
-            config (Config): The configuration (BARREL_TIMEOUT, HEARTBEAT_INTERVAL, its Gateways).
+            config (Config): The configuration (BARREL_TIMEOUT, HEARTBEAT_INTERVAL, SYNC_INTERVAL, its Gateways and
+                the other barrels).
         """
         self.address = address
         self.resources = Resources(config)
         self.timeout = float(config.get("BARREL_TIMEOUT"))
+        self.sync_interval = float(config.get("SYNC_INTERVAL"))
         self.index = Index(path)
         self.gateways = Stubs(googol_pb2_grpc.GatewayStub)
-        self._heartbeat()  # right away: no need to wait an interval before the Gateways use it
+        self.peer_sync = PeerSync(self.index, self._peers, self.timeout)
+        self.ready = threading.Event()
         Periodic("heartbeat", float(config.get("HEARTBEAT_INTERVAL")), self._heartbeat).start()
+        Loop("sync", self._sync_step).start()
+
+    def _peers(self):
+        """Return the other barrels right now.
+
+        Returns:
+            list[str]: Every barrel in the config (the config is re-read), except this one.
+
+        Raises:
+            KeyError: The BARRELS list is missing.
+        """
+        others = []
+        for address in self.resources.every("barrels"):
+            if address != self.address:
+                others.append(address)
+        return others
+
+    def _sync_step(self):
+        """Run one PeerSync round, then sleep until the next. The first round that completes makes the barrel ready.
+
+        Never raises (an exception would end the thread): a failed round is logged and tried again next time.
+
+        Returns:
+            bool: Always True: the thread never ends by itself.
+        """
+        try:
+            complete = self.peer_sync.run()
+        except Exception:
+            log.exception("sync round failed")
+            complete = False
+        if complete and not self.ready.is_set():
+            self.ready.set()
+            log.info("synced: ready for searches")
+            self._heartbeat()  # right away: no need to wait an interval before the Gateways use it
+        time.sleep(self.sync_interval)
+        return True
 
     def _heartbeat(self):
-        """Send RegisterBarrel to each of this barrel's Gateways.
+        """Send RegisterBarrel to each of this barrel's Gateways, once the first sync round has completed.
 
         Never raises: a Gateway that does not answer gets the next heartbeat, a broken config is reported and
         tried again next round.
         """
+        if not self.ready.is_set():
+            return  # still catching up: the Gateways must not search a barrel that lacks pages
         try:
             addresses = self.resources.of(self.address, "gateways")
         except Exception as e:
@@ -132,19 +180,9 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         Returns:
             google.protobuf.empty_pb2.Empty: The ACK.
         """
-        if is_safe_url(request.url):
-            # a barrel is reachable by anyone on the network: it cleans what it stores, whoever sent it
-            links = []
-            for link in request.links:
-                if is_safe_url(link):
-                    links.append(link)
-            self.index.add_pending(
-                request.url,
-                clean_text(request.title, MAX_TEXT),
-                clean_text(request.snippet, MAX_TEXT),
-                list(request.words),
-                links,
-            )
+        page = clean_page(request)  # a barrel is reachable by anyone on the network: it cleans what it stores
+        if page is not None:
+            self.index.add_pending(**page)
         return empty_pb2.Empty()
 
     def Commit(self, request, context):
@@ -166,3 +204,55 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         if not self.index.commit(request.url):
             context.abort(grpc.StatusCode.NOT_FOUND, "page not received: send IndexPage again")
         return empty_pb2.Empty()
+
+    # --- used by the other Barrels (PeerSync) ---
+
+    def Fingerprints(self, request, context):
+        """Return the fingerprint of each group of committed URLs.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            context (grpc.ServicerContext): The call.
+
+        Returns:
+            googol_pb2.FingerprintsResponse: GROUPS numbers; a group is equal on two barrels when they match.
+        """
+        return googol_pb2.FingerprintsResponse(groups=self.index.fingerprints())
+
+    def GroupUrls(self, request, context):
+        """Return the committed URLs of one group.
+
+        Args:
+            request (googol_pb2.GroupRequest): The group number.
+            context (grpc.ServicerContext): The call, aborted if the group does not exist.
+
+        Returns:
+            googol_pb2.UrlList: Its URLs.
+
+        Raises:
+            grpc.RpcError: Through context.abort: INVALID_ARGUMENT if the group is not in 0 to GROUPS - 1.
+        """
+        if request.group < 0 or request.group >= GROUPS:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "group out of range")
+        return googol_pb2.UrlList(urls=self.index.urls_in(request.group))
+
+    def GetPages(self, request, context):
+        """Return whole committed pages, for a barrel that lacks them.
+
+        Args:
+            request (googol_pb2.UrlList): The URLs wanted, at most BATCH.
+            context (grpc.ServicerContext): The call, aborted if too many are asked at once.
+
+        Returns:
+            googol_pb2.PageList: The pages committed here; the unknown URLs are skipped.
+
+        Raises:
+            grpc.RpcError: Through context.abort: INVALID_ARGUMENT if more than BATCH URLs are asked (the answer
+                would risk the 4 MB gRPC limit).
+        """
+        if len(request.urls) > BATCH:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "too many urls")
+        pages = []
+        for page in self.index.pages(list(request.urls)):
+            pages.append(googol_pb2.Page(**page))
+        return googol_pb2.PageList(pages=pages)

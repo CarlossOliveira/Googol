@@ -239,7 +239,7 @@ def start_barrel(directory, name):
     """
     config_path = Path(directory) / "googol.properties"
     if not config_path.exists():
-        write_config(config_path, "BARREL_TIMEOUT=2\nHEARTBEAT_INTERVAL=60\nGATEWAYS=\nBARRELS=\n")
+        write_config(config_path, "BARREL_TIMEOUT=2\nHEARTBEAT_INTERVAL=60\nSYNC_INTERVAL=60\nGATEWAYS=\nBARRELS=\n")
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
     address = "localhost:%d" % server.add_insecure_port("localhost:0")
     barrel = Barrel(address, str(Path(directory) / (name + ".fs")), Config(config_path))

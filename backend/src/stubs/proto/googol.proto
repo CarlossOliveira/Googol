@@ -31,6 +31,11 @@ service Barrel {
     // once EVERY barrel acked, the worker sends Commit and the page becomes searchable. Both are safe to repeat.
     rpc IndexPage (Page) returns (google.protobuf.Empty);
     rpc Commit (UrlRequest) returns (google.protobuf.Empty);  // NOT_FOUND if the page is neither pending nor committed
+    // Barrel to barrel, to make the replicas equal (PeerSync): compare the fingerprints of the 256 groups of committed
+    // URLs, list the URLs of a group that differs, and fetch the pages that are missing (a few at a time).
+    rpc Fingerprints (google.protobuf.Empty) returns (FingerprintsResponse);
+    rpc GroupUrls (GroupRequest) returns (UrlList);  // INVALID_ARGUMENT if the group is not in 0..255
+    rpc GetPages (UrlList) returns (PageList);  // INVALID_ARGUMENT if more URLs than a batch; unknown URLs are skipped
 }
 
 message UrlRequest {
@@ -82,6 +87,19 @@ message Page {
 
 message UrlList {
     repeated string urls = 1;
+}
+
+message PageList {
+    repeated Page pages = 1;
+}
+
+// One number per group of committed URLs (the XOR of their 64-bit hashes): equal numbers mean equal groups.
+message FingerprintsResponse {
+    repeated uint64 groups = 1;
+}
+
+message GroupRequest {
+    int32 group = 1;
 }
 
 message RegisterBarrelRequest {

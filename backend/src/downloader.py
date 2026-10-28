@@ -48,7 +48,12 @@ if __name__ == "__main__":
         sys.exit(1)
     me = sys.argv[1]
     start_logging(Path(__file__).parent.parent / config.get("LOG_DIR"), "downloader", me)
-    publisher = Publisher(barrels, float(config.get("BARREL_TIMEOUT")))
+    publisher = Publisher(
+        barrels,
+        float(config.get("BARREL_TIMEOUT")),
+        int(config.get("MAX_RETRIES")),
+        float(config.get("PROBE_INTERVAL")),
+    )
     workers = []
     for i in range(int(config.get("WORKERS"))):
         worker = Worker(

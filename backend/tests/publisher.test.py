@@ -6,7 +6,9 @@ import grpc
 
 
 import helpers
+import services.downloader.components.publisher as publisher_module
 from services.downloader.components.publisher import Publisher
+from stubs.proto import googol_pb2
 
 
 class RecordingBarrel:
@@ -66,7 +68,7 @@ class PublisherTest(unittest.TestCase):
         self.a = RecordingBarrel("a", self.events)
         self.b = RecordingBarrel("b", self.events)
         self.addresses = ["a:1", "b:2"]
-        self.publisher = Publisher(self.pool, 1)
+        self.publisher = Publisher(self.pool, 1, 5, 30)
         self.publisher.stubs = helpers.FakeStubs({"a:1": self.a, "b:2": self.b})
 
     def pool(self):
@@ -132,6 +134,174 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(request.snippet, helpers.PAGE["snippet"])
         self.assertEqual(list(request.words), helpers.PAGE["words"])
         self.assertEqual(list(request.links), helpers.PAGE["links"])
+
+
+class FlakyBarrel:
+    """A BarrelStub that can be switched off: while down, every call fails with UNAVAILABLE.
+
+    Attributes:
+        down (bool): If True, every call fails.
+        calls (list[str]): The name of each call received, in order (also the failed ones).
+    """
+
+    def __init__(self):
+        """Start working."""
+        self.down = False
+        self.calls = []
+
+    def answer(self, call):
+        """Record a call and fail it if the barrel is down.
+
+        Args:
+            call (str): The RPC name.
+        """
+        self.calls.append(call)
+        if self.down:
+            raise helpers.FakeRpcError(grpc.StatusCode.UNAVAILABLE)
+
+    def IndexPage(self, request, timeout=None):
+        """Step 1.
+
+        Args:
+            request (googol_pb2.Page): The page.
+            timeout (float | None): Ignored.
+        """
+        self.answer("IndexPage")
+
+    def Commit(self, request, timeout=None):
+        """Step 2.
+
+        Args:
+            request (googol_pb2.UrlRequest): The URL.
+            timeout (float | None): Ignored.
+        """
+        self.answer("Commit")
+
+    def Size(self, request, timeout=None):
+        """The probe of an expelled barrel.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            timeout (float | None): Ignored.
+
+        Returns:
+            googol_pb2.SizeResponse: An empty barrel's size.
+        """
+        self.answer("Size")
+        return googol_pb2.SizeResponse(size=0)
+
+
+class ExpulsionTest(unittest.TestCase):
+    """A barrel that keeps failing leaves the pool so indexing goes on, and returns when it answers again."""
+
+    def setUp(self):
+        """Two flaky barrels; every failure counts (the tests deliver back to back, inside one ROUND_GAP)."""
+        self.original_gap = publisher_module.ROUND_GAP
+        publisher_module.ROUND_GAP = 0
+        self.a = FlakyBarrel()
+        self.b = FlakyBarrel()
+
+    def tearDown(self):
+        """Restore the module's ROUND_GAP."""
+        publisher_module.ROUND_GAP = self.original_gap
+
+    def make(self, max_retries, probe_interval):
+        """Build a Publisher whose pool is A and B.
+
+        Args:
+            max_retries (int): Failures in a row that expel a barrel.
+            probe_interval (float): Seconds between the probes of an expelled barrel.
+
+        Returns:
+            Publisher: The publisher, with the flaky barrels in place of the real stubs.
+        """
+        publisher = Publisher(lambda: ["a:1", "b:2"], 1, max_retries, probe_interval)
+        publisher.stubs = helpers.FakeStubs({"a:1": self.a, "b:2": self.b})
+        return publisher
+
+    def test_barrel_is_expelled_after_max_retries_failures_in_a_row(self):
+        """After 3 failures B leaves the pool: the next page is delivered to A alone, and B is not called."""
+        publisher = self.make(3, 1000)
+        self.b.down = True
+        for _ in range(3):
+            self.assertFalse(publisher.deliver(helpers.PAGE))
+        self.b.calls.clear()
+        self.assertTrue(publisher.deliver(helpers.PAGE))
+        self.assertEqual(self.b.calls, [])
+        self.assertIn("Commit", self.a.calls)
+
+    def test_failures_below_the_limit_do_not_expel(self):
+        """Two failures out of three: B is still in the pool, and gets the page when it is back."""
+        publisher = self.make(3, 1000)
+        self.b.down = True
+        for _ in range(2):
+            self.assertFalse(publisher.deliver(helpers.PAGE))
+        self.b.down = False
+        self.b.calls.clear()
+        self.assertTrue(publisher.deliver(helpers.PAGE))
+        self.assertEqual(self.b.calls, ["IndexPage", "Commit"])
+
+    def test_a_commit_starts_the_count_again(self):
+        """Failures must be in a row: 2 failures, a success, 2 more failures do not expel with a limit of 3."""
+        publisher = self.make(3, 1000)
+        self.b.down = True
+        publisher.deliver(helpers.PAGE)
+        publisher.deliver(helpers.PAGE)
+        self.b.down = False
+        self.assertTrue(publisher.deliver(helpers.PAGE))
+        self.b.down = True
+        publisher.deliver(helpers.PAGE)
+        publisher.deliver(helpers.PAGE)
+        self.b.down = False
+        self.b.calls.clear()
+        self.assertTrue(publisher.deliver(helpers.PAGE))
+        self.assertEqual(self.b.calls, ["IndexPage", "Commit"])
+
+    def test_failures_in_the_same_round_count_once(self):
+        """Within ROUND_GAP seconds, several failures of one barrel (the workers fail together) count as one."""
+        publisher_module.ROUND_GAP = 1000
+        publisher = self.make(3, 1000)
+        self.b.down = True
+        for _ in range(6):
+            self.assertFalse(publisher.deliver(helpers.PAGE))
+        self.b.down = False
+        self.b.calls.clear()
+        self.assertTrue(publisher.deliver(helpers.PAGE))
+        self.assertEqual(self.b.calls, ["IndexPage", "Commit"])
+
+    def test_expelled_barrel_is_probed_and_comes_back(self):
+        """With a probe due at once: B stays out while it is down, and is back in the pool as soon as it answers."""
+        publisher = self.make(1, 0)
+        self.b.down = True
+        self.assertFalse(publisher.deliver(helpers.PAGE))  # B fails once: expelled
+        self.b.calls.clear()
+        self.assertTrue(publisher.deliver(helpers.PAGE))  # probed (Size fails), skipped, A alone
+        self.assertEqual(self.b.calls, ["Size"])
+        self.b.down = False
+        self.b.calls.clear()
+        self.assertTrue(publisher.deliver(helpers.PAGE))  # probed (Size answers), back in the pool
+        self.assertEqual(self.b.calls, ["Size", "IndexPage", "Commit"])
+
+    def test_expelled_barrel_is_not_probed_before_the_interval(self):
+        """Until probe_interval has passed, B is left alone even if it is back."""
+        publisher = self.make(1, 1000)
+        self.b.down = True
+        self.assertFalse(publisher.deliver(helpers.PAGE))
+        self.b.down = False
+        self.b.calls.clear()
+        self.assertTrue(publisher.deliver(helpers.PAGE))
+        self.assertEqual(self.b.calls, [])
+
+    def test_with_every_barrel_expelled_nothing_is_delivered(self):
+        """If all barrels are out the delivery is False and nobody is called (until a probe is due)."""
+        publisher = self.make(1, 1000)
+        self.a.down = True
+        self.b.down = True
+        self.assertFalse(publisher.deliver(helpers.PAGE))  # A fails first: expelled
+        self.assertFalse(publisher.deliver(helpers.PAGE))  # B fails: expelled
+        before = len(self.a.calls) + len(self.b.calls)
+        self.assertFalse(publisher.deliver(helpers.PAGE))
+        self.assertEqual(len(self.a.calls) + len(self.b.calls), before)
 
 
 if __name__ == "__main__":
