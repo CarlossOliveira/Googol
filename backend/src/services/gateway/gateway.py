@@ -14,6 +14,7 @@ blocks on the queue while it is empty (no busy waiting) and answers "" after NEX
 worker disconnects. queue.Queue hands each URL to exactly one caller.
 """
 
+import logging
 import queue
 import threading
 import time
@@ -30,6 +31,8 @@ from services.gateway.components.barrel_info import BarrelInfo
 from services.gateway.components.seen import Seen
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
+log = logging.getLogger(__name__)
+
 #: gRPC codes meaning a barrel is unreachable (skip it), as opposed to one that answered with an error.
 DOWN = (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED)
 
@@ -45,6 +48,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         disconnect_check (float): Seconds between the checks of NextUrl and WatchStats that their caller is still
             connected (they block meanwhile, no spinning).
         max_url_length (int): Longest URL accepted, in characters (longer ones are refused as invalid).
+        max_queue (int): Most URLs waiting in the queue; beyond that new ones are refused.
         lock (threading.Lock): Guards barrels (and the times in each BarrelInfo), searches, queued_at,
             index_seconds, indexed and version. Never held while calling another process.
         changed (threading.Condition): On lock; notified each time the stats may have changed (WatchStats waits on it).
@@ -55,7 +59,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         barrel_beats (Registry): Which barrels sent a recent heartbeat.
         searches (collections.Counter): How many times each query was searched.
         seen (Seen): Every URL this Gateway accepted.
-        urls (queue.Queue): URLs waiting for a worker, first come first served.
+        urls (queue.Queue): URLs waiting for a worker, first come first served; holds at most max_queue.
         queued_at (dict[str, float]): time.monotonic() each URL entered the queue, until its worker reports Indexed.
         index_seconds (float): Total queue-to-searchable time of the URLs reported by Indexed.
         indexed (int): How many URLs Indexed reported.
@@ -71,6 +75,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         max_query_length=200,
         disconnect_check=1,
         max_url_length=MAX_URL_LENGTH,
+        max_queue=100000,
     ):
         """Start with an empty queue; the barrels listed now get one grace period before their first heartbeat.
 
@@ -84,6 +89,8 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             disconnect_check (float): Seconds between the checks that the caller of NextUrl or WatchStats is still
                 connected.
             max_url_length (int): Longest URL accepted, in characters.
+            max_queue (int): Most URLs waiting in the queue; a URL that finds it full is refused (and forgotten, so it
+                can be accepted later).
         """
         self.barrel_timeout = barrel_timeout
         self.next_url_wait = next_url_wait
@@ -91,6 +98,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         self.max_query_length = max_query_length
         self.disconnect_check = disconnect_check
         self.max_url_length = max_url_length
+        self.max_queue = max_queue
         self.lock = threading.Lock()
         self.changed = threading.Condition(self.lock)
         self.version = 0
@@ -102,7 +110,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             self._register(address)
         self.searches = Counter()
         self.seen = Seen()
-        self.urls = queue.Queue()
+        self.urls = queue.Queue(maxsize=max_queue)
         # ponytail: a URL whose worker dies never reports Indexed and stays here; drop old entries if that grows
         self.queued_at = {}
         self.index_seconds = 0.0
@@ -151,6 +159,9 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
 
         Returns:
             bool: True if it was queued.
+
+        Raises:
+            queue.Full: If max_queue URLs are already waiting. The URL is not kept in Seen, so it can come again.
         """
         url = urldefrag(url)[0]
         if not is_safe_url(url, self.max_url_length):
@@ -159,8 +170,22 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             return False
         with self.lock:
             self.queued_at[url] = time.monotonic()
-        self.urls.put(url)
+        try:
+            self.urls.put_nowait(url)
+        except queue.Full:
+            self._forget(url)
+            raise
         return True
+
+    def _forget(self, url):
+        """Undo the acceptance of a URL that did not fit in the queue.
+
+        Args:
+            url (str): The URL, as _accept stored it.
+        """
+        with self.lock:
+            self.queued_at.pop(url, None)
+        self.seen.remove(url)
 
     def _by_load(self, addresses):
         """Order barrels for the balancing: fewest calls in progress first, ties in rotating order.
@@ -238,12 +263,17 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
 
         Raises:
             grpc.RpcError: Through context.abort: INVALID_ARGUMENT if the URL is not safe http(s), ALREADY_EXISTS if
-                this Gateway already accepted it (queued, being indexed or indexed).
+                this Gateway already accepted it (queued, being indexed or indexed), RESOURCE_EXHAUSTED if the queue
+                is full.
         """
         url = urldefrag(request.url)[0]
         if not is_safe_url(url, self.max_url_length):
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "invalid URL (only http and https)")
-        if not self._accept(url):
+        try:
+            accepted = self._accept(url)
+        except queue.Full:
+            context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "URL queue full")
+        if not accepted:
             context.abort(grpc.StatusCode.ALREADY_EXISTS, "URL already known")
         return googol_pb2.IndexUrlResponse(is_new=True)
 
@@ -424,13 +454,19 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
                 continue
             if not context.is_active():
                 # ponytail: it goes to the back of the queue, not to where it was; a deque with put-front if order matters
-                self.urls.put(url)
+                try:
+                    self.urls.put_nowait(url)
+                except queue.Full:
+                    # ponytail: the queue refilled in this instant; the URL is dropped (and forgotten, so a link to it can come again)
+                    self._forget(url)
                 break
             return googol_pb2.UrlRequest(url=url)
         return googol_pb2.UrlRequest(url="")
 
     def AddUrls(self, request, context):
         """Queue the links a worker found in a page (invalid or already accepted ones are dropped).
+
+        Once the queue is full the rest of the links are dropped: finding links is best effort.
 
         Args:
             request (googol_pb2.UrlList): The links.
@@ -440,7 +476,11 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             google.protobuf.empty_pb2.Empty: Nothing.
         """
         for url in request.urls:
-            self._accept(url)
+            try:
+                self._accept(url)
+            except queue.Full:
+                log.warning("queue full, links dropped", extra={"max_queue": self.max_queue})
+                break
         return empty_pb2.Empty()
 
     def Indexed(self, request, context):

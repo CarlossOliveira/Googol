@@ -61,7 +61,7 @@ As palavras de uma página e de uma pesquisa são separadas da mesma forma (letr
 
 ### Fila de URLs e workers
 
-- Os URLs pedidos pelos clientes (`IndexUrl`) e os links encontrados pelos workers (`AddUrls`) vão para o fim da mesma fila, se nunca tiverem sido aceites. A fila entrega cada URL a um só worker.
+- Os URLs pedidos pelos clientes (`IndexUrl`) e os links encontrados pelos workers (`AddUrls`) vão para o fim da mesma fila, se nunca tiverem sido aceites. A fila entrega cada URL a um só worker. Tem um limite (`MAX_QUEUE`): cheia, os links encontrados são descartados (e esquecidos, por isso podem voltar a ser aceites mais tarde) e o `IndexUrl` de um cliente responde `RESOURCE_EXHAUSTED`.
 - `NextUrl` **bloqueia** na Gateway enquanto a fila está vazia (sem espera ativa) e responde `""` ao fim de `NEXT_URL_WAIT` segundos, para o worker voltar a pedir.
 - Um worker nunca morre por causa de um URL: um link morto ou um erro é registado e o worker passa ao seguinte.
 
@@ -102,7 +102,7 @@ O endereço compara-se como texto (`localhost:8001` e `127.0.0.1:8001` são dife
 - **Gateways:** um worker que não consegue falar com uma Gateway espera 1 s e passa à seguinte das suas.
 - **Gateway:** `Health()` devolve `{healthy, barrels, queued}`.
 - **Threads da Gateway:** cada chamada recebida tem uma thread nova, que termina quando a chamada acaba: respondida, ou porque quem chamou se desligou (um `NextUrl` à espera repara nisso em até 1 s). Nenhuma thread fica parada entre chamadas. No máximo `GATEWAY_MAX_THREADS` ao mesmo tempo; acima disso a chamada é recusada logo (`RESOURCE_EXHAUSTED`) e o cliente ou o worker passa à Gateway seguinte. Cada worker à espera de um URL ocupa uma thread, por isso o limite deve ficar bem acima do número de workers.
-- **Cliente:** se uma Gateway não responde (ou não tem Barrels), passa à seguinte das suas; ao fim de 3 voltas, com pausas de 1 s e 2 s, mostra o erro e volta ao menu.
+- **Cliente:** se uma Gateway não responde (ou não tem Barrels), passa à seguinte das suas; ao fim de `GATEWAY_ROUNDS` voltas, com pausas exponenciais (1 s, 2 s, 4 s… até `GATEWAY_PAUSE_MAX`), mostra o erro e volta ao menu.
 
 ## Requisitos
 
@@ -146,6 +146,7 @@ BARRELS=localhost:9101,localhost:9102,localhost:9105
 | `WORKERS`             | Threads worker por processo Downloader                                                                                                       | `4`    |
 | `BUFFER_SIZE`         | Páginas que um worker guarda enquanto os Barrels não estão todos acessíveis                                                             | `20`   |
 | `GATEWAY_MAX_THREADS` | Máximo de chamadas que uma Gateway atende ao mesmo tempo (uma thread cada); acima disso recusa e o cliente/worker passa à Gateway seguinte | `200`  |
+| `MAX_QUEUE`           | Máximo de URLs à espera na fila de uma Gateway (limite rígido de memória); cheia, os links encontrados são descartados e o `IndexUrl` responde `RESOURCE_EXHAUSTED` | `100000` |
 | `NEXT_URL_WAIT`       | Segundos que a Gateway segura um pedido de URL com a fila vazia                                                                              | `10`   |
 | `HEARTBEAT_INTERVAL`  | Segundos entre heartbeats dos Barrels; 3 em falta = morto                                                                                    | `5`    |
 | `BARREL_TIMEOUT`      | Segundos até uma chamada gRPC a um Barrel ou Gateway contar como falhada                                                                    | `5`    |
@@ -169,7 +170,8 @@ Limites e pausas (lidos no arranque de cada processo). Todas as definições est
 | `FETCH_RETRY_CODES`  | Downloader          | Códigos de erro HTTP tratados como temporários (repetidos segundo `FETCH_RETRY_PAUSES`); os outros são link morto         | `502,503,504` |
 | `USER_AGENT`         | Downloader          | `User-Agent` enviado aos servidores Web                                                                                  | `Mozilla/5.0 (...)` |
 | `CALL_TIMEOUT`       | Cliente             | Segundos por chamada de um cliente a uma Gateway (uma pesquisa pode tentar vários Barrels)                              | `30`  |
-| `GATEWAY_ROUNDS`     | Cliente             | Vezes que o cliente tenta todas as suas Gateways antes de mostrar o erro (pausas de 1 s, 2 s…)                          | `3`   |
+| `GATEWAY_ROUNDS`     | Cliente             | Vezes que o cliente tenta todas as suas Gateways antes de mostrar o erro (pausas exponenciais: 1 s, 2 s, 4 s…)         | `5`   |
+| `GATEWAY_PAUSE_MAX`  | Cliente             | Maior pausa, em segundos, entre duas voltas do cliente às suas Gateways                                                | `10`  |
 | `ESCAPE_WAIT`        | Cliente             | Segundos que o cliente espera depois de um ESC pelo resto de uma seta; se não vier nada, foi a tecla Esc (aumentar em ssh lento) | `0.05` |
 | `OPTION_LINE_WIDTH`  | Cliente             | Largura, em caracteres, que apaga a opção realçada do menu quando se desenha a seguinte                                  | `50`  |
 
@@ -445,6 +447,7 @@ Os atalhos deliberados estão assinalados no código com comentários `ponytail:
 ## Limitações conhecidas
 
 - **Um Barrel em baixo pára a indexação dos Downloaders** até ser expulso por eles, ao fim de `MAX_RETRIES` falhas (escolha deliberada: consistência antes de disponibilidade durante esse tempo; depois, consistência eventual com o PeerSync). As pesquisas continuam. Um Barrel atrasado só converge na ronda seguinte (até `SYNC_INTERVAL` s), e até lá uma pesquisa nele devolve menos resultados.
+- A fila de URLs tem um limite (`MAX_QUEUE`): com ela cheia perdem-se links, por isso o crawl pode ficar incompleto. Os URLs já aceites não têm limite.
 - A fila de URLs e os URLs já aceites vivem só na memória da Gateway: perdem-se se ela reiniciar. Com várias Gateways, cada uma tem a sua fila.
 - Os URLs que um worker tem no buffer, ou está a processar, perdem-se se o processo Downloader morrer (já saíram da fila e já estão marcados como aceites).
 - Cada Barrel faz uma operação de cada vez (um lock à volta do ZODB): uma pesquisa espera por um `IndexPage`/`Commit` e vice-versa.

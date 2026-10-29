@@ -17,6 +17,14 @@ class SeenTest(unittest.TestCase):
         self.assertFalse(seen.add("http://site.test/a"))
         self.assertTrue(seen.add("http://site.test/b"))
 
+    def test_removed_url_can_be_added_again(self):
+        """A URL that was forgotten is new again; forgetting an unknown one does nothing."""
+        seen = Seen()
+        seen.add("http://site.test/a")
+        seen.remove("http://site.test/a")
+        seen.remove("http://site.test/never")
+        self.assertTrue(seen.add("http://site.test/a"))
+
     def test_exactly_one_thread_wins(self):
         """Many threads adding the same URL at once: exactly one gets True."""
         seen = Seen()

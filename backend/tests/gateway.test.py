@@ -119,6 +119,28 @@ class QueueTest(unittest.TestCase):
         self.assertEqual([next_url(self.gateway) for _ in range(3)], ["http://site.test/%s" % n for n in "abc"])
         self.assertEqual(next_url(self.gateway), "")
 
+    def test_full_queue_refuses_client_urls(self):
+        """With max_queue URLs waiting, IndexUrl answers RESOURCE_EXHAUSTED, and the URL fits once a worker took one."""
+        gateway = make_gateway({"b:1": helpers.FakeBarrel()}, max_queue=2)
+        index_url(gateway, "http://site.test/a")
+        index_url(gateway, "http://site.test/b")
+        with self.assertRaises(helpers.Aborted) as error:
+            index_url(gateway, "http://site.test/c")
+        self.assertEqual(error.exception.code, grpc.StatusCode.RESOURCE_EXHAUSTED)
+        self.assertEqual(next_url(gateway), "http://site.test/a")
+        self.assertTrue(index_url(gateway, "http://site.test/c"))
+
+    def test_full_queue_drops_found_links_and_forgets_them(self):
+        """Links that do not fit are dropped, not kept as seen: they are accepted when they come again."""
+        gateway = make_gateway({"b:1": helpers.FakeBarrel()}, max_queue=2)
+        links = ["http://site.test/a", "http://site.test/b", "http://site.test/c", "http://site.test/d"]
+        gateway.AddUrls(googol_pb2.UrlList(urls=links), CONTEXT)
+        self.assertEqual(gateway.Health(empty_pb2.Empty(), CONTEXT)["queued"], 2)
+        self.assertEqual(len(gateway.queued_at), 2)
+        self.assertEqual([next_url(gateway), next_url(gateway)], links[:2])
+        gateway.AddUrls(googol_pb2.UrlList(urls=links), CONTEXT)
+        self.assertEqual([next_url(gateway), next_url(gateway)], links[2:])
+
     def test_found_links_are_queued_and_deduplicated(self):
         """Links of a crawled page join the queue (iterative indexing); known and invalid ones are dropped."""
         index_url(self.gateway, "http://site.test/a")

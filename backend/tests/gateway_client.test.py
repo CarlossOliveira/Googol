@@ -169,6 +169,16 @@ class GatewayClientTest(unittest.TestCase):
         self.assertEqual((a.calls, b.calls), (ROUNDS, ROUNDS))
         self.assertEqual([c.args[0] for c in self.sleep.call_args_list], [1, 2])
 
+    def test_pauses_double_up_to_the_maximum(self):
+        """With 6 rounds and a 5 s maximum the pauses are 1, 2, 4, 5, 5: they double, then stay at the maximum."""
+        down = FakeGateway([helpers.FakeRpcError(UNAVAILABLE)])
+        self.addresses = ["a:1"]
+        client = GatewayClient(self.gateways, 1, rounds=6, pause_max=5)
+        client.stubs = helpers.FakeStubs({"a:1": down})
+        with self.assertRaises(grpc.RpcError):
+            client.call("Search", None)
+        self.assertEqual([c.args[0] for c in self.sleep.call_args_list], [1, 2, 4, 5, 5])
+
     def test_number_of_rounds_is_a_setting(self):
         """With rounds=1 every Gateway is tried once and the error comes at once, with no pause."""
         a = FakeGateway([helpers.FakeRpcError(UNAVAILABLE)])
@@ -212,6 +222,16 @@ class GatewayClientTest(unittest.TestCase):
         down = FakeGateway(streams=[([], helpers.FakeRpcError(UNAVAILABLE))] * ROUNDS)
         with self.assertRaises(grpc.RpcError):
             list(self.client({"a:1": down}).watch("WatchStats", None))
+
+    def test_watch_pauses_restart_after_a_message(self):
+        """The pauses of watch double while nothing streams, and start again from 1 s once a message has arrived."""
+        script = [([], helpers.FakeRpcError(UNAVAILABLE))] * 2
+        script += [(["m"], helpers.FakeRpcError(UNAVAILABLE))]
+        script += [([], helpers.FakeRpcError(UNAVAILABLE))] * ROUNDS
+        down = FakeGateway(streams=script)
+        with self.assertRaises(grpc.RpcError):
+            list(self.client({"a:1": down}).watch("WatchStats", None))
+        self.assertEqual([c.args[0] for c in self.sleep.call_args_list], [1, 2, 1, 1, 2])
 
     def test_watch_with_no_gateway(self):
         """Without any Gateway the error says so."""

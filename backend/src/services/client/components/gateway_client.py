@@ -21,28 +21,32 @@ class GatewayClient:
     Attributes:
         gateways (Callable[[], list[str]]): The client's Gateways right now (the config is re-read).
         timeout (float): Seconds per call.
-        rounds (int): Times every Gateway is tried before giving up; the pause between rounds grows (1 s, 2 s).
+        rounds (int): Times every Gateway is tried before giving up.
+        pause_max (float): Seconds: the longest pause between rounds, which doubles each time (1 s, 2 s, 4 s...).
         stubs (Stubs): One GatewayStub per Gateway.
     """
 
-    def __init__(self, gateways, timeout, rounds=3):
+    def __init__(self, gateways, timeout, rounds=3, pause_max=10):
         """Call the Gateways gateways() gives at each call.
 
         Args:
             gateways (Callable[[], list[str]]): The client's Gateways right now (host:port).
             timeout (float): Seconds per call.
             rounds (int): Times every Gateway is tried before giving up.
+            pause_max (float): Seconds: the longest pause between rounds (it doubles from 1 s up to this).
         """
         self.gateways = gateways
         self.timeout = timeout
         self.rounds = rounds
+        self.pause_max = pause_max
         self.stubs = Stubs(googol_pb2_grpc.GatewayStub)
 
     def call(self, method, request):
         """Call a method on the first Gateway that answers.
 
-        A Gateway failing with a code in DOWN is skipped; after ``rounds`` rounds over every Gateway the last error is
-        raised. Any other error is raised at once.
+        A Gateway failing with a code in DOWN is skipped; after ``rounds`` rounds over every Gateway, with an
+        exponential pause between rounds (1 s, 2 s, 4 s... up to ``pause_max``), the last error is raised. Any other
+        error is raised at once.
 
         Args:
             method (str): Gateway RPC name, e.g. "Search".
@@ -65,7 +69,7 @@ class GatewayClient:
                         raise
                     last = e
             if attempt < self.rounds - 1:
-                time.sleep(attempt + 1)
+                time.sleep(min(2**attempt, self.pause_max))
         if last is None:
             raise RuntimeError("no Gateway in the config (GATEWAYS)")
         raise last
@@ -75,8 +79,8 @@ class GatewayClient:
 
         The stream has no deadline (it lasts until the caller stops). A Gateway failing with a code in DOWN, mid
         stream or at the start, is skipped; ``rounds`` rounds over every Gateway without a single message and the last
-        error is raised. Any message received gives a fresh ``rounds``. Closing the generator (or Ctrl+C in the loop
-        that reads it) cancels the call.
+        error is raised. Any message received gives a fresh ``rounds`` and restarts the pauses, which are exponential
+        like those of ``call``. Closing the generator (or Ctrl+C in the loop that reads it) cancels the call.
 
         Args:
             method (str): Gateway RPC name, e.g. "WatchStats".
@@ -106,7 +110,7 @@ class GatewayClient:
                 finally:
                     call.cancel()
             if rounds < self.rounds:
-                time.sleep(rounds)
+                time.sleep(min(2 ** (max(rounds, 1) - 1), self.pause_max))
         if last is None:
             raise RuntimeError("no Gateway in the config (GATEWAYS)")
         raise last

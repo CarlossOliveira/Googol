@@ -52,6 +52,7 @@ class Client:
         keys=None,
         page_size=10,
         rounds=3,
+        pause_max=10,
         escape_wait=ESCAPE_WAIT,
         option_line_width=OPTION_LINE_WIDTH,
     ):
@@ -63,11 +64,12 @@ class Client:
             keys (KeyReader | None): Where the keys come from; the terminal if None.
             page_size (int): Results per page of a search (the Gateway's PAGE_SIZE).
             rounds (int): Times every Gateway is tried before giving up.
+            pause_max (float): Seconds: the longest pause between those rounds (they double from 1 s).
             escape_wait (float): Seconds the terminal keys wait after ESC for the rest of an arrow sequence (only
                 used when ``keys`` is None).
             option_line_width (int): Width that clears the highlighted menu option when the next one is drawn.
         """
-        self.gateway = GatewayClient(gateways, timeout, rounds)
+        self.gateway = GatewayClient(gateways, timeout, rounds, pause_max)
         self.page_size = page_size
         self.option_line_width = option_line_width
         if keys is None:

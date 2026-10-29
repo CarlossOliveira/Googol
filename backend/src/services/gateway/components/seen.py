@@ -33,3 +33,12 @@ class Seen:
                 return False
             self.urls.add(url)
             return True
+
+    def remove(self, url):
+        """Forget a URL, so a later add accepts it again (it was not queued after all).
+
+        Args:
+            url (str): The URL, as it was added.
+        """
+        with self.lock:
+            self.urls.discard(url)
