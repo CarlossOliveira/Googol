@@ -14,7 +14,7 @@ flowchart LR
     subgraph DL["Downloaders (src/downloader.py)"]
         W["Workers<br/>buffer de saída"]
     end
-    subgraph BR["Barrels do pool (src/barrel.py)"]
+    subgraph BR["Barrels (src/barrel.py)"]
         B["Barrel<br/>índice em ZODB"]
     end
     WEB[("Web")]

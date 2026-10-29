@@ -1,8 +1,8 @@
 """Entry point of a Gateway: the gRPC entry point for clients and the URL queue of the Downloaders.
 
 Run from backend/:  python src/gateway.py host:port   (config comes from backend/googol.properties)
-host:port is where the others reach it (it listens on that port on every interface) and how the config names it:
-<host:port>.barrels picks the barrels it searches (without it, every one).
+host:port is where the others reach it (it listens on that port on every interface). It searches every Barrel in
+the config.
 
 Threads: a new one for each call, ended when the call ends (answered, or its caller disconnected), at most
 GATEWAY_MAX_THREADS at once. A call beyond that is refused at once with RESOURCE_EXHAUSTED, and the clients and
@@ -25,19 +25,17 @@ from stubs.proto import googol_pb2_grpc
 
 #: The configuration, re-read when googol.properties changes.
 config = Config(Path(__file__).parent.parent / "googol.properties")
-#: Instances, pools and assignments of config.
+#: The instances listed in config.
 resources = Resources(config)
-#: This Gateway's host:port, set from the command line.
-me = ""
 
 
 def barrels():
     """Return the barrels this Gateway searches right now (re-read from the config when it changes).
 
     Returns:
-        list[str]: host:port of ``<me>.barrels``, or of every barrel.
+        list[str]: host:port of every barrel.
     """
-    return resources.of(me, "barrels")
+    return resources.every("barrels")
 
 
 if __name__ == "__main__":
@@ -45,7 +43,13 @@ if __name__ == "__main__":
         print("usage: python src/gateway.py host:port")
         sys.exit(1)
     me = sys.argv[1]
-    start_logging(Path(__file__).parent.parent / config.get("LOG_DIR"), "gateway", me)
+    start_logging(
+        Path(__file__).parent.parent / config.get("LOG_DIR"),
+        "gateway",
+        me,
+        int(config.get("LOG_MAX_BYTES")),
+        int(config.get("LOG_BACKUPS")),
+    )
     gateway = Gateway(
         barrels,
         float(config.get("HEARTBEAT_INTERVAL")),
@@ -54,6 +58,7 @@ if __name__ == "__main__":
         int(config.get("PAGE_SIZE")),
         int(config.get("MAX_QUERY_LENGTH")),
         float(config.get("DISCONNECT_CHECK")),
+        int(config.get("MAX_URL_LENGTH")),
     )
     limit = int(config.get("GATEWAY_MAX_THREADS"))
     server = grpc.server(ThreadPerTask(limit), maximum_concurrent_rpcs=limit)

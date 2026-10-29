@@ -10,7 +10,7 @@ import grpc
 from google.protobuf import empty_pb2
 
 from services.client.components.gateway_client import GatewayClient
-from services.common.terminal.key_reader import KeyReader
+from services.common.terminal.key_reader import ESCAPE_WAIT, KeyReader
 from services.common.terminal.line_input import LineInput
 from stubs.proto import googol_pb2
 
@@ -26,7 +26,8 @@ OPTIONS = [
 MENU = "\nGoogol"
 for option_key, option_text in OPTIONS:
     MENU += "\n  %s - %s" % (option_key, option_text)
-#: Width that clears the longest line of the highlighted option when the next one is drawn over it.
+#: Width that clears the longest line of the highlighted option when the next one is drawn over it, when the caller
+#: does not say (``OPTION_LINE_WIDTH``).
 OPTION_LINE_WIDTH = 50
 
 
@@ -39,11 +40,21 @@ class Client:
     Attributes:
         gateway (GatewayClient): Calls the client's Gateways with failover.
         page_size (int): Results per page: what the Gateway answers a search with (it must be the same number).
+        option_line_width (int): Width that clears the highlighted menu option when the next one is drawn over it.
         keys (KeyReader): Reads the arrow keys.
         lines (LineInput): Reads typed text; the up and down arrows bring back what was typed before.
     """
 
-    def __init__(self, gateways, timeout, keys=None, page_size=10, rounds=3):
+    def __init__(
+        self,
+        gateways,
+        timeout,
+        keys=None,
+        page_size=10,
+        rounds=3,
+        escape_wait=ESCAPE_WAIT,
+        option_line_width=OPTION_LINE_WIDTH,
+    ):
         """Use the Gateways gateways() gives at each call.
 
         Args:
@@ -52,11 +63,15 @@ class Client:
             keys (KeyReader | None): Where the keys come from; the terminal if None.
             page_size (int): Results per page of a search (the Gateway's PAGE_SIZE).
             rounds (int): Times every Gateway is tried before giving up.
+            escape_wait (float): Seconds the terminal keys wait after ESC for the rest of an arrow sequence (only
+                used when ``keys`` is None).
+            option_line_width (int): Width that clears the highlighted menu option when the next one is drawn.
         """
         self.gateway = GatewayClient(gateways, timeout, rounds)
         self.page_size = page_size
+        self.option_line_width = option_line_width
         if keys is None:
-            self.keys = KeyReader()
+            self.keys = KeyReader(escape_wait=escape_wait)
         else:
             self.keys = keys
         self.lines = LineInput()
@@ -104,7 +119,7 @@ class Client:
         while True:
             option_key, option_text = OPTIONS[position]
             line = "  < %s - %s >" % (option_key, option_text)
-            print("\r" + line.ljust(OPTION_LINE_WIDTH), end="", flush=True)
+            print("\r" + line.ljust(self.option_line_width), end="", flush=True)
             pressed = self.keys.read()
             if pressed in ("left", "up"):
                 position = (position - 1) % len(OPTIONS)

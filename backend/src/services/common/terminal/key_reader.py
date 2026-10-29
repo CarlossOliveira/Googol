@@ -20,7 +20,7 @@ UNIX_ARROWS = {
 }
 #: What the Windows console sends after a 0x00 or 0xE0 prefix for each arrow key.
 WINDOWS_ARROWS = {"H": "up", "P": "down", "M": "right", "K": "left"}
-#: Seconds to wait after ESC for the rest of an arrow sequence; if nothing comes, it was the Esc key.
+#: Seconds to wait after ESC for the rest of an arrow sequence when the caller does not say (``ESCAPE_WAIT``).
 ESCAPE_WAIT = 0.05
 
 
@@ -29,15 +29,19 @@ class KeyReader:
 
     Attributes:
         fd (int): File descriptor keys are read from (0, the standard input, unless a test gives another).
+        escape_wait (float): Seconds to wait after ESC for the rest of an arrow sequence; if nothing comes, it was the
+            Esc key.
     """
 
-    def __init__(self, fd=0):
+    def __init__(self, fd=0, escape_wait=ESCAPE_WAIT):
         """Remember where keys are read from.
 
         Args:
             fd (int): File descriptor of the terminal input.
+            escape_wait (float): Seconds to wait after ESC for the rest of an arrow sequence.
         """
         self.fd = fd
+        self.escape_wait = escape_wait
 
     def is_interactive(self):
         """Tell if keys can be read one by one: the input and the output are both a terminal.
@@ -94,7 +98,7 @@ class KeyReader:
         """
         import select
 
-        ready, _, _ = select.select([self.fd], [], [], ESCAPE_WAIT)
+        ready, _, _ = select.select([self.fd], [], [], self.escape_wait)
         if len(ready) == 0:
             return "esc"
         sequence = os.read(self.fd, 2).decode("ascii", "replace")

@@ -1,8 +1,8 @@
 """Entry point of an Index Storage Barrel, its index kept in data/barrel-<host>-<port>.fs.
 
 Run from backend/:  python src/barrel.py localhost:9101   (config comes from backend/googol.properties)
-The address is the one the others reach it at (it listens on that port on every interface) and how the config names
-it: <host:port>.gateways picks the Gateways it sends heartbeats to (without it, every one).
+The address is the one the others reach it at (it listens on that port on every interface) and how BARRELS in the
+config names it. It sends heartbeats to every Gateway in the config.
 """
 
 import logging
@@ -24,7 +24,13 @@ if __name__ == "__main__":
     address = sys.argv[1]
     backend = Path(__file__).parent.parent
     config = Config(backend / "googol.properties")
-    start_logging(backend / config.get("LOG_DIR"), "barrel", address)
+    start_logging(
+        backend / config.get("LOG_DIR"),
+        "barrel",
+        address,
+        int(config.get("LOG_MAX_BYTES")),
+        int(config.get("LOG_BACKUPS")),
+    )
     data = backend / config.get("BARREL_DATA")
     data.mkdir(exist_ok=True)
     path = data / ("barrel-" + address.replace(":", "-") + ".fs")

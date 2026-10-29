@@ -2,10 +2,10 @@
 
 Layer 3 (wiring): only connects the pieces (Registry, BarrelInfo, Seen, the queue) and holds the policy. Built and
 served by src/gateway.py, which passes ``barrels``: a callable giving the barrels this Gateway searches right now
-(``<host:port>.barrels`` in the config, or every one), re-read at every search.
+(every one in BARRELS), re-read at every search.
 
 Barrels: never polled. Each one calls RegisterBarrel every few seconds; silent for 3 intervals means not used until
-its next heartbeat. Load balancing: each search goes to the barrel that is both assigned and alive with the fewest
+its next heartbeat. Load balancing: each search goes to the barrel that is both listed and alive with the fewest
 calls in progress (ties go round-robin); one that does not answer is skipped until its next heartbeat.
 
 URL queue: one, in memory (lost if the Gateway restarts). Client URLs (IndexUrl) and links found by the workers
@@ -25,7 +25,7 @@ from google.protobuf import empty_pb2, json_format, struct_pb2
 
 from services.common.heartbeat.registry import Registry
 from services.common.text.words import words
-from services.common.url.is_safe_url import is_safe_url
+from services.common.url.is_safe_url import MAX_URL_LENGTH, is_safe_url
 from services.gateway.components.barrel_info import BarrelInfo
 from services.gateway.components.seen import Seen
 from stubs.proto import googol_pb2, googol_pb2_grpc
@@ -44,11 +44,12 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         max_query_length (int): Longest search query accepted, in characters (longer ones are refused, not cut).
         disconnect_check (float): Seconds between the checks of NextUrl and WatchStats that their caller is still
             connected (they block meanwhile, no spinning).
+        max_url_length (int): Longest URL accepted, in characters (longer ones are refused as invalid).
         lock (threading.Lock): Guards barrels (and the times in each BarrelInfo), searches, queued_at,
             index_seconds, indexed and version. Never held while calling another process.
         changed (threading.Condition): On lock; notified each time the stats may have changed (WatchStats waits on it).
         version (int): Counts those changes.
-        barrels (dict[str, BarrelInfo]): Every barrel that ever sent a heartbeat (or was assigned at start).
+        barrels (dict[str, BarrelInfo]): Every barrel that ever sent a heartbeat (or was listed at start).
         turn (int): Counts the calls sent to barrels; the tie-break of the balancing rotates with it.
         assigned (Callable[[], list[str]]): The barrels this Gateway may search right now.
         barrel_beats (Registry): Which barrels sent a recent heartbeat.
@@ -69,8 +70,9 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         page_size=10,
         max_query_length=200,
         disconnect_check=1,
+        max_url_length=MAX_URL_LENGTH,
     ):
-        """Start with an empty queue; the barrels assigned now get one grace period before their first heartbeat.
+        """Start with an empty queue; the barrels listed now get one grace period before their first heartbeat.
 
         Args:
             barrels (Callable[[], list[str]]): The barrels this Gateway may search right now (host:port).
@@ -81,12 +83,14 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             max_query_length (int): Longest search query accepted, in characters.
             disconnect_check (float): Seconds between the checks that the caller of NextUrl or WatchStats is still
                 connected.
+            max_url_length (int): Longest URL accepted, in characters.
         """
         self.barrel_timeout = barrel_timeout
         self.next_url_wait = next_url_wait
         self.page_size = page_size
         self.max_query_length = max_query_length
         self.disconnect_check = disconnect_check
+        self.max_url_length = max_url_length
         self.lock = threading.Lock()
         self.changed = threading.Condition(self.lock)
         self.version = 0
@@ -128,7 +132,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         """Return the barrels this Gateway may use now.
 
         Returns:
-            list[str]: The assigned barrels that sent a recent heartbeat, in the config's order.
+            list[str]: The listed barrels that sent a recent heartbeat, in the config's order.
         """
         live = self.barrel_beats.live()
         addresses = []
@@ -149,7 +153,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             bool: True if it was queued.
         """
         url = urldefrag(url)[0]
-        if not is_safe_url(url):
+        if not is_safe_url(url, self.max_url_length):
             return False
         if not self.seen.add(url):
             return False
@@ -237,7 +241,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
                 this Gateway already accepted it (queued, being indexed or indexed).
         """
         url = urldefrag(request.url)[0]
-        if not is_safe_url(url):
+        if not is_safe_url(url, self.max_url_length):
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "invalid URL (only http and https)")
         if not self._accept(url):
             context.abort(grpc.StatusCode.ALREADY_EXISTS, "URL already known")
@@ -284,7 +288,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         Raises:
             grpc.RpcError: UNAVAILABLE "no active barrels" (see _call).
         """
-        if not is_safe_url(request.url):
+        if not is_safe_url(request.url, self.max_url_length):
             return googol_pb2.InlinksResponse()
         return self._call(context, "Inlinks", request)
 

@@ -16,6 +16,6 @@ Instalação, execução e configuração estão no README do repositório.
 | Processo | Responsabilidade |
 | --- | --- |
 | **Gateway** (`src/gateway.py`) | Porta de entrada dos clientes; fila única de URLs dos workers; escolhe um Barrel para cada pesquisa (failover); estatísticas. Uma thread por chamada, até `GATEWAY_MAX_THREADS`. |
-| **Downloader** (`src/downloader.py`) | `WORKERS` threads independentes: pedem um URL à Gateway, descarregam e analisam a página e entregam-na aos Barrels do pool com reliable multicast (ACK de todos, depois commit). |
+| **Downloader** (`src/downloader.py`) | `WORKERS` threads independentes: pedem um URL à Gateway, descarregam e analisam a página e entregam-na aos Barrels com reliable multicast (ACK de todos, depois commit). |
 | **Barrel** (`src/barrel.py`) | Uma réplica do índice invertido em ZODB: páginas pendentes até ao commit, pesquisa por palavra ou expressão exata, ordenada por ligações recebidas. |
 | **Cliente** (`src/client.py`) | Menu de texto: indexar, pesquisar (10 por página), estatísticas e ligações; failover entre Gateways. |

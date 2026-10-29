@@ -212,8 +212,14 @@ def results(count):
     return built
 
 
+#: The settings every Barrel reads at start that no test changes, added to every config written by write_config.
+BARREL_SETTINGS = "SYNC_BATCH=10\nMAX_TEXT=300\nMAX_URL_LENGTH=2048\n"
+
+
 def write_config(path, text):
     """Write a .properties file so that Config sees it as changed, whatever the clock resolution.
+
+    The Barrel settings no test varies (BARREL_SETTINGS) are added after ``text``.
 
     Args:
         path (str | pathlib.Path): The file.
@@ -222,7 +228,7 @@ def write_config(path, text):
     before = 0
     if os.path.exists(path):
         before = os.stat(path).st_mtime_ns
-    Path(path).write_text(text, encoding="utf-8")
+    Path(path).write_text(text + BARREL_SETTINGS, encoding="utf-8")
     if before:
         os.utime(path, ns=(before + 10**9, before + 10**9))
 

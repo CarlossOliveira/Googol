@@ -21,8 +21,8 @@ from stubs.proto import googol_pb2, googol_pb2_grpc
 #: This module's logger (the entry point decides where the logs go).
 log = logging.getLogger(__name__)
 #: Seconds: failures of one barrel closer together than this count as one (the workers of a Downloader fail together,
-#: and one round of their retries is one try).
-# ponytail: a fixed 1 s, the shortest pause of the workers' Backoff; make it a setting if the Backoff changes.
+#: and one round of their retries is one try), when the caller does not say (``ROUND_GAP``). Keep it at the shortest
+#: pause of the workers' Backoff (1 s).
 ROUND_GAP = 1
 
 
@@ -34,6 +34,7 @@ class Publisher:
         timeout (float): Seconds a barrel may take to answer before it counts as failed.
         max_retries (int): Failures in a row after which a barrel is expelled from the pool.
         probe_interval (float): Seconds between the probes of an expelled barrel.
+        round_gap (float): Seconds: failures of one barrel closer together than this count as one.
         stubs (Stubs): One BarrelStub per barrel.
         lock (threading.Lock): Guards failures, last_failure and expelled. Never held while calling a barrel.
         failures (dict[str, int]): Failures counted in a row, per barrel; a barrel that commits a page starts again.
@@ -41,7 +42,7 @@ class Publisher:
         expelled (dict[str, float]): For each expelled barrel, time.monotonic() from which it may be probed again.
     """
 
-    def __init__(self, addresses, timeout, max_retries, probe_interval):
+    def __init__(self, addresses, timeout, max_retries, probe_interval, round_gap=ROUND_GAP):
         """Deliver to the barrels addresses() gives at each delivery, none of them expelled.
 
         Args:
@@ -49,11 +50,13 @@ class Publisher:
             timeout (float): Seconds a barrel may take to answer.
             max_retries (int): Failures in a row after which a barrel is expelled from the pool.
             probe_interval (float): Seconds between the probes of an expelled barrel.
+            round_gap (float): Seconds: failures of one barrel closer together than this count as one.
         """
         self.addresses = addresses
         self.timeout = timeout
         self.max_retries = max_retries
         self.probe_interval = probe_interval
+        self.round_gap = round_gap
         self.stubs = Stubs(googol_pb2_grpc.BarrelStub)
         self.lock = threading.Lock()
         self.failures = {}
@@ -138,7 +141,7 @@ class Publisher:
     def _failed(self, address):
         """Count a failure of a barrel, and expel it when it reaches max_retries in a row.
 
-        Failures less than ROUND_GAP seconds after the last counted one are not counted again.
+        Failures less than ``round_gap`` seconds after the last counted one are not counted again.
 
         Args:
             address (str): The barrel's host:port.
@@ -146,7 +149,7 @@ class Publisher:
         with self.lock:
             now = time.monotonic()
             last = self.last_failure.get(address)
-            if last is not None and now - last < ROUND_GAP:
+            if last is not None and now - last < self.round_gap:
                 return
             self.last_failure[address] = now
             count = self.failures.get(address, 0) + 1

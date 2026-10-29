@@ -124,7 +124,7 @@ class ConfigRemovalTest(unittest.TestCase):
 
     def test_gateway_stops_searching_a_barrel_removed_from_the_config(self):
         """Both Barrels get searches; after B leaves the config every search goes to A, though B still runs."""
-        gateway = Gateway(lambda: self.resources.of("gw:1", "barrels"), heartbeat_interval=60, barrel_timeout=2)
+        gateway = Gateway(lambda: self.resources.every("barrels"), heartbeat_interval=60, barrel_timeout=2)
         request = googol_pb2.SearchRequest(query="coimbra", page=0)
         for _ in range(10):
             gateway.Search(request, CONTEXT)
@@ -138,7 +138,7 @@ class ConfigRemovalTest(unittest.TestCase):
 
     def test_downloader_stops_writing_to_a_barrel_removed_from_the_config(self):
         """Pages go to both Barrels; after B leaves the config they only go to A, though B still runs."""
-        publisher = Publisher(lambda: self.resources.of("dl:1", "barrels"), 2, 5, 30)
+        publisher = Publisher(lambda: self.resources.every("barrels"), 2, 5, 30)
         self.assertTrue(publisher.deliver(helpers.PAGE))
         self.assertEqual(self.barrels["b"].calls["IndexPage"], 1)
         self.remove_b()

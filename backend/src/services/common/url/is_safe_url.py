@@ -6,25 +6,26 @@ fetch) and to filter the links found in pages.
 
 from urllib.parse import urlsplit
 
-#: Longest URL accepted, in characters.
+#: Longest URL accepted when the caller does not give a limit, in characters (``MAX_URL_LENGTH`` in googol.properties).
 MAX_URL_LENGTH = 2048
 
 
-def is_safe_url(url):
+def is_safe_url(url, max_length=MAX_URL_LENGTH):
     """Tell whether a URL is a plain http(s) URL that is safe to queue, store and request.
 
-    Rejected: a URL that is not a string, is too long (MAX_URL_LENGTH), has a space, a line break or any other
+    Rejected: a URL that is not a string, is too long (``max_length``), has a space, a line break or any other
     control character (CRLF would let it inject headers or lines into a request, a log or a protocol), a scheme
     other than http/https (file:, javascript:, gopher:...), no host, a user:password@ part (it hides the real host
     in links) or an invalid port. Characters outside ASCII are fine: the Downloader percent-encodes them.
 
     Args:
         url (str): The URL, as received.
+        max_length (int): Longest URL accepted, in characters.
 
     Returns:
         bool: True if it passes every check.
     """
-    if not isinstance(url, str) or len(url) > MAX_URL_LENGTH:
+    if not isinstance(url, str) or len(url) > max_length:
         return False
     for character in url:
         if character.isspace() or not character.isprintable():

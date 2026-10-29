@@ -6,7 +6,6 @@ import grpc
 
 
 import helpers
-import services.downloader.components.publisher as publisher_module
 from services.downloader.components.publisher import Publisher
 from stubs.proto import googol_pb2
 
@@ -195,27 +194,23 @@ class ExpulsionTest(unittest.TestCase):
     """A barrel that keeps failing leaves the pool so indexing goes on, and returns when it answers again."""
 
     def setUp(self):
-        """Two flaky barrels; every failure counts (the tests deliver back to back, inside one ROUND_GAP)."""
-        self.original_gap = publisher_module.ROUND_GAP
-        publisher_module.ROUND_GAP = 0
+        """Two flaky barrels."""
         self.a = FlakyBarrel()
         self.b = FlakyBarrel()
 
-    def tearDown(self):
-        """Restore the module's ROUND_GAP."""
-        publisher_module.ROUND_GAP = self.original_gap
-
-    def make(self, max_retries, probe_interval):
+    def make(self, max_retries, probe_interval, round_gap=0):
         """Build a Publisher whose pool is A and B.
 
         Args:
             max_retries (int): Failures in a row that expel a barrel.
             probe_interval (float): Seconds between the probes of an expelled barrel.
+            round_gap (float): Seconds within which failures of one barrel count as one; 0 by default, so every
+                failure counts (the tests deliver back to back).
 
         Returns:
             Publisher: The publisher, with the flaky barrels in place of the real stubs.
         """
-        publisher = Publisher(lambda: ["a:1", "b:2"], 1, max_retries, probe_interval)
+        publisher = Publisher(lambda: ["a:1", "b:2"], 1, max_retries, probe_interval, round_gap)
         publisher.stubs = helpers.FakeStubs({"a:1": self.a, "b:2": self.b})
         return publisher
 
@@ -259,8 +254,7 @@ class ExpulsionTest(unittest.TestCase):
 
     def test_failures_in_the_same_round_count_once(self):
         """Within ROUND_GAP seconds, several failures of one barrel (the workers fail together) count as one."""
-        publisher_module.ROUND_GAP = 1000
-        publisher = self.make(3, 1000)
+        publisher = self.make(3, 1000, 1000)
         self.b.down = True
         for _ in range(6):
             self.assertFalse(publisher.deliver(helpers.PAGE))

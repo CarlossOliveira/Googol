@@ -19,11 +19,11 @@ flowchart LR
     subgraph DL["Downloaders · src/downloader.py"]
         W["Workers (threads)<br/>download + parse<br/>buffer de saída"]
     end
-    subgraph BR["Barrels do pool · src/barrel.py"]
+    subgraph BR["Barrels · src/barrel.py"]
         B["Barrel<br/>índice invertido em ZODB<br/>pendentes → commit"]
     end
     WEB[("Web")]
-    CFG[/"googol.properties<br/>instâncias por host:port, pools,<br/>atribuições (relido em runtime)"/]
+    CFG[/"googol.properties<br/>Gateways e Barrels por host:port<br/>(relido em runtime)"/]
 
     C -- "gRPC: IndexUrl, Search,<br/>Inlinks, WatchStats" --> G
     G -- "gRPC: Search, Inlinks, Size<br/>(o Barrel menos ocupado, failover)" --> B
@@ -41,7 +41,7 @@ flowchart LR
 | ------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | Cliente → Gateway        | `IndexUrl`, `Search`, `Inlinks`, `WatchStats`             | As opções do menu; failover para a Gateway seguinte (também a meio do stream das estatísticas) |
 | Worker → Gateway         | `NextUrl` (bloqueia com a fila vazia), `AddUrls`, `Indexed` | Ir buscar trabalho, devolver os links encontrados, reportar o tempo de indexação                 |
-| Worker → Barrels do pool | `IndexPage` → ACK, depois `Commit`                           | Reliable multicast: a página só fica pesquisável com o ACK de todos                             |
+| Worker → Barrels         | `IndexPage` → ACK, depois `Commit`                           | Reliable multicast: a página só fica pesquisável com o ACK de todos                             |
 | Gateway → um Barrel      | `Search`, `Inlinks`, `Size`                                 | Responder ao cliente: o Barrel menos ocupado primeiro, com failover para outro                                               |
 | Barrel → Gateways        | `RegisterBarrel`                                                | Heartbeat (só depois do primeiro sync): sem ele durante 3 intervalos, o Barrel deixa de ser usado                               |
 | Worker → Web             | HTTP `GET`                                                      | Descarregar as páginas                                                                            |
@@ -67,18 +67,18 @@ As palavras de uma página e de uma pesquisa são separadas da mesma forma (letr
 
 ### Reliable multicast (todos os ACKs)
 
-Cada página passa por dois passos, enviados pelo worker a **todos** os Barrels do seu pool (os seus Barrels atribuídos, ou todos):
+Cada página passa por dois passos, enviados pelo worker a **todos** os Barrels (os de `BARRELS`):
 
 1. `IndexPage`: o Barrel guarda a página como **pendente** (não pesquisável); a resposta é o ACK.
 2. Só se **todos** responderam, `Commit`: a página passa a ser pesquisável em todos.
 
 Se faltar um ACK (ou um commit), o estado é inconsistente e nada de novo fica pesquisável. O worker deixa então de enviar aos Barrels, com pausas crescentes (1 s, 2 s, 4 s… até 30 s), mas continua a descarregar páginas para o seu buffer. Quando o buffer (`BUFFER_SIZE`) enche, deixa de pedir URLs e dorme até ao fim da pausa. Depois tenta outra vez a página mais antiga e, quando passar, entrega o buffer por ordem. Os dois passos podem ser repetidos sem efeito (uma página é identificada pelo seu URL), por isso tentar de novo é sempre seguro.
 
-**Um Barrel do pool em baixo pára a indexação desse Downloader** (as pesquisas continuam, sobre o que já tem commit), mas só durante algum tempo: ao fim de `MAX_RETRIES` falhas seguidas (no máximo uma contada por segundo, para os workers que falham juntos contarem como uma) o Downloader **expulsa** o Barrel do seu pool e a indexação continua com os restantes. A cada `PROBE_INTERVAL` segundos pergunta-lhe o tamanho (`Size`) e, quando responde, o Barrel volta ao pool. Também se pode tirar o endereço do pool à mão, com o sistema a correr. As páginas que o Barrel perdeu entretanto, ou nunca recebeu por estar fora do pool, chegam-lhe pelo PeerSync.
+**Um Barrel em baixo pára a indexação dos Downloaders** (as pesquisas continuam, sobre o que já tem commit), mas só durante algum tempo: ao fim de `MAX_RETRIES` falhas seguidas (no máximo uma contada por `ROUND_GAP`, para os workers que falham juntos contarem como uma) o Downloader **expulsa** o Barrel e a indexação continua com os restantes. A cada `PROBE_INTERVAL` segundos pergunta-lhe o tamanho (`Size`) e, quando responde, o Barrel volta a receber páginas. Também se pode tirar o endereço de `BARRELS` à mão, com o sistema a correr. As páginas que o Barrel perdeu entretanto chegam-lhe pelo PeerSync.
 
 ### Recuperação e sincronização entre Barrels (PeerSync)
 
-Um Barrel novo, reposto de um ficheiro antigo ou expulso do pool de um Downloader não tem as páginas que os outros têm. Por isso cada Barrel faz, no arranque e a cada `SYNC_INTERVAL` segundos, uma ronda com cada um dos outros Barrels (todos os de `BARRELS`, sejam quais forem os pools):
+Um Barrel novo, reposto de um ficheiro antigo ou expulso por um Downloader não tem as páginas que os outros têm. Por isso cada Barrel faz, no arranque e a cada `SYNC_INTERVAL` segundos, uma ronda com cada um dos outros Barrels (todos os de `BARRELS`):
 
 1. Os URLs confirmados dividem-se em 256 grupos (`hash64(url) % 256`, um hash de 64 bits igual em todas as máquinas, o `blake2b`). Cada grupo tem uma **impressão digital**, o XOR dos hashes dos seus URLs, guardada no ZODB na mesma transação do `commit`.
 2. O Barrel pede as 256 impressões do vizinho (`Fingerprints`) e só nos grupos diferentes pede os URLs (`GroupUrls`). Filtra os que lhe faltam e pede essas páginas, 10 de cada vez (`GetPages`). Cada página entra com `Index.add`, que também promove uma página que ficou só pendente (ACK dado, `Commit` nunca recebido).
@@ -98,7 +98,7 @@ O endereço compara-se como texto (`localhost:8001` e `127.0.0.1:8001` são dife
 
 ### Failover e heartbeats
 
-- **Barrels:** a Gateway reparte as pesquisas pelos Barrels que tem atribuídos e com heartbeat recente (**balanceamento de carga**): escolhe o que tem menos chamadas em curso e os empates vão à vez (um Barrel lento tem chamadas pendentes mais tempo, por isso recebe menos). Se falhar a ligação, retira o Barrel e repete o pedido no seguinte. Os Barrels enviam um *heartbeat* às suas Gateways (chamam `RegisterBarrel`) a cada `HEARTBEAT_INTERVAL` segundos; sem heartbeat durante 3 intervalos deixam de ser usados, e um Barrel retirado ou reiniciado volta com o heartbeat seguinte.
+- **Barrels:** a Gateway reparte as pesquisas pelos Barrels de `BARRELS` com heartbeat recente (**balanceamento de carga**): escolhe o que tem menos chamadas em curso e os empates vão à vez (um Barrel lento tem chamadas pendentes mais tempo, por isso recebe menos). Se falhar a ligação, retira o Barrel e repete o pedido no seguinte. Os Barrels enviam um *heartbeat* a todas as Gateways (chamam `RegisterBarrel`) a cada `HEARTBEAT_INTERVAL` segundos; sem heartbeat durante 3 intervalos deixam de ser usados, e um Barrel retirado ou reiniciado volta com o heartbeat seguinte.
 - **Gateways:** um worker que não consegue falar com uma Gateway espera 1 s e passa à seguinte das suas.
 - **Gateway:** `Health()` devolve `{healthy, barrels, queued}`.
 - **Threads da Gateway:** cada chamada recebida tem uma thread nova, que termina quando a chamada acaba: respondida, ou porque quem chamou se desligou (um `NextUrl` à espera repara nisso em até 1 s). Nenhuma thread fica parada entre chamadas. No máximo `GATEWAY_MAX_THREADS` ao mesmo tempo; acima disso a chamada é recusada logo (`RESOURCE_EXHAUSTED`) e o cliente ou o worker passa à Gateway seguinte. Cada worker à espera de um URL ocupa uma thread, por isso o limite deve ficar bem acima do número de workers.
@@ -122,63 +122,65 @@ python -m venv .venv
 
 Um só ficheiro, já com valores que funcionam numa máquina: não é preciso configurar nada para arrancar. Formato `chave=valor`, comentários com `#` ou `!`. É relido enquanto o sistema corre: acrescentar, tirar ou mudar uma instância de sítio passa a contar sem reiniciar nada. As definições do fim são lidas quando cada processo arranca.
 
-**Cada instância é identificada pela sua localização na rede, `host:port`**, e arranca com ela (ver "Execução"). A configuração diz que instâncias existem e, se se quiser, que recursos cada uma usa:
+**Cada instância é identificada pela sua localização na rede, `host:port`**, e arranca com ela (ver "Execução"). A configuração diz que Gateways e Barrels existem, e cada instância usa sempre todas as do tipo com que fala:
 
 ```properties
 # Instâncias: todas as Gateways e todos os Barrels
 GATEWAYS=localhost:9090,localhost:9091
 BARRELS=localhost:9101,localhost:9102,localhost:9105
-
-# Pools: grupos de instâncias com nome, usáveis onde se põe uma lista de host:port
-pool.norte=localhost:9102,localhost:9105
-
-# Atribuições (opcionais): <host:port>.<tipo>=host:port ou pool, ...  (sem uma, a instância usa todos)
-localhost:9301.gateways=localhost:9091    # o Downloader localhost:9301 tira URLs desta Gateway
-localhost:9301.barrels=pool.norte         # ... e escreve neste pool (ACK de todos os do pool)
-localhost:9091.barrels=pool.norte         # a Gateway localhost:9091 só pesquisa neste pool
-localhost:9101.gateways=localhost:9090    # o Barrel localhost:9101 só envia heartbeats a esta Gateway
-localhost:9401.gateways=localhost:9091    # o cliente arrancado como localhost:9401 só usa esta Gateway
 ```
 
-| Atribuição             | Quem                        | O que escolhe                                                     |
-| ------------------------ | --------------------------- | ----------------------------------------------------------------- |
-| `<host:port>.gateways` | Downloader, Barrel, cliente | As Gateways de onde tira URLs / a quem envia heartbeats / que usa |
-| `<host:port>.barrels`  | Downloader, Gateway         | O pool onde escreve (com ACK de todos) / os Barrels onde pesquisa |
-
-Para todos os Barrels terem as mesmas páginas, os Downloaders devem escrever em todos (sem atribuição `.barrels`, é o que acontece). Uma Gateway só usa um Barrel que lhe esteja atribuído **e** lhe envie heartbeats.
+| Quem        | Usa                                                                              |
+| ----------- | -------------------------------------------------------------------------------- |
+| Downloader  | Todas as Gateways (de onde tira URLs) e todos os Barrels (onde escreve, com ACK de todos) |
+| Gateway     | Todos os Barrels onde pesquisa que lhe enviem heartbeats                         |
+| Barrel      | Todas as Gateways (para onde envia heartbeats) e todos os outros Barrels (PeerSync) |
+| Cliente     | Todas as Gateways                                                                |
 
 | Definição             | Significado                                                                                                                                  | Exemplo  |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
 | `BARREL_DATA`         | Pasta (dentro de `backend/`) com um ficheiro de índice por Barrel                                                                         | `data` |
 | `LOG_DIR`             | Pasta (dentro de `backend/`) com um ficheiro de logs JSON (uma linha por evento) por processo: `<tipo>-<host>-<porta>.jsonl`                | `logs` |
+| `LOG_MAX_BYTES`       | Bytes de um ficheiro de logs antes de ser rodado                                                                                             | `10000000` |
+| `LOG_BACKUPS`         | Ficheiros de logs rodados que se guardam ao lado do atual                                                                                    | `3`    |
 | `WORKERS`             | Threads worker por processo Downloader                                                                                                       | `4`    |
-| `BUFFER_SIZE`         | Páginas que um worker guarda enquanto os Barrels do seu pool não estão todos acessíveis                                                  | `20`   |
+| `BUFFER_SIZE`         | Páginas que um worker guarda enquanto os Barrels não estão todos acessíveis                                                             | `20`   |
 | `GATEWAY_MAX_THREADS` | Máximo de chamadas que uma Gateway atende ao mesmo tempo (uma thread cada); acima disso recusa e o cliente/worker passa à Gateway seguinte | `200`  |
 | `NEXT_URL_WAIT`       | Segundos que a Gateway segura um pedido de URL com a fila vazia                                                                              | `10`   |
 | `HEARTBEAT_INTERVAL`  | Segundos entre heartbeats dos Barrels; 3 em falta = morto                                                                                    | `5`    |
 | `BARREL_TIMEOUT`      | Segundos até uma chamada gRPC a um Barrel ou Gateway contar como falhada                                                                    | `5`    |
 | `FETCH_TIMEOUT`       | Segundos até um servidor Web que não responde contar como link morto                                                                       | `10`   |
 
-Limites e pausas (lidos no arranque de cada processo):
+Limites e pausas (lidos no arranque de cada processo). Todas as definições estão no `googol.properties`; no código ficam só os valores que são o formato dos dados ou do protocolo (por exemplo, os 256 grupos do PeerSync):
 
 | Definição              | Quem                | Significado                                                                                                              | Exemplo |
 | ---------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------- |
 | `PAGE_SIZE`          | Gateway, cliente    | Resultados por página de uma pesquisa (a Gateway e o cliente têm de usar o mesmo valor)                                  | `10`  |
 | `MAX_QUERY_LENGTH`   | Gateway             | Maior pesquisa aceite, em caracteres (uma maior é recusada com `INVALID_ARGUMENT`)                                       | `200` |
+| `MAX_URL_LENGTH`     | Gateway, Downloader, Barrel | Maior URL aceite, em caracteres (todos os processos têm de usar o mesmo valor)                                   | `2048` |
 | `DISCONNECT_CHECK`   | Gateway             | Segundos entre as verificações de que o worker (`NextUrl`) ou o cliente (`WatchStats`) ainda está ligado                | `1`   |
-| `BARREL_WAIT_MAX`    | Downloader          | Maior pausa, em segundos, entre tentativas de entrega enquanto um Barrel do pool não responde                           | `30`  |
+| `BARREL_WAIT_MAX`    | Downloader          | Maior pausa, em segundos, entre tentativas de entrega enquanto um Barrel não responde                                  | `30`  |
 | `GATEWAY_RETRY`      | Downloader          | Segundos que um worker espera depois de uma Gateway não responder (ou de um erro inesperado)                            | `1`   |
 | `MAX_WORDS`          | Downloader          | Palavras de uma página que se guardam (e onde uma expressão é encontrada); mantém a página abaixo dos 4 MB do gRPC      | `20000` |
 | `FETCH_RETRY_PAUSES` | Downloader          | Pausas, em segundos, entre as tentativas de um download com erro temporário do servidor (502/503/504); vazio = sem repetições | `1,2` |
+| `MAX_TITLE`          | Downloader          | Caracteres do título de uma página que se guardam                                                                        | `200` |
+| `MAX_SNIPPET`        | Downloader          | Caracteres da citação (snippet) de uma página que se guardam                                                             | `200` |
+| `MAX_TEXT`           | Barrel              | Caracteres de título e de snippet que um Barrel guarda, venha a página de um Downloader ou de outro Barrel              | `300` |
+| `FETCH_RETRY_CODES`  | Downloader          | Códigos de erro HTTP tratados como temporários (repetidos segundo `FETCH_RETRY_PAUSES`); os outros são link morto         | `502,503,504` |
+| `USER_AGENT`         | Downloader          | `User-Agent` enviado aos servidores Web                                                                                  | `Mozilla/5.0 (...)` |
 | `CALL_TIMEOUT`       | Cliente             | Segundos por chamada de um cliente a uma Gateway (uma pesquisa pode tentar vários Barrels)                              | `30`  |
 | `GATEWAY_ROUNDS`     | Cliente             | Vezes que o cliente tenta todas as suas Gateways antes de mostrar o erro (pausas de 1 s, 2 s…)                          | `3`   |
+| `ESCAPE_WAIT`        | Cliente             | Segundos que o cliente espera depois de um ESC pelo resto de uma seta; se não vier nada, foi a tecla Esc (aumentar em ssh lento) | `0.05` |
+| `OPTION_LINE_WIDTH`  | Cliente             | Largura, em caracteres, que apaga a opção realçada do menu quando se desenha a seguinte                                  | `50`  |
 
 Definições da recuperação de Barrels (lidas no arranque de cada processo):
 
 | Definição          | Significado                                                                                                                  | Exemplo |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ------- |
 | `SYNC_INTERVAL`  | Segundos entre as rondas em que um Barrel vai buscar aos outros as páginas que lhe faltam (PeerSync)                         | `30`  |
-| `MAX_RETRIES`    | Falhas seguidas (no máximo uma contada por segundo) ao fim das quais um Downloader expulsa um Barrel do seu pool            | `5`   |
+| `SYNC_BATCH`     | Páginas que um Barrel pede a outro de cada vez (e que responde de cada vez); todos os Barrels têm de usar o mesmo valor    | `10`  |
+| `MAX_RETRIES`    | Falhas seguidas (no máximo uma contada por `ROUND_GAP`) ao fim das quais um Downloader expulsa um Barrel                    | `5`   |
+| `ROUND_GAP`      | Segundos: falhas de um Barrel mais juntas do que isto contam como uma (os workers de um Downloader falham juntos)           | `1`   |
 | `PROBE_INTERVAL` | Segundos entre as sondagens com que um Downloader vê se um Barrel expulso já voltou                                         | `30`  |
 
 ## Execução
@@ -205,7 +207,7 @@ A partir de `backend/`, cada comando no seu terminal (a ordem não importa):
 .venv/bin/python src/client.py
 ```
 
-O `host:port` de cada processo é a sua localização na rede e a forma como a configuração o identifica. Gateways e Barrels ficam à escuta nessa porta em todas as interfaces e têm de estar em `GATEWAYS`/`BARRELS`. Os Downloaders não ficam à escuta: o endereço só serve para lhes atribuir recursos. O cliente pode arrancar com um endereço (`src/client.py localhost:9401`) para usar as Gateways que lhe estão atribuídas; sem ele usa todas. O índice de cada Barrel fica em `backend/data/` (fora do git) e é recuperado quando o Barrel volta a arrancar. Podem correr vários `src/downloader.py`, em várias máquinas: partilham a fila da Gateway.
+O `host:port` de cada processo é a sua localização na rede e a forma como a configuração o identifica. Gateways e Barrels ficam à escuta nessa porta em todas as interfaces e têm de estar em `GATEWAYS`/`BARRELS`. Os Downloaders não ficam à escuta: o endereço só os identifica (no nome do ficheiro de logs). O cliente arranca sem argumentos e usa todas as Gateways. O índice de cada Barrel fica em `backend/data/` (fora do git) e é recuperado quando o Barrel volta a arrancar. Podem correr vários `src/downloader.py`, em várias máquinas: partilham a fila da Gateway.
 
 ## Documentação
 
@@ -304,7 +306,7 @@ backend/
     ├── client.py                         # arranque do cliente (menu de texto)
     ├── services/
     │   ├── common/                        # camada 1: componentes genéricos
-    │   │   ├── config/                    #   Config (lê o .properties e relê-o quando muda), Resources (instâncias, pools, atribuições)
+    │   │   ├── config/                    #   Config (lê o .properties e relê-o quando muda), Resources (as Gateways e Barrels listados)
     │   │   ├── flow/                      #   Backoff
     │   │   ├── rpc/                       #   Stubs (um stub gRPC por endereço)
     │   │   ├── terminal/                  #   KeyReader (lê uma tecla, setas incluídas), LineInput (lê uma linha; ↑/↓ voltam às linhas anteriores)
@@ -442,7 +444,7 @@ Os atalhos deliberados estão assinalados no código com comentários `ponytail:
 
 ## Limitações conhecidas
 
-- **Um Barrel em baixo pára a indexação dos Downloaders de cujo pool faz parte** até ser expulso do pool, ao fim de `MAX_RETRIES` falhas (escolha deliberada: consistência antes de disponibilidade durante esse tempo; depois, consistência eventual com o PeerSync). As pesquisas continuam. Um Barrel atrasado só converge na ronda seguinte (até `SYNC_INTERVAL` s), e até lá uma pesquisa nele devolve menos resultados.
+- **Um Barrel em baixo pára a indexação dos Downloaders** até ser expulso por eles, ao fim de `MAX_RETRIES` falhas (escolha deliberada: consistência antes de disponibilidade durante esse tempo; depois, consistência eventual com o PeerSync). As pesquisas continuam. Um Barrel atrasado só converge na ronda seguinte (até `SYNC_INTERVAL` s), e até lá uma pesquisa nele devolve menos resultados.
 - A fila de URLs e os URLs já aceites vivem só na memória da Gateway: perdem-se se ela reiniciar. Com várias Gateways, cada uma tem a sua fila.
 - Os URLs que um worker tem no buffer, ou está a processar, perdem-se se o processo Downloader morrer (já saíram da fila e já estão marcados como aceites).
 - Cada Barrel faz uma operação de cada vez (um lock à volta do ZODB): uma pesquisa espera por um `IndexPage`/`Commit` e vice-versa.

@@ -24,7 +24,17 @@ from google.protobuf import empty_pb2
 from services.common.flow.backoff import Backoff
 from services.common.rpc.stubs import Stubs
 from services.common.threads.loop import Loop
-from services.downloader.components.web import MAX_WORDS, RETRY_PAUSES, fetch, parse
+from services.common.url.is_safe_url import MAX_URL_LENGTH
+from services.downloader.components.web import (
+    MAX_SNIPPET,
+    MAX_TITLE,
+    MAX_WORDS,
+    RETRY_CODES,
+    RETRY_PAUSES,
+    USER_AGENT,
+    fetch,
+    parse,
+)
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
 #: This module's logger (the entry point decides where the logs go).
@@ -48,6 +58,11 @@ class Worker(Loop):
             going on.
         max_words (int): Most words of a page that are kept.
         retry_pauses (tuple[float, ...]): Pauses between the tries of one download.
+        retry_codes (tuple[int, ...]): HTTP error codes that are tried again.
+        user_agent (str): The User-Agent sent to the web servers.
+        max_title (int): Most characters of a page's title that are kept.
+        max_snippet (int): Most characters of a page's snippet that are kept.
+        max_url_length (int): Longest URL accepted, in characters.
         backoff (Backoff): The pause of the deliveries (only this thread uses it).
         stopping (threading.Event): Set by stop(); the worker ends at its next round.
         turn (int): Which Gateway of the list to ask next.
@@ -66,6 +81,11 @@ class Worker(Loop):
         gateway_retry=1,
         max_words=MAX_WORDS,
         retry_pauses=RETRY_PAUSES,
+        retry_codes=RETRY_CODES,
+        user_agent=USER_AGENT,
+        max_title=MAX_TITLE,
+        max_snippet=MAX_SNIPPET,
+        max_url_length=MAX_URL_LENGTH,
     ):
         """Create the thread; start() runs it.
 
@@ -81,6 +101,11 @@ class Worker(Loop):
             gateway_retry (float): Seconds to wait after a Gateway did not answer, before going on.
             max_words (int): Most words of a page that are kept (and searchable).
             retry_pauses (tuple[float, ...]): Pauses in seconds between the tries of one download.
+            retry_codes (tuple[int, ...]): HTTP error codes that are tried again.
+            user_agent (str): The User-Agent sent to the web servers.
+            max_title (int): Most characters of a page's title that are kept.
+            max_snippet (int): Most characters of a page's snippet that are kept.
+            max_url_length (int): Longest URL accepted, in characters.
         """
         super().__init__(name, self.step)
         self.gateways = gateways
@@ -94,6 +119,11 @@ class Worker(Loop):
         self.gateway_retry = gateway_retry
         self.max_words = max_words
         self.retry_pauses = retry_pauses
+        self.retry_codes = retry_codes
+        self.user_agent = user_agent
+        self.max_title = max_title
+        self.max_snippet = max_snippet
+        self.max_url_length = max_url_length
         self.backoff = Backoff(barrel_wait_max)
         self.turn = 0
         self.stopping = threading.Event()
@@ -186,10 +216,17 @@ class Worker(Loop):
         if url == "":
             return  # the queue stayed empty for next_url_wait seconds: ask again
         try:
-            html = fetch(url, self.fetch_timeout, self.retry_pauses)
+            html = fetch(
+                url,
+                self.fetch_timeout,
+                self.retry_pauses,
+                self.retry_codes,
+                self.user_agent,
+                self.max_url_length,
+            )
             if html is None:
                 return
-            page = parse(url, html, self.max_words)
+            page = parse(url, html, self.max_words, self.max_title, self.max_snippet, self.max_url_length)
         except Exception as e:  # dead link, bad HTML...: skip it
             log.info("skipped url", extra={"url": url, "error": str(e)})
             return

@@ -9,7 +9,6 @@ from pathlib import Path
 import grpc
 
 import helpers
-import services.downloader.components.publisher as publisher_module
 from services.barrel.barrel import Barrel
 from services.common.config.config import Config
 from services.downloader.components.publisher import Publisher
@@ -40,8 +39,6 @@ class RecoveryTest(unittest.TestCase):
     def setUp(self):
         """Reserve a port for each Barrel, write the config that lists both, and start them."""
         self.directory = tempfile.TemporaryDirectory()
-        self.original_gap = publisher_module.ROUND_GAP
-        publisher_module.ROUND_GAP = 0  # every failure counts: the test delivers back to back
         self.servers = {}
         self.barrels = {}
         self.addresses = {}
@@ -57,12 +54,11 @@ class RecoveryTest(unittest.TestCase):
             self.start(name, self.servers[name])
 
     def tearDown(self):
-        """Stop what is still running, close the indexes and restore the module's ROUND_GAP."""
+        """Stop what is still running and close the indexes."""
         for name in ("a", "b"):
             if name not in self.dead:
                 self.kill(name)
         self.directory.cleanup()
-        publisher_module.ROUND_GAP = self.original_gap
 
     def start(self, name, server):
         """Start a Barrel on its reserved port, with its own index file.
@@ -119,7 +115,8 @@ class RecoveryTest(unittest.TestCase):
 
     def test_barrel_dies_is_expelled_comes_back_and_catches_up(self):
         """Indexing goes on without B, B returns to the pool when it answers, and ends with every page."""
-        publisher = Publisher(lambda: [self.addresses["a"], self.addresses["b"]], 1, 2, 0)
+        # round_gap 0: every failure counts, the test delivers back to back
+        publisher = Publisher(lambda: [self.addresses["a"], self.addresses["b"]], 1, 2, 0, 0)
         self.assertTrue(publisher.deliver(page(1)))
         self.kill("b")
         self.assertFalse(publisher.deliver(page(2)))  # B does not answer: failure 1 of 2

@@ -1,8 +1,8 @@
 """Entry point of a Downloader: WORKERS independent worker threads that crawl URLs taken from the Gateways.
 
 Run from backend/:  python src/downloader.py host:port   (config comes from backend/googol.properties)
-host:port is where this Downloader is on the network: it does not listen there, it is only how the config names
-it (<host:port>.gateways and <host:port>.barrels pick its Gateways and its pool of barrels; without them, all).
+host:port is where this Downloader is on the network: it does not listen there, it only names the process (in its
+log file and its log lines). It takes URLs from every Gateway and writes to every Barrel in the config.
 Start as many Downloaders (on as many machines) as wanted: they share the Gateways' queue.
 """
 
@@ -18,28 +18,26 @@ from services.downloader.worker import Worker
 
 #: The configuration, re-read when googol.properties changes.
 config = Config(Path(__file__).parent.parent / "googol.properties")
-#: Instances, pools and assignments of config.
+#: The instances listed in config.
 resources = Resources(config)
-#: This Downloader's host:port, set from the command line.
-me = ""
 
 
 def barrels():
-    """Return the pool this Downloader writes to right now (re-read from the config when it changes).
+    """Return the barrels this Downloader writes to right now (re-read from the config when it changes).
 
     Returns:
-        list[str]: host:port of ``<me>.barrels``, or of every barrel.
+        list[str]: host:port of every barrel.
     """
-    return resources.of(me, "barrels")
+    return resources.every("barrels")
 
 
 def gateways():
     """Return the Gateways this Downloader takes URLs from right now.
 
     Returns:
-        list[str]: host:port of ``<me>.gateways``, or of every Gateway.
+        list[str]: host:port of every Gateway.
     """
-    return resources.of(me, "gateways")
+    return resources.every("gateways")
 
 
 if __name__ == "__main__":
@@ -47,16 +45,26 @@ if __name__ == "__main__":
         print("usage: python src/downloader.py host:port")
         sys.exit(1)
     me = sys.argv[1]
-    start_logging(Path(__file__).parent.parent / config.get("LOG_DIR"), "downloader", me)
+    start_logging(
+        Path(__file__).parent.parent / config.get("LOG_DIR"),
+        "downloader",
+        me,
+        int(config.get("LOG_MAX_BYTES")),
+        int(config.get("LOG_BACKUPS")),
+    )
     publisher = Publisher(
         barrels,
         float(config.get("BARREL_TIMEOUT")),
         int(config.get("MAX_RETRIES")),
         float(config.get("PROBE_INTERVAL")),
+        float(config.get("ROUND_GAP")),
     )
     retry_pauses = []
     for pause in config.get_list("FETCH_RETRY_PAUSES"):
         retry_pauses.append(float(pause))
+    retry_codes = []
+    for code in config.get_list("FETCH_RETRY_CODES"):
+        retry_codes.append(int(code))
     workers = []
     for i in range(int(config.get("WORKERS"))):
         worker = Worker(
@@ -71,6 +79,11 @@ if __name__ == "__main__":
             float(config.get("GATEWAY_RETRY")),
             int(config.get("MAX_WORDS")),
             retry_pauses,
+            tuple(retry_codes),
+            config.get("USER_AGENT"),
+            int(config.get("MAX_TITLE")),
+            int(config.get("MAX_SNIPPET")),
+            int(config.get("MAX_URL_LENGTH")),
         )
         worker.start()
         workers.append(worker)

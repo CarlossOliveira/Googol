@@ -12,15 +12,16 @@ import logging
 
 from google.protobuf import empty_pb2
 
-from services.barrel.components.clean_page import clean_page
+from services.barrel.components.clean_page import MAX_TEXT, clean_page
 from services.barrel.components.index import GROUPS
 from services.common.rpc.stubs import Stubs
-from services.common.url.is_safe_url import is_safe_url
+from services.common.url.is_safe_url import MAX_URL_LENGTH, is_safe_url
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
 #: This module's logger (the entry point decides where the logs go).
 log = logging.getLogger(__name__)
-#: Most pages fetched in one GetPages (and the most URLs a barrel accepts in one).
+#: Most pages fetched in one GetPages (and the most URLs a barrel accepts in one), when the caller does not say
+#: (``SYNC_BATCH``). Every barrel must use the same value.
 # ponytail: a page can have 20 000 words, so 10 pages stay well under the 4 MB gRPC limit; size the batches by bytes
 # if pages ever grow.
 BATCH = 10
@@ -33,20 +34,29 @@ class PeerSync:
         index (Index): The index being completed.
         peers (Callable[[], list[str]]): The other barrels right now (host:port), re-read at every round.
         timeout (float): Seconds a peer may take to answer a call.
+        batch (int): Most pages fetched in one GetPages.
+        max_text (int): Most characters kept of a page's title and snippet.
+        max_url_length (int): Longest URL accepted, in characters.
         stubs (Stubs): One BarrelStub per peer.
     """
 
-    def __init__(self, index, peers, timeout):
+    def __init__(self, index, peers, timeout, batch=BATCH, max_text=MAX_TEXT, max_url_length=MAX_URL_LENGTH):
         """Start with nothing synced; run() does a round.
 
         Args:
             index (Index): The index to complete.
             peers (Callable[[], list[str]]): The other barrels right now (host:port).
             timeout (float): Seconds a peer may take to answer.
+            batch (int): Most pages fetched in one GetPages.
+            max_text (int): Most characters kept of a page's title and snippet.
+            max_url_length (int): Longest URL accepted, in characters.
         """
         self.index = index
         self.peers = peers
         self.timeout = timeout
+        self.batch = batch
+        self.max_text = max_text
+        self.max_url_length = max_url_length
         self.stubs = Stubs(googol_pb2_grpc.BarrelStub)
 
     def run(self):
@@ -112,16 +122,17 @@ class PeerSync:
         urls = stub.GroupUrls(googol_pb2.GroupRequest(group=group), timeout=self.timeout).urls
         wanted = []
         for url in self.index.missing(list(urls)):
-            if is_safe_url(url):
+            if is_safe_url(url, self.max_url_length):
                 wanted.append(url)
         added = 0
         start = 0
         while start < len(wanted):
-            batch = wanted[start : start + BATCH]
+            batch = wanted[start : start + self.batch]
             response = stub.GetPages(googol_pb2.UrlList(urls=batch), timeout=self.timeout)
             for received in response.pages:
-                page = clean_page(received)  # a peer is reachable by anyone too: clean what comes from it
+                # a peer is reachable by anyone too: clean what comes from it
+                page = clean_page(received, self.max_text, self.max_url_length)
                 if page is not None and self.index.add(**page):
                     added += 1
-            start += BATCH
+            start += self.batch
         return added
