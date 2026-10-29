@@ -7,8 +7,16 @@ import "google/protobuf/struct.proto";
 
 // Clients talk to the Gateway; the Gateway and the Downloaders talk to the Barrels; the Downloaders take their
 // work from the Gateway. Regenerate the Python code (from backend/) with src/stubs/proto/generate.sh after editing.
+//
+// Layout: the two services first, then the messages grouped by use (shared, search, stats, barrel, peer sync).
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// Services
+// ---------------------------------------------------------------------------------------------------------------
 
 service Gateway {
+    // Clients.
     rpc IndexUrl (UrlRequest) returns (IndexUrlResponse);
     rpc Search (SearchRequest) returns (SearchResponse);
     rpc Inlinks (UrlRequest) returns (InlinksResponse);
@@ -16,7 +24,10 @@ service Gateway {
     // The current stats at once, then a new message each time they change (no periodic refresh), until the client cancels.
     rpc WatchStats (google.protobuf.Empty) returns (stream StatsResponse);
     rpc Health (google.protobuf.Empty) returns (google.protobuf.Struct);
+
+    // Barrels.
     rpc RegisterBarrel (RegisterBarrelRequest) returns (google.protobuf.Empty);  // also the barrel's heartbeat: call it every few seconds
+
     // Downloader workers: NextUrl blocks while the queue is empty and answers url "" when its wait runs out.
     rpc NextUrl (google.protobuf.Empty) returns (UrlRequest);
     rpc AddUrls (UrlList) returns (google.protobuf.Empty);  // links found in a page; known or invalid ones are dropped
@@ -24,13 +35,16 @@ service Gateway {
 }
 
 service Barrel {
+    // Queries (from the Gateway).
     rpc Search (BarrelSearchRequest) returns (SearchResponse);  // committed pages only
     rpc Inlinks (UrlRequest) returns (InlinksResponse);
     rpc Size (google.protobuf.Empty) returns (SizeResponse);
+
     // Reliable multicast, two steps: IndexPage stores the page as pending (not searchable) and its answer is the ACK;
     // once EVERY barrel acked, the worker sends Commit and the page becomes searchable. Both are safe to repeat.
     rpc IndexPage (Page) returns (google.protobuf.Empty);
     rpc Commit (UrlRequest) returns (google.protobuf.Empty);  // NOT_FOUND if the page is neither pending nor committed
+
     // Barrel to barrel, to make the replicas equal (PeerSync): compare the fingerprints of the 256 groups of committed
     // URLs, list the URLs of a group that differs, and fetch the pages that are missing (a few at a time).
     rpc Fingerprints (google.protobuf.Empty) returns (FingerprintsResponse);
@@ -38,9 +52,41 @@ service Barrel {
     rpc GetPages (UrlList) returns (PageList);  // INVALID_ARGUMENT if more URLs than a batch; unknown URLs are skipped
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------
+// Shared messages (used by both services)
+// ---------------------------------------------------------------------------------------------------------------
+
 message UrlRequest {
     string url = 1;
 }
+
+message UrlList {
+    repeated string urls = 1;
+}
+
+message InlinksResponse {
+    repeated string urls = 1;
+}
+
+// A crawled page; words = its lower-case words in order (repeats included, for phrase searches),
+// links = outgoing http(s) links to OTHER pages.
+message Page {
+    string url = 1;
+    string title = 2;
+    string snippet = 3;
+    repeated string words = 4;
+    repeated string links = 5;
+}
+
+message PageList {
+    repeated Page pages = 1;
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// Indexing and search
+// ---------------------------------------------------------------------------------------------------------------
 
 message IndexUrlResponse {
     bool is_new = 1;
@@ -67,43 +113,17 @@ message SearchResponse {
     repeated Result results = 1;
 }
 
-message InlinksResponse {
-    repeated string urls = 1;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Barrel membership and stats
+// ---------------------------------------------------------------------------------------------------------------
+
+message RegisterBarrelRequest {
+    string address = 1;  // host:port
 }
 
 message SizeResponse {
     int64 size = 1;
-}
-
-// A crawled page; words = its lower-case words in order (repeats included, for phrase searches),
-// links = outgoing http(s) links to OTHER pages.
-message Page {
-    string url = 1;
-    string title = 2;
-    string snippet = 3;
-    repeated string words = 4;
-    repeated string links = 5;
-}
-
-message UrlList {
-    repeated string urls = 1;
-}
-
-message PageList {
-    repeated Page pages = 1;
-}
-
-// One number per group of committed URLs (the XOR of their 64-bit hashes): equal numbers mean equal groups.
-message FingerprintsResponse {
-    repeated uint64 groups = 1;
-}
-
-message GroupRequest {
-    int32 group = 1;
-}
-
-message RegisterBarrelRequest {
-    string address = 1;  // host:port
 }
 
 message BarrelStats {
@@ -117,4 +137,18 @@ message StatsResponse {
     repeated BarrelStats barrels = 2;  // avg_ds: the processing time of searches
     int64 indexed_pages = 3;  // searchable pages (the largest barrel)
     double avg_index_seconds = 4;  // average time from a URL entering the queue to its page being searchable
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// PeerSync (barrel to barrel)
+// ---------------------------------------------------------------------------------------------------------------
+
+// One number per group of committed URLs (the XOR of their 64-bit hashes): equal numbers mean equal groups.
+message FingerprintsResponse {
+    repeated uint64 groups = 1;
+}
+
+message GroupRequest {
+    int32 group = 1;
 }
