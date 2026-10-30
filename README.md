@@ -55,6 +55,102 @@ Quatro tipos de processo, cada um com quantas instâncias se quiser: `src/gatewa
 | **Index Storage Barrel** | Uma réplica do índice invertido, num processo próprio, guardada num ficheiro ZODB: cada passo entra numa só transação, por isso um crash nunca deixa uma página a meio. Só responde às pesquisas com páginas confirmadas (com commit), ordenadas por ligações recebidas. Sincroniza-se com os outros Barrels (PeerSync) para ficar igual a eles. |
 | **Cliente**              | Menu de texto (`src/client.py`): indexar um URL, pesquisar (10 resultados por página), estatísticas e ligações para um URL. Usa a primeira das suas Gateways que responder e repete o pedido quando nenhuma responde.                                                          |
 
+### Vista geral: partes, responsabilidades e fluxos
+
+Cada cor é um fluxo; a legenda está a seguir ao diagrama.
+
+```mermaid
+flowchart LR
+    subgraph CLIENTE["Cliente (N instâncias)"]
+        CL["Client<br/>menu: indexar, pesquisar,<br/>estatísticas, ligações<br/>+ GatewayClient: failover entre Gateways"]
+    end
+
+    subgraph GATEWAY["Gateway (N instâncias)"]
+        GW["Gateway<br/>porta de entrada gRPC<br/>pesquisa + failover dos Barrels"]
+        SEEN["Seen<br/>URLs já aceites"]
+        Q["Fila única de URLs<br/>só em RAM, limite MAX_QUEUE"]
+        BI["BarrelInfo<br/>carga e tempos de cada Barrel<br/>balanceamento"]
+        HB["Registry<br/>heartbeats: Barrels vivos"]
+    end
+
+    subgraph DOWNLOADER["Downloader (N instâncias, WORKERS threads)"]
+        WK["Worker<br/>pede URL, descarrega,<br/>buffer, entrega"]
+        RB["Robots<br/>o que o robots.txt permite<br/>cache ROBOTS_TTL"]
+        WEB["web.py<br/>fetch e parse do HTML"]
+        PUB["Publisher<br/>reliable multicast<br/>expulsão e readmissão de Barrels"]
+    end
+
+    subgraph BARREL["Barrel (N réplicas)"]
+        BR["Barrel<br/>servicer gRPC"]
+        IDX["Index<br/>ZODB: índice invertido,<br/>inlinks, grupos, impressões digitais"]
+        PS["PeerSync<br/>puxa as páginas em falta"]
+    end
+
+    BR2["Outros Barrels<br/>réplicas que convergem"]
+    SITE[("Sites Web<br/>páginas e robots.txt")]
+    CFG["googol.properties<br/>Config relida em runtime<br/>GATEWAYS e BARRELS"]
+
+    %% azul: indexar e descarregar
+    CL -->|"IndexUrl"| GW
+    GW -->|"_accept: valida, deduplica"| SEEN
+    GW -->|"put_nowait"| Q
+    WK -->|"NextUrl (bloqueia)"| GW
+    WK -->|"pode descarregar?"| RB
+    RB -->|"GET /robots.txt"| SITE
+    WK -->|"fetch · parse"| WEB
+    WEB -->|"GET página"| SITE
+    WK -->|"AddUrls: links novos"| GW
+
+    %% verde: entrega com ACK de todos
+    WK -->|"deliver(página)"| PUB
+    PUB -->|"1. IndexPage → ACK de TODOS"| BR
+    PUB -->|"2. Commit"| BR
+    BR -->|"clean_page, add_pending, commit"| IDX
+    WK -->|"Indexed (tempo de indexação)"| GW
+
+    %% laranja: pesquisa
+    CL -->|"Search(query, página)"| GW
+    GW -->|"menos chamadas em curso"| BI
+    BI -->|"Search"| BR
+    BR -->|"interseção, frase exata, ordem por inlinks"| IDX
+    GW -.->|"10 resultados"| CL
+
+    %% roxo: auto-recuperação
+    BR -->|"ronda a cada SYNC_INTERVAL"| PS
+    PS -->|"Fingerprints, GroupUrls, GetPages"| BR2
+    PS -->|"add das páginas em falta"| IDX
+
+    %% vermelho: heartbeat e estatísticas
+    BR -->|"RegisterBarrel (heartbeat)"| GW
+    GW -->|"quem está vivo"| HB
+    CL -->|"WatchStats (stream)"| GW
+
+    %% cinzento: configuração
+    CFG -.-> GW
+    CFG -.-> WK
+    CFG -.-> BR
+    CFG -.-> CL
+
+    %% cores dos fluxos (o número é a ordem da seta no texto acima)
+    linkStyle 0,1,2,3,4,5,6,7,8 stroke:#1f77b4,stroke-width:2px
+    linkStyle 9,10,11,12,13 stroke:#2ca02c,stroke-width:2px
+    linkStyle 14,15,16,17,18 stroke:#ff7f0e,stroke-width:2px
+    linkStyle 19,20,21 stroke:#9467bd,stroke-width:2px
+    linkStyle 22,23,24 stroke:#d62728,stroke-width:2px
+    linkStyle 25,26,27,28 stroke:#888888,stroke-width:1px,stroke-dasharray:4 3
+```
+
+Legenda:
+
+| Cor | Fluxo | O que acontece |
+| --- | ----- | -------------- |
+| 🔵 Azul | Indexar e descarregar | O cliente pede um URL, a Gateway valida-o e põe-no na fila, o Worker pede-o, vê o `robots.txt`, descarrega a página e devolve os links encontrados |
+| 🟢 Verde | Entrega com ACK de todos | O Worker entrega a página aos Barrels (`IndexPage` e depois `Commit`) e diz à Gateway que ficou indexada |
+| 🟠 Laranja | Pesquisa | A Gateway escolhe o Barrel menos ocupado, que consulta o índice e devolve os resultados ordenados por ligações recebidas |
+| 🟣 Roxo | Auto-recuperação (PeerSync) | Cada Barrel compara-se com os outros e puxa as páginas que lhe faltam |
+| 🔴 Vermelho | Heartbeat e estatísticas | Os Barrels avisam a Gateway de que estão vivos; o cliente segue as estatísticas em tempo real |
+| ⚪ Cinzento tracejado | Configuração | Todos leem o `googol.properties`, relido em runtime |
+
 ### Pesquisa
 
 As palavras de uma página e de uma pesquisa são separadas da mesma forma (letras, dígitos e `_`, em minúsculas). Uma palavra devolve as páginas que a têm; várias são uma **expressão exata**: `carlos OLIVEIRA` só devolve páginas com `carlos` seguido de `oliveira`. O índice invertido dá as páginas com todas as palavras e cada uma é depois verificada no texto guardado (as primeiras 20 000 palavras da página). Os resultados vêm ordenados pelo número de ligações recebidas de outras páginas, 10 por página.
@@ -169,6 +265,7 @@ Limites e pausas (lidos no arranque de cada processo). Todas as definições est
 | `MAX_TEXT`           | Barrel              | Caracteres de título e de snippet que um Barrel guarda, venha a página de um Downloader ou de outro Barrel              | `300` |
 | `FETCH_RETRY_CODES`  | Downloader          | Códigos de erro HTTP tratados como temporários (repetidos segundo `FETCH_RETRY_PAUSES`); os outros são link morto         | `502,503,504` |
 | `USER_AGENT`         | Downloader          | `User-Agent` enviado aos servidores Web                                                                                  | `Mozilla/5.0 (...)` |
+| `ROBOTS_TTL`         | Downloader          | Segundos que as regras do `robots.txt` de um site se guardam antes de o ficheiro ser descarregado outra vez            | `3600` |
 | `CALL_TIMEOUT`       | Cliente             | Segundos por chamada de um cliente a uma Gateway (uma pesquisa pode tentar vários Barrels)                              | `30`  |
 | `GATEWAY_ROUNDS`     | Cliente             | Vezes que o cliente tenta todas as suas Gateways antes de mostrar o erro (pausas exponenciais: 1 s, 2 s, 4 s…)         | `5`   |
 | `GATEWAY_PAUSE_MAX`  | Cliente             | Maior pausa, em segundos, entre duas voltas do cliente às suas Gateways                                                | `10`  |
@@ -320,7 +417,7 @@ backend/
     │   │   └── components/                # camada 2: BarrelInfo (carga e tempos de cada Barrel), Seen
     │   ├── downloader/
     │   │   ├── worker.py                  # camada 3: Worker (uma thread)
-    │   │   └── components/                # camada 2: Publisher (reliable multicast, expulsão e readmissão de Barrels), web (fetch/parse)
+    │   │   └── components/                # camada 2: Publisher (reliable multicast, expulsão e readmissão de Barrels), Robots (o que o `robots.txt` permite), web (fetch/parse)
     │   ├── barrel/
     │   │   ├── barrel.py                  # camada 3: Barrel (gRPC)
     │   │   └── components/                # camada 2: Index (ZODB), PeerSync (sincronização entre Barrels), clean_page
@@ -355,6 +452,7 @@ flowchart TB
         Seen["Seen"]
         Publisher["Publisher"]
         Web["web.py<br/>fetch · parse"]
+        Robots["Robots"]
         Index["Index"]
         PeerSync["PeerSync"]
         CleanPage["clean_page"]
@@ -404,6 +502,7 @@ flowchart TB
     Worker --> Backoff
     Worker --> Stubs
     Worker --> Web
+    Worker --> Robots
     Worker --> Publisher
     Publisher --> Stubs
     Web --> BS4
@@ -437,7 +536,7 @@ flowchart TB
     classDef l1 fill:#d4edda,stroke:#2e7d32,color:#222
     classDef ext fill:#e8e8e8,stroke:#777,color:#222
     class Gateway,Worker,Barrel,Client l3
-    class BarrelInfo,Seen,Publisher,Web,Index,PeerSync,CleanPage,GatewayClient l2
+    class BarrelInfo,Seen,Publisher,Web,Robots,Index,PeerSync,CleanPage,GatewayClient l2
     class Config,Resources,Stubs,Words,Registry,Pulse,Periodic,ThreadPerTask,Loop,Backoff,Hash64 l1
     class GrpcStubs,BS4,ZODB ext
 ```

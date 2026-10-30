@@ -3,7 +3,7 @@
 Layer 3 (wiring). There is no orchestrator: src/downloader.py starts WORKERS of these, each on its own. A worker:
 
 1. asks one of its Gateways for a URL (NextUrl blocks there while the queue is empty: no busy waiting);
-2. downloads and parses it (web), and sends the links it found back to that Gateway (AddUrls);
+2. skips it if the site's robots.txt forbids it (Robots), else downloads and parses it (web), and sends the links it found back to that Gateway (AddUrls);
 3. puts the page in its output buffer and delivers the buffer, oldest first, with the Publisher's reliable
    multicast. A page leaves the buffer only once EVERY barrel of the pool acked and committed it; then the
    Gateway it came from is told (Indexed), for the indexing time in its stats.
@@ -48,6 +48,7 @@ class Worker(Loop):
         gateways (Callable[[], list[str]]): The Gateways this Downloader uses right now.
         gateway_stubs (Stubs): One GatewayStub per Gateway.
         publisher (Publisher): The reliable multicast, shared by every worker of the Downloader.
+        robots (Robots): What the sites' robots.txt files allow, shared by every worker of the Downloader.
         buffer (collections.deque[tuple[str, dict]]): (Gateway address, page) of the crawled pages not yet committed
             on every barrel, oldest first.
         buffer_size (int): Pages the buffer holds before the worker stops taking URLs.
@@ -73,6 +74,7 @@ class Worker(Loop):
         name,
         gateways,
         publisher,
+        robots,
         buffer_size,
         fetch_timeout,
         rpc_timeout,
@@ -93,6 +95,7 @@ class Worker(Loop):
             name (str): Thread name, shown in logs.
             gateways (Callable[[], list[str]]): The Gateways this Downloader uses right now (host:port).
             publisher (Publisher): The reliable multicast to the pool.
+            robots (Robots): What the sites' robots.txt files allow, shared by every worker of the Downloader.
             buffer_size (int): Pages the buffer holds before the worker stops taking URLs.
             fetch_timeout (float): Seconds a web server may take to answer.
             rpc_timeout (float): Seconds for a Gateway call.
@@ -111,6 +114,7 @@ class Worker(Loop):
         self.gateways = gateways
         self.gateway_stubs = Stubs(googol_pb2_grpc.GatewayStub)
         self.publisher = publisher
+        self.robots = robots
         self.buffer = deque()
         self.buffer_size = buffer_size
         self.fetch_timeout = fetch_timeout
@@ -216,6 +220,9 @@ class Worker(Loop):
         if url == "":
             return  # the queue stayed empty for next_url_wait seconds: ask again
         try:
+            if not self.robots.allowed(url):
+                log.info("blocked by robots.txt", extra={"url": url})
+                return
             html = fetch(
                 url,
                 self.fetch_timeout,

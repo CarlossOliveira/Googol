@@ -14,6 +14,7 @@ from services.common.config.config import Config
 from services.common.config.resources import Resources
 from services.common.log.start_logging import start_logging
 from services.downloader.components.publisher import Publisher
+from services.downloader.components.robots import Robots
 from services.downloader.worker import Worker
 
 #: The configuration, re-read when googol.properties changes.
@@ -59,6 +60,11 @@ if __name__ == "__main__":
         float(config.get("PROBE_INTERVAL")),
         float(config.get("ROUND_GAP")),
     )
+    robots = Robots(
+        float(config.get("FETCH_TIMEOUT")),
+        config.get("USER_AGENT"),
+        float(config.get("ROBOTS_TTL")),
+    )
     retry_pauses = []
     for pause in config.get_list("FETCH_RETRY_PAUSES"):
         retry_pauses.append(float(pause))
@@ -71,6 +77,7 @@ if __name__ == "__main__":
             "worker-%d" % i,
             gateways,
             publisher,
+            robots,
             int(config.get("BUFFER_SIZE")),
             float(config.get("FETCH_TIMEOUT")),
             float(config.get("BARREL_TIMEOUT")),

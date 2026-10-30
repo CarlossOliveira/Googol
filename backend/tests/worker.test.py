@@ -8,6 +8,7 @@ import grpc
 
 
 import helpers
+from services.downloader.components.robots import Robots
 from services.downloader.worker import Worker
 from stubs.proto import googol_pb2
 
@@ -114,12 +115,14 @@ class WorkerTest(unittest.TestCase):
             "/b": (200, "text/html", HTML_B),
             "/text": (200, "text/plain", b"plain"),
         }
+        self.routes = routes
         self.server, self.base, self.hits = helpers.start_web_server(routes)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.gateway = FakeGatewayStub()
         self.publisher = FakePublisher()
-        self.worker = Worker("test", self.gateways, self.publisher, 2, 2, 1, 0.05)
+        self.robots = Robots(2, "test-agent")
+        self.worker = Worker("test", self.gateways, self.publisher, self.robots, 2, 2, 1, 0.05)
         self.worker.gateway_stubs = helpers.FakeStubs({"g1:1": self.gateway, "g2:2": self.second})
         patcher = mock.patch("services.downloader.worker.time.sleep")
         self.sleep = patcher.start()
@@ -170,6 +173,14 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(self.publisher.delivered, [self.base + "/a"])
         self.assertEqual(len(self.worker.buffer), 0)
         self.assertEqual(self.gateway.indexed, [self.base + "/a"])
+
+    def test_url_forbidden_by_robots_txt_is_not_downloaded(self):
+        """A URL that the site's robots.txt disallows is skipped without being requested, and not buffered."""
+        self.routes["/robots.txt"] =(200, "text/plain", b"User-agent: *\nDisallow: /a\n")
+        self.gateway.urls = [self.base + "/a"]
+        self.worker.step()
+        self.assertNotIn("/a", self.hits)
+        self.assertEqual(len(self.worker.buffer), 0)
 
     def test_dead_link_and_non_html_are_skipped(self):
         """A 404 or a page that is not HTML gives no page, and the worker goes on."""
