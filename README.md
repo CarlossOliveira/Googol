@@ -248,13 +248,12 @@ cd backend
 python -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ./src/stubs/proto/generate.sh      # gera o código gRPC a partir de src/stubs/proto/googol.proto
-.venv/bin/python -m pip install -r ../scripts/requirements.txt   # PyYAML, lê o automation.config.yml
 git config core.hooksPath .githooks   # (uma vez) volta a gerar o código gRPC sozinho depois de um pull ou commit que mude o .proto
 ```
 
 ### Automação (hooks e CI)
 
-Os hooks de `.githooks/` e os workflows de `.github/workflows/` ligam-se e desligam-se **só** em [automation.config.yml](automation.config.yml), na raiz. Cada item é `{ enabled, config }` (um workflow é `{ enabled, jobs: { <id>: { enabled } } }`) e o leitor [scripts/automation_config.py](scripts/automation_config.py) valida o esquema: todas as chaves são obrigatórias, chave desconhecida é erro e `enabled` tem de ser `true`/`false` (`yes`/`no` não valem). Um ficheiro inválido faz o hook abortar e o CI falhar. Desligar um job salta também os que dependem dele por `needs`. `SKIP_GITHOOKS=1 git commit ...` salta os hooks uma vez. Os testes estão em `tests/automation_config.test.py` (`python tests/automation_config.test.py` a partir da raiz) e falham se um workflow tiver um job sem interruptor.
+Os hooks de `.githooks/` e os workflows de `.github/workflows/` ligam-se e desligam-se **só** em [automation.config.yml](automation.config.yml), na raiz. Cada item é `{ enabled, config }` (um workflow é `{ enabled, jobs: { <id>: { enabled } } }`) e o leitor [scripts/automation_config.py](scripts/automation_config.py) valida o esquema: todas as chaves são obrigatórias, chave desconhecida é erro e `enabled` tem de ser `true`/`false` (`yes`/`no` não valem). Um ficheiro inválido faz o hook abortar e o CI falhar. O leitor precisa do PyYAML ([scripts/requirements.txt](scripts/requirements.txt)): o hook instala-o sozinho, com o Python do venv do projeto (ou o do sistema, se não houver venv), da primeira vez que falta; se a instalação falhar, diz o comando a correr à mão. Desligar um job salta também os que dependem dele por `needs`. `SKIP_GITHOOKS=1 git commit ...` salta os hooks uma vez. Os testes estão em `tests/automation_config.test.py` (`python tests/automation_config.test.py` a partir da raiz) e falham se um workflow tiver um job sem interruptor.
 
 ## Configuração (`backend/googol.properties`)
 

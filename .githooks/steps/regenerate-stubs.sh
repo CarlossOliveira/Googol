@@ -3,8 +3,9 @@
 # Usage: regenerate-stubs.sh <old> <new>   (the two revisions to compare)
 # Run straight from the git hooks (post-commit, post-merge, post-rewrite). The switch (hooks.regenerateStubs.enabled)
 # and the paths (hooks.regenerateStubs.config) come from automation.config.yml; SKIP_GITHOOKS=1 skips it once.
-# Needs PyYAML (pip install -r scripts/requirements.txt). An invalid automation.config.yml aborts here.
-# Never fails the git command that triggered it, except for an invalid automation.config.yml.
+# Reading automation.config.yml needs PyYAML: the first time it is missing, this installs scripts/requirements.txt.
+# An invalid automation.config.yml (or a failed install) aborts here; a git hook after the fact never undoes the git
+# command that triggered it.
 cd "$(git rev-parse --show-toplevel)" || exit 0
 
 if [ -n "$SKIP_GITHOOKS" ]; then
@@ -26,6 +27,15 @@ if [ -z "$python" ]; then
         python=python3
     else
         python=python
+    fi
+fi
+
+# PyYAML reads automation.config.yml. Missing: install it (and whatever else scripts/ needs) with that interpreter.
+if ! "$python" -c "import yaml" >/dev/null 2>&1; then
+    echo "githook: PyYAML missing, installing scripts/requirements.txt with $python"
+    if ! "$python" -m pip install --quiet --disable-pip-version-check -r scripts/requirements.txt; then
+        echo "githook: install failed, run: $python -m pip install -r scripts/requirements.txt" >&2
+        exit 1
     fi
 fi
 
