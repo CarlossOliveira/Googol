@@ -6,6 +6,7 @@ import unittest
 from unittest import mock
 
 from services.client.client import Client
+from stubs.proto import googol_pb2
 
 
 class FakeKeys:

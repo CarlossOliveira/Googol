@@ -378,6 +378,31 @@ class SearchTest(unittest.TestCase):
         search(self.gateway, "coimbra", 2)
         self.assertEqual(self.barrel.requests, [(20, 10)])
 
+    def test_several_pages_come_in_one_call_to_the_barrel(self):
+        """page_count=2 from page 1 answers results 10..30 (here 10..25) with a single request to the Barrel."""
+        everything = [r.url for r in self.barrel.results]
+        request = googol_pb2.SearchRequest(query="x", page=1, page_count=2)
+        found = self.gateway.Search(request, CONTEXT).results
+        self.assertEqual([r.url for r in found], everything[10:25])
+        self.assertEqual(self.barrel.requests, [(10, 20)])
+
+    def test_all_pages_from_one_on(self):
+        """all=true answers every result from the page on, ignoring page_count."""
+        everything = [r.url for r in self.barrel.results]
+        request = googol_pb2.SearchRequest(query="x", page=1, page_count=1, all=True)
+        found = self.gateway.Search(request, CONTEXT).results
+        self.assertEqual([r.url for r in found], everything[10:])
+
+    def test_a_request_for_more_pages_than_the_limit_is_cut(self):
+        """With max_search_pages=2, asking for 5 pages (or all) gets 2 pages, and the Barrel is asked for 2 only."""
+        gateway = make_gateway({"b:1": self.barrel}, max_search_pages=2)
+        everything = [r.url for r in self.barrel.results]
+        asked_for_five = googol_pb2.SearchRequest(query="x", page_count=5)
+        self.assertEqual([r.url for r in gateway.Search(asked_for_five, CONTEXT).results], everything[0:20])
+        asked_for_all = googol_pb2.SearchRequest(query="x", all=True)
+        self.assertEqual([r.url for r in gateway.Search(asked_for_all, CONTEXT).results], everything[0:20])
+        self.assertEqual(self.barrel.requests, [(0, 20), (0, 20)])
+
     def test_result_shows_url_title_and_snippet(self):
         """Each result has the full URL, the title and a short quote."""
         result = self.gateway.Search(googol_pb2.SearchRequest(query="x"), CONTEXT).results[0]

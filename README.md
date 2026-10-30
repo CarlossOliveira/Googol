@@ -285,6 +285,8 @@ Limites e pausas (lidos no arranque de cada processo). Todas as definições est
 | Definição              | Quem                | Significado                                                                                                              | Exemplo |
 | ---------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------- |
 | `PAGE_SIZE`          | Gateway, cliente    | Resultados por página de uma pesquisa (a Gateway e o cliente têm de usar o mesmo valor)                                  | `10`  |
+| `MAX_SEARCH_PAGES`   | Gateway             | Mais páginas que um `Search` devolve de uma vez (um pedido de mais páginas, ou de `all`, é cortado a este valor)         | `50`  |
+| `SEARCH_FETCH_PAGES` | cliente             | Páginas que o cliente pede em cada chamada `Search` e guarda em memória (as setas só chamam a Gateway ao passar do que tem) | `5`   |
 | `MAX_QUERY_LENGTH`   | Gateway             | Maior pesquisa aceite, em caracteres (uma maior é recusada com `INVALID_ARGUMENT`)                                       | `200` |
 | `MAX_URL_LENGTH`     | Gateway, Downloader, Barrel | Maior URL aceite, em caracteres (todos os processos têm de usar o mesmo valor)                                   | `2048` |
 | `DISCONNECT_CHECK`   | Gateway             | Segundos entre as verificações de que o worker (`NextUrl`) ou o cliente (`WatchStats`) ainda está ligado                | `1`   |

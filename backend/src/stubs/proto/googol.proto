@@ -116,9 +116,13 @@ message RobotsRequest {
     string text = 3;  // its body (empty unless status is 2xx)
 }
 
+// The results are one flat list, best first: the pages page .. page + page_count - 1 side by side. A short list means
+// the results ended; the Gateway cuts a request at its most pages per search, so the client asks again from there.
 message SearchRequest {
     string query = 1;
-    int32 page = 2;
+    int32 page = 2;  // first page wanted, from 0
+    int32 page_count = 3;  // how many pages from page; 0 (not set) = just that one
+    bool all = 4;  // every page from page on (up to the Gateway's limit); page_count is ignored
 }
 
 // Terms are already lower-cased words, in query order. One term: pages with that word; several: pages with them as an

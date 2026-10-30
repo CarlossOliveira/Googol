@@ -40,6 +40,7 @@ class Client:
     Attributes:
         gateway (GatewayClient): Calls the client's Gateways with failover.
         page_size (int): Results per page: what the Gateway answers a search with (it must be the same number).
+        fetch_pages (int): Pages asked for in each Search call; the ones not shown yet wait in memory.
         option_line_width (int): Width that clears the highlighted menu option when the next one is drawn over it.
         keys (KeyReader): Reads the arrow keys.
         lines (LineInput): Reads typed text; the up and down arrows bring back what was typed before.
@@ -55,6 +56,7 @@ class Client:
         pause_max=10,
         escape_wait=ESCAPE_WAIT,
         option_line_width=OPTION_LINE_WIDTH,
+        fetch_pages=1,
     ):
         """Use the Gateways gateways() gives at each call.
 
@@ -68,9 +70,11 @@ class Client:
             escape_wait (float): Seconds the terminal keys wait after ESC for the rest of an arrow sequence (only
                 used when ``keys`` is None).
             option_line_width (int): Width that clears the highlighted menu option when the next one is drawn.
+            fetch_pages (int): Pages asked for in each Search call (the SEARCH_FETCH_PAGES setting).
         """
         self.gateway = GatewayClient(gateways, timeout, rounds, pause_max)
         self.page_size = page_size
+        self.fetch_pages = fetch_pages
         self.option_line_width = option_line_width
         if keys is None:
             self.keys = KeyReader(escape_wait=escape_wait)
@@ -211,16 +215,21 @@ class Client:
     def search(self):
         """Option 2: ask for a search and show its results 10 at a time, with next and previous page (arrows).
 
+        Each call to the Gateway brings ``fetch_pages`` pages, which are kept in memory: going to the next or the
+        previous page needs no call, until a page that was not fetched is wanted.
+
         Raises:
             grpc.RpcError: No Gateway answered, or none has barrels (see GatewayClient.call).
         """
         query = self._ask("Pesquisa (uma palavra, ou várias como expressão exata): ", "search")
         if not query:
             return
+        fetched = {}
         page = 0
         while True:
-            request = googol_pb2.SearchRequest(query=query, page=page)
-            results = self.gateway.call("Search", request).results
+            if page not in fetched:
+                self._fetch(query, page, fetched)
+            results = fetched[page]
             if len(results) == 0:
                 print("Sem resultados." if page == 0 else "Não há mais resultados.")
             number = page * self.page_size
@@ -234,6 +243,28 @@ class Client:
                 page -= 1
             else:
                 return
+
+    def _fetch(self, query, first, fetched):
+        """Ask the Gateway for ``fetch_pages`` pages from one on, and file each page of the answer by its number.
+
+        A page is filed only if the answer has it (a full page, or the last one, which is shorter): a page the
+        Gateway left out because it cut the request is fetched when the user gets there.
+
+        Args:
+            query (str): What the user typed.
+            first (int): The first page wanted, from 0.
+            fetched (dict[int, list[googol_pb2.Result]]): The pages already here, by number; filled in.
+        """
+        request = googol_pb2.SearchRequest(query=query, page=first, page_count=self.fetch_pages)
+        results = self.gateway.call("Search", request).results
+        number = first
+        start = 0
+        while start < len(results):
+            fetched[number] = results[start : start + self.page_size]
+            number += 1
+            start += self.page_size
+        if first not in fetched:
+            fetched[first] = []  # no results at all from this page on
 
     def stats(self):
         """Option 3: follow the statistics live, until Ctrl+C.

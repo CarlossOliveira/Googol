@@ -34,6 +34,7 @@ if __name__ == "__main__":
         gateways,
         float(config.get("CALL_TIMEOUT")),
         page_size=int(config.get("PAGE_SIZE")),
+        fetch_pages=int(config.get("SEARCH_FETCH_PAGES")),
         rounds=int(config.get("GATEWAY_ROUNDS")),
         pause_max=float(config.get("GATEWAY_PAUSE_MAX")),
         escape_wait=float(config.get("ESCAPE_WAIT")),

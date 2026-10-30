@@ -46,6 +46,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         barrel_timeout (float): Seconds a barrel may take to answer before it counts as down.
         next_url_wait (float): Seconds NextUrl waits for a URL before answering "".
         page_size (int): Results per page of a search.
+        max_search_pages (int): Most pages one Search answers (a request for more, or for all, is cut to this).
         max_query_length (int): Longest search query accepted, in characters (longer ones are refused, not cut).
         disconnect_check (float): Seconds between the checks of NextUrl and WatchStats that their caller is still
             connected (they block meanwhile, no spinning).
@@ -84,6 +85,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         max_queue=100000,
         robots_ttl=ROBOTS_TTL,
         stats_interval=0,
+        max_search_pages=50,
     ):
         """Start with an empty queue; the barrels listed now get one grace period before their first heartbeat.
 
@@ -102,10 +104,12 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             robots_ttl (float): Seconds the robots.txt a worker published for a site is kept.
             stats_interval (float): Seconds: least time between two statistics messages of a WatchStats call, and
                 how long a barrel's size is reused. 0 means no limit and no reuse.
+            max_search_pages (int): Most pages one Search answers, so one call stays far from the 4 MB of gRPC.
         """
         self.barrel_timeout = barrel_timeout
         self.next_url_wait = next_url_wait
         self.page_size = page_size
+        self.max_search_pages = max_search_pages
         self.max_query_length = max_query_length
         self.disconnect_check = disconnect_check
         self.max_url_length = max_url_length
@@ -328,16 +332,19 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         return googol_pb2.IndexUrlResponse(is_new=True)
 
     def Search(self, request, context):
-        """Return one page of results: one word, or several as an exact phrase; most inbound links first.
+        """Return one or more pages of results: one word, or several as an exact phrase; most inbound links first.
 
-        The query is split with words(), exactly like the pages were, and counted for the top searches.
+        The query is split with words(), exactly like the pages were, and counted for the top searches. The pages
+        asked for (``page_count`` from ``page``, or all of them from ``page`` on) come in one flat list, taken from a
+        single call to the barrel. A request for more than ``max_search_pages`` pages is cut to that many.
 
         Args:
-            request (googol_pb2.SearchRequest): The query and the page number (from 0).
+            request (googol_pb2.SearchRequest): The query, the first page (from 0) and how many pages, or all.
             context (grpc.ServicerContext): The call.
 
         Returns:
-            googol_pb2.SearchResponse: Up to ``page_size`` results; none for an empty query or a negative page.
+            googol_pb2.SearchResponse: Up to ``pages × page_size`` results; none for an empty query or a negative
+            page. Fewer than asked for means the results ended, unless the request was cut.
 
         Raises:
             grpc.RpcError: INVALID_ARGUMENT "query too long" (over ``max_query_length``); UNAVAILABLE "no active barrels"
@@ -351,9 +358,16 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         with self.lock:
             self.searches[" ".join(terms)] += 1
             self._bump()
-        asked = googol_pb2.BarrelSearchRequest(terms=terms, offset=request.page * self.page_size, limit=self.page_size)
+        if request.all:
+            pages = self.max_search_pages
+        elif request.page_count < 1:
+            pages = 1
+        else:
+            pages = min(request.page_count, self.max_search_pages)
+        limit = pages * self.page_size
+        asked = googol_pb2.BarrelSearchRequest(terms=terms, offset=request.page * self.page_size, limit=limit)
         found = self._call(context, "Search", asked)
-        return googol_pb2.SearchResponse(results=found.results[: self.page_size])
+        return googol_pb2.SearchResponse(results=found.results[:limit])
 
     def Inlinks(self, request, context):
         """Return the indexed pages that link to a URL.
