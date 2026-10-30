@@ -57,16 +57,20 @@ Quatro tipos de processo, cada um com quantas instâncias se quiser: `src/gatewa
 
 ### Vista geral: partes, responsabilidades e fluxos
 
-Cada cor é um fluxo; a legenda está a seguir ao diagrama.
+Cada cor é um fluxo; a legenda está a seguir ao diagrama. As **caixas tracejadas são threads**: o que está dentro de uma corre nessa thread (ou nessas threads, se houver vários exemplares). Os retângulos de um processo **fora** de uma caixa tracejada são objetos partilhados por essas threads, protegidos por locks.
 
 ```mermaid
 flowchart LR
-    subgraph CLIENTE["Cliente (N instâncias)"]
-        CL["Client<br/>menu: indexar, pesquisar,<br/>estatísticas, ligações<br/>+ GatewayClient: failover entre Gateways"]
+    subgraph CLIENTE["Processo Cliente (N instâncias)"]
+        subgraph T_CL["thread do menu (1)"]
+            CL["Client<br/>menu: indexar, pesquisar,<br/>estatísticas, ligações<br/>+ GatewayClient: failover entre Gateways"]
+        end
     end
 
-    subgraph GATEWAY["Gateway (N instâncias)"]
-        GW["Gateway<br/>porta de entrada gRPC<br/>pesquisa + failover dos Barrels"]
+    subgraph GATEWAY["Processo Gateway (N instâncias)"]
+        subgraph T_GW["threads gRPC: 1 por chamada, até GATEWAY_MAX_THREADS<br/>(cada NextUrl e cada WatchStats prende uma)"]
+            GW["Gateway<br/>porta de entrada gRPC<br/>pesquisa + failover dos Barrels"]
+        end
         SEEN["Seen<br/>URLs já aceites"]
         Q["Fila única de URLs<br/>só em RAM, limite MAX_QUEUE"]
         BI["BarrelInfo<br/>carga e tempos de cada Barrel<br/>balanceamento"]
@@ -74,16 +78,28 @@ flowchart LR
         RB["Robots<br/>robots.txt publicados pelos Downloaders<br/>cache ROBOTS_TTL, a Gateway não descarrega nem lê nada"]
     end
 
-    subgraph DOWNLOADER["Downloader (N instâncias, WORKERS threads)"]
-        WK["Worker<br/>pede URL, lê o robots.txt (cache própria),<br/>descarrega, entrega a página ao Publisher"]
-        WEB["web.py<br/>fetch e parse do HTML"]
-        PUB["Publisher<br/>buffer de páginas + SENDERS threads<br/>reliable multicast, expulsão e readmissão de Barrels"]
+    subgraph DOWNLOADER["Processo Downloader (N instâncias)"]
+        subgraph T_WK["threads Worker × WORKERS<br/>(cada uma com a sua RobotsCheck)"]
+            WK["Worker<br/>pede URL, lê o robots.txt (cache própria),<br/>descarrega, entrega a página ao Publisher"]
+            WEB["web.py<br/>fetch e parse do HTML<br/>(funções, na thread do Worker)"]
+        end
+        PUB["Publisher<br/>buffer de páginas, Backoff partilhado,<br/>expulsão e readmissão de Barrels"]
+        subgraph T_SEND["threads de entrega × SENDERS<br/>(+ 1 thread curta por Barrel em cada passo)"]
+            SEND["Sender<br/>tira um lote do buffer, reliable multicast,<br/>chama os callbacks"]
+        end
     end
 
-    subgraph BARREL["Barrel (N réplicas)"]
-        BR["Barrel<br/>servicer gRPC"]
-        IDX["Index<br/>ZODB: índice invertido,<br/>inlinks, grupos, impressões digitais"]
-        PS["PeerSync<br/>puxa as páginas em falta"]
+    subgraph BARREL["Processo Barrel (N réplicas)"]
+        subgraph T_RPC["threads gRPC: até 10, 1 por chamada"]
+            BR["Barrel<br/>servicer gRPC"]
+        end
+        IDX["Index<br/>ZODB: índice invertido, inlinks, grupos, impressões digitais<br/>escritas: 1 ligação + lock · leituras: 1 ligação por chamada"]
+        subgraph T_SYNC["thread sync (1)"]
+            PS["PeerSync<br/>puxa as páginas em falta"]
+        end
+        subgraph T_HEART["thread heartbeat (1)"]
+            HBT["heartbeat<br/>a cada HEARTBEAT_INTERVAL"]
+        end
     end
 
     BR2["Outros Barrels<br/>réplicas que convergem"]
@@ -105,10 +121,11 @@ flowchart LR
 
     %% verde: entrega com ACK de todos
     WK -->|"submit(página, callback)"| PUB
-    PUB -->|"1. IndexPages → ACK de TODOS (em paralelo)"| BR
-    PUB -->|"2. CommitPages"| BR
+    SEND -->|"tira lotes"| PUB
+    SEND -->|"1. IndexPages → ACK de TODOS (em paralelo)"| BR
+    SEND -->|"2. CommitPages"| BR
     BR -->|"clean_page, add_pending, commit"| IDX
-    PUB -->|"Indexed (callback, tempo de indexação)"| GW
+    SEND -->|"Indexed (callback, tempo de indexação)"| GW
 
     %% laranja: pesquisa
     CL -->|"Search(query, página)"| GW
@@ -118,12 +135,12 @@ flowchart LR
     GW -.->|"10 resultados"| CL
 
     %% roxo: auto-recuperação
-    BR -->|"ronda a cada SYNC_INTERVAL"| PS
+    BR -->|"arranca uma ronda a cada SYNC_INTERVAL"| PS
     PS -->|"Fingerprints, GroupUrls, GetPages"| BR2
     PS -->|"add das páginas em falta"| IDX
 
     %% vermelho: heartbeat e estatísticas
-    BR -->|"RegisterBarrel (heartbeat)"| GW
+    HBT -->|"RegisterBarrel (heartbeat)"| GW
     GW -->|"quem está vivo"| HB
     CL -->|"WatchStats (stream)"| GW
 
@@ -135,11 +152,20 @@ flowchart LR
 
     %% cores dos fluxos (o número é a ordem da seta no texto acima)
     linkStyle 0,1,2,3,4,5,6,7,8,9,10 stroke:#1f77b4,stroke-width:2px
-    linkStyle 11,12,13,14,15 stroke:#2ca02c,stroke-width:2px
-    linkStyle 16,17,18,19,20 stroke:#ff7f0e,stroke-width:2px
-    linkStyle 21,22,23 stroke:#9467bd,stroke-width:2px
-    linkStyle 24,25,26 stroke:#d62728,stroke-width:2px
-    linkStyle 27,28,29,30 stroke:#888888,stroke-width:1px,stroke-dasharray:4 3
+    linkStyle 11,12,13,14,15,16 stroke:#2ca02c,stroke-width:2px
+    linkStyle 17,18,19,20,21 stroke:#ff7f0e,stroke-width:2px
+    linkStyle 22,23,24 stroke:#9467bd,stroke-width:2px
+    linkStyle 25,26,27 stroke:#d62728,stroke-width:2px
+    linkStyle 28,29,30,31 stroke:#888888,stroke-width:1px,stroke-dasharray:4 3
+
+    %% as threads: caixas tracejadas
+    style T_CL fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
+    style T_GW fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
+    style T_WK fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
+    style T_SEND fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
+    style T_RPC fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
+    style T_SYNC fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
+    style T_HEART fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
 ```
 
 Legenda:
@@ -147,11 +173,12 @@ Legenda:
 | Cor | Fluxo | O que acontece |
 | --- | ----- | -------------- |
 | 🔵 Azul | Indexar e descarregar | O cliente pede um URL, a Gateway valida-o e põe-no na fila, o Worker pede-o, o Worker lê o `robots.txt` do site (da cache própria ou da Gateway, `GetRobots`; se o site é novo, é o próprio Worker que o descarrega e o publica na Gateway, `PublishRobots`), o Worker descarrega a página e devolve os links encontrados |
-| 🟢 Verde | Entrega com ACK de todos | O Worker põe a página no buffer do Publisher e continua a descarregar; as threads do Publisher entregam-na aos Barrels, em lote (`IndexPages` e depois `CommitPages`, todos os Barrels ao mesmo tempo) e avisam a Gateway de que ficou indexada |
+| 🟢 Verde | Entrega com ACK de todos | O Worker põe a página no buffer do Publisher e continua a descarregar; as threads de entrega (Sender) tiram lotes do buffer e entregam-nos aos Barrels, em lote (`IndexPages` e depois `CommitPages`, todos os Barrels ao mesmo tempo) e avisam a Gateway de que ficou indexada |
 | 🟠 Laranja | Pesquisa | A Gateway escolhe o Barrel menos ocupado, que consulta o índice e devolve os resultados ordenados por ligações recebidas |
 | 🟣 Roxo | Auto-recuperação (PeerSync) | Cada Barrel compara-se com os outros e puxa as páginas que lhe faltam |
 | 🔴 Vermelho | Heartbeat e estatísticas | Os Barrels avisam a Gateway de que estão vivos; o cliente segue as estatísticas em tempo real |
 | ⚪ Cinzento tracejado | Configuração | Todos leem o `googol.properties`, relido em runtime |
+| ▭ Caixa tracejada | Thread(s) | Uma thread, ou várias do mesmo tipo (`× WORKERS`, `× SENDERS`, uma por chamada gRPC) |
 
 ### Pesquisa
 
