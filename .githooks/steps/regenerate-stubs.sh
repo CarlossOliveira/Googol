@@ -1,16 +1,44 @@
 #!/bin/sh
 # Regenerates the gRPC code when the .proto changed between two revisions.
-# Usage: regenerate-stubs.sh <old> <new>
-# Called by run-steps.sh, which has already checked the switch. Paths come from hooks.regenerateStubs.config in
-# automation.config.yml. Never fails the git command that triggered it.
+# Usage: regenerate-stubs.sh <old> <new>   (the two revisions to compare)
+# Run straight from the git hooks (post-commit, post-merge, post-rewrite). The switch (hooks.regenerateStubs.enabled)
+# and the paths (hooks.regenerateStubs.config) come from automation.config.yml; SKIP_GITHOOKS=1 skips it once.
+# Needs PyYAML (pip install -r scripts/requirements.txt). An invalid automation.config.yml aborts here.
+# Never fails the git command that triggered it, except for an invalid automation.config.yml.
 cd "$(git rev-parse --show-toplevel)" || exit 0
 
+if [ -n "$SKIP_GITHOOKS" ]; then
+    exit 0
+fi
+
+# The interpreter that reads automation.config.yml: PYTHON, else the project's venv, else the one on the PATH.
+python=$PYTHON
+if [ -z "$python" ]; then
+    for candidate in backend/.venv/bin/python backend/.venv/Scripts/python.exe; do
+        if [ -x "$candidate" ]; then
+            python=$candidate
+            break
+        fi
+    done
+fi
+if [ -z "$python" ]; then
+    if command -v python3 >/dev/null 2>&1; then
+        python=python3
+    else
+        python=python
+    fi
+fi
+
 get() {
-    "$GITHOOKS_PYTHON" scripts/automation_config.py get "hooks.regenerateStubs.config.$1"
+    "$python" scripts/automation_config.py get "hooks.regenerateStubs.$1"
 }
-proto=$(get proto) || exit 1
-generate_sh=$(get generateSh) || exit 1
-generate_ps1=$(get generatePs1) || exit 1
+enabled=$(get enabled) || exit 1
+if [ "$enabled" != "true" ]; then
+    exit 0
+fi
+proto=$(get config.proto) || exit 1
+generate_sh=$(get config.generateSh) || exit 1
+generate_ps1=$(get config.generatePs1) || exit 1
 
 changed=$(git diff --name-only "$1" "$2" -- "$proto" 2>/dev/null)
 if [ -z "$changed" ]; then
