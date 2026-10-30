@@ -7,6 +7,7 @@ import grpc
 
 
 import helpers
+from services.downloader.components.robots_check import RobotsCheck
 from services.downloader.worker import Worker
 from stubs.proto import googol_pb2
 
@@ -157,6 +158,15 @@ class WorkerTest(unittest.TestCase):
         patcher = mock.patch("services.downloader.worker.time.sleep")
         self.sleep = patcher.start()
         self.addCleanup(patcher.stop)
+
+    def test_workers_can_share_one_robots_check(self):
+        """A RobotsCheck given to two workers is the one they both use; without one each makes its own."""
+        shared = RobotsCheck(2, 1)
+        first = Worker("one", self.gateways, self.outbox, 2, 1, 0.05, robots=shared)
+        second = Worker("two", self.gateways, self.outbox, 2, 1, 0.05, robots=shared)
+        self.assertIs(first.robots, shared)
+        self.assertIs(second.robots, shared)
+        self.assertIsNot(self.worker.robots, shared)
 
     @property
     def second(self):

@@ -17,6 +17,7 @@ from services.common.config.config import Config
 from services.common.config.resources import Resources
 from services.common.log.start_logging import start_logging
 from services.downloader.components.outbox import Outbox
+from services.downloader.components.robots_check import RobotsCheck
 from services.downloader.worker import Worker
 
 #: The configuration, re-read when googol.properties changes.
@@ -75,6 +76,13 @@ if __name__ == "__main__":
     retry_codes = []
     for code in config.get_list("FETCH_RETRY_CODES"):
         retry_codes.append(int(code))
+    # one for every worker: a site's robots.txt is looked up once for the whole Downloader
+    robots = RobotsCheck(
+        float(config.get("FETCH_TIMEOUT")),
+        float(config.get("BARREL_TIMEOUT")),
+        config.get("USER_AGENT"),
+        float(config.get("ROBOTS_LOCAL_TTL")),
+    )
     workers = []
     for i in range(worker_count):
         worker = Worker(
@@ -93,6 +101,7 @@ if __name__ == "__main__":
             int(config.get("MAX_SNIPPET")),
             int(config.get("MAX_URL_LENGTH")),
             float(config.get("ROBOTS_LOCAL_TTL")),
+            robots,
         )
         worker.start()
         workers.append(worker)

@@ -1,0 +1,3 @@
+#!/bin/sh
+# After a commit: compare with its parent.
+exec "$(dirname "$0")/run-steps.sh" HEAD~1 HEAD

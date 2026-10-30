@@ -125,6 +125,24 @@ class BarrelRpcTest(unittest.TestCase):
         self.assertEqual(page.url, "http://site.test/a")
         self.assertEqual(list(page.words), ["uma", "pagina", "de", "coimbra"])
 
+    def test_known_answers_only_the_committed_urls_in_order(self):
+        """Known keeps the committed URLs, in the order asked; unknown ones and a page only pending are left out."""
+        add_page(self.barrel, "http://site.test/a", "um")
+        add_page(self.barrel, "http://site.test/b", "dois")
+        self.barrel.index.add_pending("http://site.test/p", "t", "s", ["tres"], [])
+        asked = ["http://site.test/b", "http://site.test/unknown", "http://site.test/p", "http://site.test/a"]
+        response = self.barrel.Known(googol_pb2.UrlList(urls=asked), CONTEXT)
+        self.assertEqual(list(response.urls), ["http://site.test/b", "http://site.test/a"])
+
+    def test_known_refuses_more_than_a_batch(self):
+        """Known with more than KNOWN_BATCH URLs is INVALID_ARGUMENT."""
+        urls = []
+        for i in range(self.barrel.known_batch + 1):
+            urls.append("http://site.test/%d" % i)
+        with self.assertRaises(helpers.Aborted) as caught:
+            self.barrel.Known(googol_pb2.UrlList(urls=urls), CONTEXT)
+        self.assertEqual(caught.exception.code, grpc.StatusCode.INVALID_ARGUMENT)
+
     def test_get_pages_refuses_more_than_a_batch(self):
         """Asking for more than BATCH pages at once is INVALID_ARGUMENT (the answer could pass the gRPC limit)."""
         urls = []

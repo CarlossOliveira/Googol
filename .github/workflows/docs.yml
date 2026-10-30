@@ -19,7 +19,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Reads automation.config.yml (the only place that switches workflows and jobs on and off).
+  config:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.read.outputs.enabled }}
+      jobs: ${{ steps.read.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -r scripts/requirements.txt
+      - id: read
+        run: python scripts/automation_config.py github docs >> "$GITHUB_OUTPUT"
+
   build:
+    needs: config
+    if: needs.config.outputs.enabled == 'true' && fromJSON(needs.config.outputs.jobs).build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -38,7 +55,8 @@ jobs:
           path: backend/docs/_build/site
 
   deploy:
-    needs: build
+    needs: [config, build]
+    if: needs.config.outputs.enabled == 'true' && fromJSON(needs.config.outputs.jobs).deploy
     runs-on: ubuntu-latest
     environment:
       name: github-pages

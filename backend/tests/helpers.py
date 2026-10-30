@@ -141,19 +141,43 @@ class FakeBarrel:
         error (grpc.RpcError | None): If set, every call raises it.
         searched (list[list[str]]): The terms of each Search received.
         requests (list[tuple[int, int]]): The (offset, limit) of each Search received.
+        indexed (set[str]): The URLs Known says are committed.
+        known_asked (list[list[str]]): The URLs of each Known received.
     """
 
-    def __init__(self, results=(), error=None):
+    def __init__(self, results=(), error=None, indexed=()):
         """Answer with results, or fail with error.
 
         Args:
             results (Iterable[googol_pb2.Result]): What Search answers.
             error (grpc.RpcError | None): If set, every call raises it.
+            indexed (Iterable[str]): The URLs Known says it has.
         """
         self.results = list(results)
         self.error = error
         self.searched = []
         self.requests = []
+        self.indexed = set(indexed)
+        self.known_asked = []
+
+    def Known(self, request, timeout=None):
+        """Answer which of some URLs are committed.
+
+        Args:
+            request (googol_pb2.UrlList): The URLs asked about.
+            timeout (float | None): Ignored.
+
+        Returns:
+            googol_pb2.UrlList: The ones in ``indexed``, in the order asked.
+        """
+        self.known_asked.append(list(request.urls))
+        if self.error is not None:
+            raise self.error
+        known = []
+        for url in request.urls:
+            if url in self.indexed:
+                known.append(url)
+        return googol_pb2.UrlList(urls=known)
 
     def Search(self, request, timeout=None):
         """Answer a search.
@@ -219,7 +243,7 @@ def results(count):
 
 
 #: The settings every Barrel reads at start that no test changes, added to every config written by write_config.
-BARREL_SETTINGS = "SYNC_BATCH=10\nMAX_TEXT=300\nMAX_URL_LENGTH=2048\n"
+BARREL_SETTINGS = "SYNC_BATCH=10\nKNOWN_BATCH=500\nMAX_TEXT=300\nMAX_URL_LENGTH=2048\n"
 
 
 def write_config(path, text):

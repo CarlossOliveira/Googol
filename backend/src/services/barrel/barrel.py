@@ -48,6 +48,7 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         timeout (float): Seconds a Gateway or a peer may take to answer.
         sync_interval (float): Seconds between the PeerSync rounds.
         batch (int): Most pages in one GetPages (asked of the others, and accepted from them).
+        known_batch (int): Most URLs in one Known call.
         max_text (int): Most characters stored of a page's title and snippet.
         max_url_length (int): Longest URL accepted, in characters.
         index (Index): The index.
@@ -65,13 +66,14 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
             address (str): This barrel's host:port.
             path (str): Its ZODB file.
             config (Config): The configuration (BARREL_TIMEOUT, HEARTBEAT_INTERVAL, SYNC_INTERVAL, SYNC_BATCH,
-                MAX_TEXT, MAX_URL_LENGTH, GATEWAYS and BARRELS).
+                KNOWN_BATCH, MAX_TEXT, MAX_URL_LENGTH, GATEWAYS and BARRELS).
         """
         self.address = address
         self.resources = Resources(config)
         self.timeout = float(config.get("BARREL_TIMEOUT"))
         self.sync_interval = float(config.get("SYNC_INTERVAL"))
         self.batch = int(config.get("SYNC_BATCH"))
+        self.known_batch = int(config.get("KNOWN_BATCH"))
         self.max_text = int(config.get("MAX_TEXT"))
         self.max_url_length = int(config.get("MAX_URL_LENGTH"))
         self.index = Index(path)
@@ -330,6 +332,29 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         if request.group < 0 or request.group >= GROUPS:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "group out of range")
         return googol_pb2.UrlList(urls=self.index.urls_in(request.group))
+
+    def Known(self, request, context):
+        """Return which of some URLs are already committed here, so the Gateway need not queue them.
+
+        Args:
+            request (googol_pb2.UrlList): The URLs asked about, at most ``known_batch``.
+            context (grpc.ServicerContext): The call, aborted if too many are asked at once.
+
+        Returns:
+            googol_pb2.UrlList: The ones committed here, in the same order (a pending page does not count).
+
+        Raises:
+            grpc.RpcError: Through context.abort: INVALID_ARGUMENT if more than ``known_batch`` URLs are asked.
+        """
+        if len(request.urls) > self.known_batch:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "too many urls")
+        asked = list(request.urls)
+        absent = set(self.index.missing(asked))
+        known = []
+        for url in asked:
+            if url not in absent:
+                known.append(url)
+        return googol_pb2.UrlList(urls=known)
 
     def GetPages(self, request, context):
         """Return whole committed pages, for a barrel that lacks them.

@@ -243,7 +243,13 @@ cd backend
 python -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ./src/stubs/proto/generate.sh      # gera o código gRPC a partir de src/stubs/proto/googol.proto
+.venv/bin/python -m pip install -r ../scripts/requirements.txt   # PyYAML, lê o automation.config.yml
+git config core.hooksPath .githooks   # (uma vez) volta a gerar o código gRPC sozinho depois de um pull ou commit que mude o .proto
 ```
+
+### Automação (hooks e CI)
+
+Os hooks de `.githooks/` e os workflows de `.github/workflows/` ligam-se e desligam-se **só** em [automation.config.yml](automation.config.yml), na raiz. Cada item é `{ enabled, config }` (um workflow é `{ enabled, jobs: { <id>: { enabled } } }`) e o leitor [scripts/automation_config.py](scripts/automation_config.py) valida o esquema: todas as chaves são obrigatórias, chave desconhecida é erro e `enabled` tem de ser `true`/`false` (`yes`/`no` não valem). Um ficheiro inválido faz o hook abortar e o CI falhar. Desligar um job salta também os que dependem dele por `needs`. `SKIP_GITHOOKS=1 git commit ...` salta os hooks uma vez. Os testes estão em `tests/automation_config.test.py` (`python tests/automation_config.test.py` a partir da raiz) e falham se um workflow tiver um job sem interruptor.
 
 ## Configuração (`backend/googol.properties`)
 
@@ -286,6 +292,8 @@ Limites e pausas (lidos no arranque de cada processo). Todas as definições est
 | ---------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------- |
 | `PAGE_SIZE`          | Gateway, cliente    | Resultados por página de uma pesquisa (a Gateway e o cliente têm de usar o mesmo valor)                                  | `10`  |
 | `MAX_SEARCH_PAGES`   | Gateway             | Mais páginas que um `Search` devolve de uma vez (um pedido de mais páginas, ou de `all`, é cortado a este valor)         | `50`  |
+| `MAX_SEEN`           | Gateway             | URLs que a Gateway se lembra de ter aceitado (FIFO: esquece os mais antigos). Um URL esquecido que volta é perguntado a um Barrel | `1000000` |
+| `KNOWN_BATCH`        | Gateway, Barrel     | Mais URLs numa chamada `Known` da Gateway a um Barrel (o Barrel recusa mais com `INVALID_ARGUMENT`)                      | `500` |
 | `SEARCH_FETCH_PAGES` | cliente             | Páginas que o cliente pede em cada chamada `Search` e guarda em memória (as setas só chamam a Gateway ao passar do que tem) | `5`   |
 | `MAX_QUERY_LENGTH`   | Gateway             | Maior pesquisa aceite, em caracteres (uma maior é recusada com `INVALID_ARGUMENT`)                                       | `200` |
 | `MAX_URL_LENGTH`     | Gateway, Downloader, Barrel | Maior URL aceite, em caracteres (todos os processos têm de usar o mesmo valor)                                   | `2048` |
@@ -300,7 +308,7 @@ Limites e pausas (lidos no arranque de cada processo). Todas as definições est
 | `FETCH_RETRY_CODES`  | Downloader          | Códigos de erro HTTP tratados como temporários (repetidos segundo `FETCH_RETRY_PAUSES`); os outros são link morto         | `502,503,504` |
 | `USER_AGENT`         | Downloader          | `User-Agent` enviado aos servidores Web (e o que as regras do `robots.txt` são lidas para)                               | `Mozilla/5.0 (...)` |
 | `ROBOTS_TTL`         | Gateway             | Segundos que a Gateway guarda o `robots.txt` de um site (publicado pelos Downloaders); passado o prazo, um worker descarrega-o e publica-o outra vez | `3600` |
-| `ROBOTS_LOCAL_TTL`   | Downloader          | Segundos que um worker guarda as regras do `robots.txt` de um site antes de voltar a perguntar à Gateway (menor que `ROBOTS_TTL`) | `300` |
+| `ROBOTS_LOCAL_TTL`   | Downloader          | Segundos que o Downloader (todos os seus workers partilham a cache) guarda as regras do `robots.txt` de um site antes de voltar a perguntar à Gateway (menor que `ROBOTS_TTL`) | `300` |
 | `STATS_INTERVAL`     | Gateway             | Segundos mínimos entre duas mensagens das estatísticas em tempo real (`WatchStats`) e durante quanto tempo se reaproveita o tamanho de um Barrel; 0 = sem limite | `1` |
 | `PUBLISH_BATCH`      | Downloader          | Máximo de páginas por chamada de entrega aos Barrels (`IndexPages`/`CommitPages`)                                         | `10` |
 | `PUBLISH_BATCH_BYTES` | Downloader         | Máximo de bytes de páginas (aproximado) por chamada de entrega; abaixo dos 4 MB do gRPC. Uma página maior vai sozinha       | `2000000` |

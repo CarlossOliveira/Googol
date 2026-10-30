@@ -47,6 +47,9 @@ service Barrel {
     rpc Search (BarrelSearchRequest) returns (SearchResponse);  // committed pages only
     rpc Inlinks (UrlRequest) returns (InlinksResponse);
     rpc Size (google.protobuf.Empty) returns (SizeResponse);
+    // Which of these URLs are committed here (so already indexed): the Gateway skips them. INVALID_ARGUMENT if more
+    // URLs than a batch.
+    rpc Known (UrlList) returns (UrlList);
 
     // Reliable multicast, two steps: IndexPage stores the page as pending (not searchable) and its answer is the ACK;
     // once EVERY barrel acked, the worker sends Commit and the page becomes searchable. Both are safe to repeat.

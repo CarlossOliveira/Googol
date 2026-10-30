@@ -57,5 +57,43 @@ class SeenTest(unittest.TestCase):
         self.assertEqual(seen.add_many(["http://site.test/a"]), [])
 
 
+class CeilingTest(unittest.TestCase):
+    """With a ceiling Seen is a FIFO: the oldest URL is forgotten to make room."""
+
+    def test_oldest_is_forgotten_first(self):
+        """With max_size=2, adding a third URL forgets the first, and only the first."""
+        seen = Seen(2)
+        seen.add("http://site.test/a")
+        seen.add("http://site.test/b")
+        seen.add("http://site.test/c")
+        self.assertEqual(len(seen.urls), 2)
+        self.assertFalse(seen.add("http://site.test/b"))
+        self.assertFalse(seen.add("http://site.test/c"))
+        self.assertTrue(seen.add("http://site.test/a"))
+
+    def test_seeing_a_url_again_does_not_renew_it(self):
+        """First in, first out: a repeat of the oldest URL does not save it from being forgotten."""
+        seen = Seen(2)
+        seen.add("http://site.test/a")
+        seen.add("http://site.test/b")
+        seen.add("http://site.test/a")
+        seen.add("http://site.test/c")
+        self.assertTrue(seen.add("http://site.test/a"))
+
+    def test_add_many_respects_the_ceiling(self):
+        """A list longer than the ceiling leaves only the newest URLs remembered."""
+        seen = Seen(3)
+        urls = ["http://site.test/%d" % i for i in range(5)]
+        self.assertEqual(seen.add_many(urls), urls)
+        self.assertEqual(list(seen.urls), urls[2:])
+
+    def test_zero_means_no_limit(self):
+        """max_size=0 (the default) never forgets."""
+        seen = Seen()
+        for i in range(1000):
+            seen.add("http://site.test/%d" % i)
+        self.assertEqual(len(seen.urls), 1000)
+
+
 if __name__ == "__main__":
     unittest.main()

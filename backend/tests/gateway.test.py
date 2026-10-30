@@ -157,6 +157,57 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(next_url(self.gateway), "http://site.test/d")
         self.assertEqual(next_url(self.gateway), "")
 
+    def test_url_a_barrel_has_indexed_is_not_queued(self):
+        """A link a barrel already has committed is dropped, as is a client's URL (ALREADY_EXISTS)."""
+        barrel = helpers.FakeBarrel(indexed=["http://site.test/old"])
+        gateway = make_gateway({"b:1": barrel})
+        links = ["http://site.test/old", "http://site.test/new"]
+        gateway.AddUrls(googol_pb2.UrlList(urls=links), CONTEXT)
+        self.assertEqual(next_url(gateway), "http://site.test/new")
+        self.assertEqual(next_url(gateway), "")
+        barrel.indexed.add("http://site.test/older")
+        with self.assertRaises(helpers.Aborted) as error:
+            index_url(gateway, "http://site.test/older")
+        self.assertEqual(error.exception.code, grpc.StatusCode.ALREADY_EXISTS)
+
+    def test_a_url_forgotten_by_seen_is_asked_of_the_barrel(self):
+        """With max_seen=1 the first URL is forgotten; when it comes again the barrel says it is indexed."""
+        barrel = helpers.FakeBarrel(indexed=["http://site.test/a"])
+        gateway = make_gateway({"b:1": barrel}, max_seen=1)
+        gateway.AddUrls(googol_pb2.UrlList(urls=["http://site.test/b"]), CONTEXT)
+        gateway.AddUrls(googol_pb2.UrlList(urls=["http://site.test/c"]), CONTEXT)
+        gateway.AddUrls(googol_pb2.UrlList(urls=["http://site.test/b"]), CONTEXT)  # forgotten, not indexed: again
+        self.assertEqual([next_url(gateway) for _ in range(3)], ["http://site.test/%s" % n for n in "bcb"])
+        gateway.AddUrls(googol_pb2.UrlList(urls=["http://site.test/a"]), CONTEXT)  # forgotten, but indexed
+        self.assertEqual(next_url(gateway), "")
+
+    def test_a_url_in_seen_is_not_asked_of_the_barrel(self):
+        """Only the URLs Seen does not know are sent to the barrel, and a list with none sends no call."""
+        barrel = helpers.FakeBarrel()
+        gateway = make_gateway({"b:1": barrel})
+        gateway.AddUrls(googol_pb2.UrlList(urls=["http://site.test/a", "http://site.test/b"]), CONTEXT)
+        gateway.AddUrls(googol_pb2.UrlList(urls=["http://site.test/a", "http://site.test/c"]), CONTEXT)
+        gateway.AddUrls(googol_pb2.UrlList(urls=["http://site.test/a"]), CONTEXT)
+        self.assertEqual(barrel.known_asked, [["http://site.test/a", "http://site.test/b"], ["http://site.test/c"]])
+
+    def test_the_barrel_is_asked_in_batches(self):
+        """With known_batch=2, five new links make three Known calls (2, 2 and 1 URLs)."""
+        barrel = helpers.FakeBarrel()
+        gateway = make_gateway({"b:1": barrel}, known_batch=2)
+        links = ["http://site.test/%d" % i for i in range(5)]
+        gateway.AddUrls(googol_pb2.UrlList(urls=links), CONTEXT)
+        self.assertEqual([len(asked) for asked in barrel.known_asked], [2, 2, 1])
+
+    def test_without_a_barrel_everything_is_queued(self):
+        """With no usable barrel, or one that fails, the links are queued anyway (a repeat is harmless)."""
+        none = make_gateway({})
+        none.AddUrls(googol_pb2.UrlList(urls=["http://site.test/a"]), CONTEXT)
+        self.assertEqual(next_url(none), "http://site.test/a")
+        broken = helpers.FakeBarrel(error=helpers.FakeRpcError(UNAVAILABLE))
+        gateway = make_gateway({"b:1": broken})
+        gateway.AddUrls(googol_pb2.UrlList(urls=["http://site.test/a"]), CONTEXT)
+        self.assertEqual(next_url(gateway), "http://site.test/a")
+
     def test_each_url_goes_to_one_worker_only(self):
         """Parallel workers never get the same URL (each URL is indexed by a single Downloader)."""
         wanted = ["http://site.test/%d" % i for i in range(30)]

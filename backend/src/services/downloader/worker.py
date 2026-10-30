@@ -52,8 +52,8 @@ class Worker(Loop):
         outbox (Outbox): The page buffer and reliable multicast, shared by every worker of the Downloader.
         fetch_timeout (float): Seconds a web server may take before the link counts as dead.
         rpc_timeout (float): Seconds for a Gateway call, on top of NextUrl's own wait.
-        robots (RobotsCheck): The worker's robots.txt rules; asks the Gateway about a site it does not know and publishes
-            the robots.txt of a site nobody has.
+        robots (RobotsCheck): The robots.txt rules, shared by the workers of the Downloader; asks the Gateway about a
+            site it does not know and publishes the robots.txt of a site nobody has.
         next_url_wait (float): Seconds the Gateway holds NextUrl while its queue is empty.
         gateway_retry (float): Seconds to wait after a Gateway did not answer (or after an unexpected error), before
             going on; also the longest sleep while the Outbox's buffer is full.
@@ -85,6 +85,7 @@ class Worker(Loop):
         max_snippet=MAX_SNIPPET,
         max_url_length=MAX_URL_LENGTH,
         robots_local_ttl=ROBOTS_LOCAL_TTL,
+        robots=None,
     ):
         """Create the thread; start() runs it.
 
@@ -103,8 +104,10 @@ class Worker(Loop):
             max_title (int): Most characters of a page's title that are kept.
             max_snippet (int): Most characters of a page's snippet that are kept.
             max_url_length (int): Longest URL accepted, in characters.
-            robots_local_ttl (float): Seconds the worker keeps the robots.txt rules of a site before asking the Gateway
-                again.
+            robots_local_ttl (float): Seconds the robots.txt rules of a site are kept before asking the Gateway again
+                (only used when ``robots`` is None).
+            robots (RobotsCheck | None): The robots.txt rules, shared with the other workers of the Downloader, so a
+                site costs one Gateway call for all of them. None: the worker makes its own.
         """
         super().__init__(name, self.step)
         self.gateways = gateways
@@ -121,7 +124,9 @@ class Worker(Loop):
         self.max_title = max_title
         self.max_snippet = max_snippet
         self.max_url_length = max_url_length
-        self.robots = RobotsCheck(fetch_timeout, rpc_timeout, user_agent, robots_local_ttl)
+        if robots is None:
+            robots = RobotsCheck(fetch_timeout, rpc_timeout, user_agent, robots_local_ttl)
+        self.robots = robots
         self.turn = 0
         self.stopping = threading.Event()
 

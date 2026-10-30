@@ -47,6 +47,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         next_url_wait (float): Seconds NextUrl waits for a URL before answering "".
         page_size (int): Results per page of a search.
         max_search_pages (int): Most pages one Search answers (a request for more, or for all, is cut to this).
+        known_batch (int): Most URLs asked of a barrel in one Known call.
         max_query_length (int): Longest search query accepted, in characters (longer ones are refused, not cut).
         disconnect_check (float): Seconds between the checks of NextUrl and WatchStats that their caller is still
             connected (they block meanwhile, no spinning).
@@ -61,7 +62,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         assigned (Callable[[], list[str]]): The barrels this Gateway may search right now.
         barrel_beats (Registry): Which barrels sent a recent heartbeat.
         searches (collections.Counter): How many times each query was searched.
-        seen (Seen): Every URL this Gateway accepted.
+        seen (Seen): The last URLs this Gateway accepted (a FIFO with a ceiling).
         robots (Robots): The robots.txt files the workers published, shared by every worker that asks GetRobots.
         urls (queue.Queue): URLs waiting for a worker, first come first served; holds at most max_queue.
         queued_at (dict[str, float]): time.monotonic() each URL entered the queue, until its worker reports Indexed.
@@ -86,6 +87,8 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         robots_ttl=ROBOTS_TTL,
         stats_interval=0,
         max_search_pages=50,
+        max_seen=0,
+        known_batch=500,
     ):
         """Start with an empty queue; the barrels listed now get one grace period before their first heartbeat.
 
@@ -105,11 +108,15 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             stats_interval (float): Seconds: least time between two statistics messages of a WatchStats call, and
                 how long a barrel's size is reused. 0 means no limit and no reuse.
             max_search_pages (int): Most pages one Search answers, so one call stays far from the 4 MB of gRPC.
+            max_seen (int): Most URLs Seen remembers (0: no limit). One it forgot is asked of a barrel if it comes
+                again.
+            known_batch (int): Most URLs in one Known call to a barrel (the barrel refuses more).
         """
         self.barrel_timeout = barrel_timeout
         self.next_url_wait = next_url_wait
         self.page_size = page_size
         self.max_search_pages = max_search_pages
+        self.known_batch = known_batch
         self.max_query_length = max_query_length
         self.disconnect_check = disconnect_check
         self.max_url_length = max_url_length
@@ -125,7 +132,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         for address in barrels():
             self._register(address)
         self.searches = Counter()
-        self.seen = Seen()
+        self.seen = Seen(max_seen)
         self.robots = Robots(robots_ttl)
         self.urls = queue.Queue(maxsize=max_queue)
         # ponytail: a URL whose worker dies never reports Indexed and stays here; drop old entries if that grows
@@ -168,9 +175,10 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         return addresses
 
     def _accept(self, url):
-        """Queue a URL this Gateway never accepted before.
+        """Queue a URL that is neither in Seen nor already indexed on a barrel.
 
-        The fragment is dropped ("page#a" and "page" are the same page) and it must pass is_safe_url (plain http(s), no control characters...).
+        The fragment is dropped ("page#a" and "page" are the same page) and it must pass is_safe_url (plain http(s), no
+        control characters...). A URL Seen forgot is asked of a barrel (see _without_indexed).
 
         Args:
             url (str): The URL, from a client or found in a page.
@@ -186,6 +194,8 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             return False
         if not self.seen.add(url):
             return False
+        if len(self._without_indexed([url])) == 0:
+            return False  # a barrel has it already: it stays in Seen, so the barrel is not asked again soon
         with self.lock:
             self.queued_at[url] = time.monotonic()
         try:
@@ -206,9 +216,9 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         self.seen.remove(url)
 
     def _accept_many(self, urls):
-        """Queue the URLs this Gateway never accepted before, taking each lock once for the whole list.
+        """Queue the URLs that are neither in Seen nor already indexed, taking each lock once for the whole list.
 
-        Same rules as _accept (no fragment, is_safe_url, Seen), for the many links of a page.
+        Same rules as _accept (no fragment, is_safe_url, Seen, a barrel's Known), for the many links of a page.
 
         Args:
             urls (Iterable[str]): The URLs, found in a page.
@@ -225,7 +235,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             url = urldefrag(url)[0]
             if is_safe_url(url, self.max_url_length):
                 candidates.append(url)
-        fresh = self.seen.add_many(candidates)
+        fresh = self._without_indexed(self.seen.add_many(candidates))
         now = time.monotonic()
         with self.lock:
             for url in fresh:
@@ -262,6 +272,63 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         for _, _, address in ranked:
             ordered.append(address)
         return ordered
+
+    def _without_indexed(self, urls):
+        """Drop the URLs that a barrel already has committed: they are already indexed, so they are not crawled again.
+
+        Best effort. With no usable barrel (or none answering) nothing is dropped: a page crawled twice is harmless,
+        the barrels ignore the repeat. The barrel is asked in batches of ``known_batch`` URLs.
+
+        Args:
+            urls (list[str]): URLs that Seen did not know.
+
+        Returns:
+            list[str]: The same URLs, in order, without the ones a barrel knows.
+        """
+        known = set()
+        start = 0
+        while start < len(urls):
+            asked = googol_pb2.UrlList(urls=urls[start : start + self.known_batch])
+            start += self.known_batch
+            answer = self._ask_a_barrel("Known", asked)
+            if answer is None:
+                break  # nobody answered: the rest are taken as new
+            known.update(answer.urls)
+        fresh = []
+        for url in urls:
+            if url not in known:
+                fresh.append(url)
+        return fresh
+
+    def _ask_a_barrel(self, method, request):
+        """Call a method on one usable barrel, the least busy first, for the Gateway's own use (no client to answer).
+
+        Unlike _call it never aborts, and its answer time is not counted in the search stats. A barrel that does not
+        answer is stopped in barrel_beats until its next heartbeat; one that answers with an error is logged and
+        skipped.
+
+        Args:
+            method (str): Barrel RPC name, e.g. "Known".
+            request (google.protobuf.message.Message): Its request.
+
+        Returns:
+            google.protobuf.message.Message | None: The barrel's answer, or None if no barrel could answer.
+        """
+        for address in self._by_load(self._usable()):
+            info = self.barrels[address]
+            with self.lock:
+                info.in_flight += 1
+            try:
+                return getattr(info.stub, method)(request, timeout=self.barrel_timeout)
+            except grpc.RpcError as e:
+                if e.code() in DOWN:
+                    self.barrel_beats.stop(address)
+                else:
+                    log.warning("barrel refused a call", extra={"barrel": address, "method": method, "error": repr(e)})
+            finally:
+                with self.lock:
+                    info.in_flight -= 1
+        return None
 
     def _call(self, context, method, request):
         """Call a method on one usable barrel, the least busy first, skipping those that do not answer.

@@ -1,5 +1,7 @@
 """Tests of RobotsCheck: a worker's own cache, then the Gateway's, and a download only for a site nobody has."""
 
+import threading
+import time
 import unittest
 
 import helpers
@@ -123,6 +125,63 @@ class RobotsCheckTest(unittest.TestCase):
         """A site that refuses the connection is not crawled, and nothing is published."""
         self.assertFalse(self.check.allowed(self.gateway, "http://localhost:1/page"))
         self.assertEqual(self.gateway.published, [])
+
+
+class SlowGateway(GatewayWithRobots):
+    """A Gateway whose GetRobots takes a moment, so workers that ask at once really overlap."""
+
+    def GetRobots(self, request, timeout=None):
+        """Wait a little, then answer like GatewayWithRobots.
+
+        Args:
+            request (googol_pb2.UrlRequest): A URL of the site.
+            timeout (float | None): Ignored.
+
+        Returns:
+            googol_pb2.RobotsResponse: known, and the status and body if so.
+        """
+        time.sleep(0.2)
+        return super().GetRobots(request, timeout)
+
+
+class SharedTest(unittest.TestCase):
+    """One RobotsCheck shared by the workers of a Downloader: a site costs one Gateway call, however many ask."""
+
+    def test_workers_meeting_the_same_new_site_load_it_once(self):
+        """Nine threads check URLs of one new site at once: one GetRobots, one download, one PublishRobots."""
+        routes = {"/robots.txt": (200, "text/plain", RULES)}
+        server, base, hits = helpers.start_web_server(routes)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        gateway = SlowGateway()
+        check = RobotsCheck(2, 1, "test-agent")
+        answers = []
+        answers_lock = threading.Lock()
+
+        def worker_checks(path):
+            """Check one URL of the site and record the answer.
+
+            Args:
+                path (str): The URL's path.
+            """
+            answer = check.allowed(gateway, base + path)
+            with answers_lock:
+                answers.append((path, answer))
+
+        threads = []
+        for i in range(8):
+            threads.append(threading.Thread(target=worker_checks, args=("/private/%d" % i,)))
+        threads.append(threading.Thread(target=worker_checks, args=("/public",)))
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(gateway.asked, 1)
+        self.assertEqual(hits["/robots.txt"], 1)
+        self.assertEqual(len(gateway.published), 1)
+        self.assertEqual(len(answers), 9)
+        for path, answer in answers:
+            self.assertEqual(answer, path == "/public", path)
 
 
 if __name__ == "__main__":

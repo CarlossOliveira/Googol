@@ -1,0 +1,5 @@
+#!/bin/sh
+# After a pull --rebase: ORIG_HEAD is where we were before the rebase. An amend is handled by post-commit.
+if [ "$1" = "rebase" ]; then
+    exec "$(dirname "$0")/run-steps.sh" ORIG_HEAD HEAD
+fi

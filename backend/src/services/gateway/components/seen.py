@@ -1,23 +1,32 @@
-"""Seen: the URLs a Gateway already accepted, so none is crawled twice.
+"""Seen: the URLs a Gateway accepted lately, so none is crawled twice in a row.
 
-Layer 2 (gateway component).
+Layer 2 (gateway component). It is a FIFO with a ceiling: once ``max_size`` URLs are remembered, each new one makes
+the oldest be forgotten. The Gateway asks a barrel about a URL it does not find here, so forgetting is cheap.
 """
 
 import threading
+from collections import OrderedDict
 
 
 class Seen:
-    """Thread-safe set of every URL ever queued by this Gateway.
+    """Thread-safe set of the last URLs queued by this Gateway, the oldest forgotten first.
 
     Attributes:
         lock (threading.Lock): Guards urls.
-        urls (set[str]): The URLs.
+        max_size (int): Most URLs remembered; 0 means no limit.
+        urls (OrderedDict[str, None]): The URLs, oldest first (the values are not used).
     """
 
-    def __init__(self):
-        """Start empty."""
+    def __init__(self, max_size=0):
+        """Start empty.
+
+        Args:
+            max_size (int): Most URLs remembered (the MAX_SEEN setting); 0 means no limit.
+        """
         self.lock = threading.Lock()
-        self.urls = set()  # ponytail: unbounded in-memory dedupe, a Bloom filter if the crawl gets huge
+        self.max_size = max_size
+        # ponytail: first in, first out (a URL seen again keeps its place); an LRU would keep the busy ones longer
+        self.urls = OrderedDict()
 
     def add(self, url):
         """Remember a URL, unless it is already there.
@@ -31,7 +40,8 @@ class Seen:
         with self.lock:
             if url in self.urls:
                 return False
-            self.urls.add(url)
+            self.urls[url] = None
+            self._trim()
             return True
 
     def add_many(self, urls):
@@ -47,8 +57,9 @@ class Seen:
         with self.lock:
             for url in urls:
                 if url not in self.urls:
-                    self.urls.add(url)
+                    self.urls[url] = None
                     fresh.append(url)
+            self._trim()
         return fresh
 
     def remove(self, url):
@@ -58,4 +69,11 @@ class Seen:
             url (str): The URL, as it was added.
         """
         with self.lock:
-            self.urls.discard(url)
+            self.urls.pop(url, None)
+
+    def _trim(self):
+        """Forget the oldest URLs while there are more than ``max_size``. Call with the lock held."""
+        if self.max_size <= 0:
+            return
+        while len(self.urls) > self.max_size:
+            self.urls.popitem(last=False)
