@@ -26,9 +26,9 @@ OPTIONS = [
 MENU = "\nGoogol"
 for option_key, option_text in OPTIONS:
     MENU += "\n  %s - %s" % (option_key, option_text)
-#: Width that clears the longest line of the highlighted option when the next one is drawn over it, when the caller
-#: does not say (``OPTION_LINE_WIDTH``).
-OPTION_LINE_WIDTH = 50
+#: ANSI codes that paint the options pink and go back to the normal colour (only in a terminal, never in a pipe).
+PINK = "\033[38;5;205m"
+RESET = "\033[0m"
 
 
 class Client:
@@ -41,7 +41,6 @@ class Client:
         gateway (GatewayClient): Calls the client's Gateways with failover.
         page_size (int): Results per page: what the Gateway answers a search with (it must be the same number).
         fetch_pages (int): Pages asked for in each Search call; the ones not shown yet wait in memory.
-        option_line_width (int): Width that clears the highlighted menu option when the next one is drawn over it.
         keys (KeyReader): Reads the arrow keys.
         lines (LineInput): Reads typed text; the up and down arrows bring back what was typed before.
     """
@@ -55,7 +54,6 @@ class Client:
         rounds=3,
         pause_max=10,
         escape_wait=ESCAPE_WAIT,
-        option_line_width=OPTION_LINE_WIDTH,
         fetch_pages=1,
     ):
         """Use the Gateways gateways() gives at each call.
@@ -69,13 +67,11 @@ class Client:
             pause_max (float): Seconds: the longest pause between those rounds (they double from 1 s).
             escape_wait (float): Seconds the terminal keys wait after ESC for the rest of an arrow sequence (only
                 used when ``keys`` is None).
-            option_line_width (int): Width that clears the highlighted menu option when the next one is drawn.
             fetch_pages (int): Pages asked for in each Search call (the SEARCH_FETCH_PAGES setting).
         """
         self.gateway = GatewayClient(gateways, timeout, rounds, pause_max)
         self.page_size = page_size
         self.fetch_pages = fetch_pages
-        self.option_line_width = option_line_width
         if keys is None:
             self.keys = KeyReader(escape_wait=escape_wait)
         else:
@@ -110,9 +106,6 @@ class Client:
     def _menu_choice(self):
         """Ask which menu option to run.
 
-        In a terminal one option is highlighted: left/up and right/down change it, Enter picks it, and typing its
-        number picks it at once. Otherwise the whole menu is listed and a line is read.
-
         Returns:
             str | None: The key of the option ("1" ... "0"; anything else the user typed in line mode), or None at
             the end of the input.
@@ -120,28 +113,29 @@ class Client:
         if not self.keys.is_interactive():
             print(MENU)
             return self._ask("Opção: ", "menu")
-        print("\nGoogol  (setas ← → mudam de opção, Enter escolhe, ou prime o número)")
+        print("\nGoogol  (setas ↑ ↓ mudam de opção, Enter escolhe, ou prime o número)")
         position = 0
         while True:
-            option_key, option_text = OPTIONS[position]
-            line = "  < %s - %s >" % (option_key, option_text)
-            print("\r" + line.ljust(self.option_line_width), end="", flush=True)
+            for index, (option_key, option_text) in enumerate(OPTIONS):
+                if index == position:
+                    print("%s> %s - %s%s" % (PINK, option_key, option_text, RESET))
+                else:
+                    print("  %s - %s" % (option_key, option_text))
+            option_key = OPTIONS[position][0]
             pressed = self.keys.read()
             if pressed in ("left", "up"):
                 position = (position - 1) % len(OPTIONS)
             elif pressed in ("right", "down"):
                 position = (position + 1) % len(OPTIONS)
             elif pressed == "enter":
-                print()
                 return option_key
             elif pressed == "":
-                print()
                 return None
             else:
                 for typed_key, _ in OPTIONS:
                     if pressed == typed_key:
-                        print()
                         return typed_key
+            print("\033[%dA" % len(OPTIONS), end="")  # back to the first option, to draw the menu over itself
 
     def _page_choice(self, has_next, has_previous):
         """Ask what to do after a page of results.
@@ -174,7 +168,7 @@ class Client:
         if has_previous:
             options.append("[←] anterior")
         options.append("[Enter] voltar")
-        print("\n" + ", ".join(options))
+        print("\n" + PINK + ", ".join(options) + RESET)
         while True:
             pressed = self.keys.read()
             if pressed == "right" and has_next:

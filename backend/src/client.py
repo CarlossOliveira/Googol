@@ -38,5 +38,4 @@ if __name__ == "__main__":
         rounds=int(config.get("GATEWAY_ROUNDS")),
         pause_max=float(config.get("GATEWAY_PAUSE_MAX")),
         escape_wait=float(config.get("ESCAPE_WAIT")),
-        option_line_width=int(config.get("OPTION_LINE_WIDTH")),
     ).run()

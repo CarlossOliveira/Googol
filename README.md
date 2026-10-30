@@ -320,7 +320,6 @@ Limites e pausas (lidos no arranque de cada processo). Todas as definições est
 | `GATEWAY_ROUNDS`     | Cliente             | Vezes que o cliente tenta todas as suas Gateways antes de mostrar o erro (pausas exponenciais: 1 s, 2 s, 4 s…)         | `5`   |
 | `GATEWAY_PAUSE_MAX`  | Cliente             | Maior pausa, em segundos, entre duas voltas do cliente às suas Gateways                                                | `10`  |
 | `ESCAPE_WAIT`        | Cliente             | Segundos que o cliente espera depois de um ESC pelo resto de uma seta; se não vier nada, foi a tecla Esc (aumentar em ssh lento) | `0.05` |
-| `OPTION_LINE_WIDTH`  | Cliente             | Largura, em caracteres, que apaga a opção realçada do menu quando se desenha a seguinte                                  | `50`  |
 
 Definições da recuperação de Barrels (lidas no arranque de cada processo):
 
