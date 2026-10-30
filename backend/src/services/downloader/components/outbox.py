@@ -1,4 +1,4 @@
-"""Publisher: the reliable multicast of crawled pages to every barrel of the Downloader's pool.
+"""Outbox: the Downloader's buffer of crawled pages, and the reliable multicast that empties it.
 
 Layer 2 (downloader component). Two steps: IndexPages to every barrel (stored as pending, the answer is the ACK), then,
 only when EVERY barrel acked, CommitPages to every barrel (the pages become searchable). The barrels of a step are
@@ -9,11 +9,11 @@ A barrel that keeps failing is expelled from the pool after ``max_retries`` fail
 on without it. Every ``probe_interval`` seconds the expelled barrel is asked its size, and the first time it answers
 it is back in the pool. The pages it missed meanwhile reach it through PeerSync (see Barrel), not from here.
 
-The Publisher also owns the Downloader's page buffer. A worker hands it a crawled page with ``submit`` and goes back to
-crawling; ``senders`` threads deliver the buffered pages, up to ``batch_size`` (and ``batch_bytes``) of them in one call
+The buffer: a worker hands the Outbox a crawled page with ``submit`` and goes back to
+crawling; ``publishers`` threads deliver the buffered pages, up to ``batch_size`` (and ``batch_bytes``) of them in one call
 to each barrel, so the wait for the ACKs never stops the crawl. Pages that cannot be delivered (a barrel does not ack)
 stay in the buffer and are tried again after a pause (Backoff: 1 s, 2 s, 4 s ... ``barrel_wait_max``) that all the
-senders respect. When the buffer is full the workers stop taking URLs (``is_full``, ``wait_for_room``).
+publishers respect. When the buffer is full the workers stop taking URLs (``is_full``, ``wait_for_room``).
 """
 
 import logging
@@ -37,8 +37,8 @@ ROUND_GAP = 1
 #: Pages the buffer holds before the workers stop taking URLs, when the caller does not say (``BUFFER_SIZE`` times
 #: ``WORKERS`` in googol.properties).
 BUFFER_SIZE = 20
-#: Threads that deliver the buffered pages, when the caller does not say (``SENDERS`` in googol.properties).
-SENDERS = 2
+#: Threads that deliver the buffered pages, when the caller does not say (``PUBLISHERS`` in googol.properties).
+PUBLISHERS = 2
 #: Seconds: longest pause between delivery tries, when the caller does not say (``BARREL_WAIT_MAX``).
 BARREL_WAIT_MAX = 30
 #: Most pages sent to the barrels in one call, when the caller does not say (``PUBLISH_BATCH``).
@@ -48,10 +48,10 @@ BATCH_SIZE = 10
 BATCH_BYTES = 2_000_000
 
 
-class Publisher:
+class Outbox:
     """Buffers the crawled pages and delivers them to the barrels; shared by every worker of a Downloader.
 
-    Its stubs are thread-safe, and so is the buffer: the workers submit, the sender threads deliver.
+    Its stubs are thread-safe, and so is the buffer: the workers submit, the publisher threads deliver.
 
     Attributes:
         addresses (Callable[[], list[str]]): The barrels of the pool right now (the config is re-read).
@@ -67,18 +67,18 @@ class Publisher:
         expelled (dict[str, float]): For each expelled barrel, time.monotonic() from which it may be probed again.
         buffer_size (int): Pages the buffer holds before the workers stop taking URLs. A soft limit: workers that
             checked just before it filled may each add one more.
-        senders (int): Threads that deliver the buffered pages.
+        publishers (int): Threads that deliver the buffered pages.
         batch_size (int): Most pages sent to the barrels in one call.
         batch_bytes (int): Most bytes of pages (roughly) sent in one call.
-        waiting (collections.deque): The pages waiting for a sender, each a ``(page, on_delivered, size)`` tuple, oldest
+        waiting (collections.deque): The pages waiting for a publisher, each a ``(page, on_delivered, size)`` tuple, oldest
             first.
-        buffered (int): Pages in the buffer: waiting, or in a sender's hands until delivered.
-        work (threading.Condition): On ``lock``; notified when a page is submitted or stop() is called (the senders
+        buffered (int): Pages in the buffer: waiting, or in a publisher's hands until delivered.
+        work (threading.Condition): On ``lock``; notified when a page is submitted or stop() is called (the publishers
             sleep on it while the buffer is empty).
         space (threading.Condition): On ``lock``; notified each time pages leave the buffer.
         backoff (Backoff): The pause of the deliveries after a failure, guarded by ``lock``.
-        stopping (threading.Event): Set by stop(); the senders deliver what is left once and end.
-        threads (list[Loop]): The sender threads started.
+        stopping (threading.Event): Set by stop(); the publishers deliver what is left once and end.
+        threads (list[Loop]): The publisher threads started.
     """
 
     def __init__(
@@ -89,12 +89,12 @@ class Publisher:
         probe_interval,
         round_gap=ROUND_GAP,
         buffer_size=BUFFER_SIZE,
-        senders=SENDERS,
+        publishers=PUBLISHERS,
         barrel_wait_max=BARREL_WAIT_MAX,
         batch_size=BATCH_SIZE,
         batch_bytes=BATCH_BYTES,
     ):
-        """Deliver to the barrels addresses() gives at each delivery, none of them expelled; senders start with start().
+        """Deliver to the barrels addresses() gives at each delivery, none of them expelled; publishers start with start().
 
         Args:
             addresses (Callable[[], list[str]]): The barrels of the pool right now (host:port).
@@ -103,7 +103,7 @@ class Publisher:
             probe_interval (float): Seconds between the probes of an expelled barrel.
             round_gap (float): Seconds: failures of one barrel closer together than this count as one.
             buffer_size (int): Pages the buffer holds before the workers stop taking URLs.
-            senders (int): Threads that deliver the buffered pages.
+            publishers (int): Threads that deliver the buffered pages.
             barrel_wait_max (float): Seconds: longest pause between delivery tries while some barrel does not answer.
             batch_size (int): Most pages sent to the barrels in one call.
             batch_bytes (int): Most bytes of pages (roughly) sent in one call.
@@ -119,7 +119,7 @@ class Publisher:
         self.last_failure = {}
         self.expelled = {}
         self.buffer_size = buffer_size
-        self.senders = senders
+        self.publishers = publishers
         self.batch_size = batch_size
         self.batch_bytes = batch_bytes
         self.waiting = deque()
@@ -131,18 +131,18 @@ class Publisher:
         self.threads = []
 
     def start(self):
-        """Start the sender threads (call it once)."""
-        for number in range(self.senders):
-            sender = Loop("sender-%d" % number, self._send_step)
-            sender.start()
-            self.threads.append(sender)
+        """Start the publisher threads (call it once)."""
+        for number in range(self.publishers):
+            publisher = Loop("publisher-%d" % number, self._publish_step)
+            publisher.start()
+            self.threads.append(publisher)
 
     def submit(self, page, on_delivered):
-        """Put a crawled page in the buffer; a sender delivers it, so the caller can go on crawling at once.
+        """Put a crawled page in the buffer; a publisher delivers it, so the caller can go on crawling at once.
 
         Args:
             page (dict): {url, title, snippet, words, links}, as web.parse returns it.
-            on_delivered (Callable[[], None]): Called by the sender once every barrel committed the page (it never
+            on_delivered (Callable[[], None]): Called by the publisher once every barrel committed the page (it never
                 runs for a page lost on shutdown).
         """
         # a rough size, cheap to get: it only decides how many pages go in one call
@@ -172,19 +172,19 @@ class Publisher:
                 self.space.wait(timeout)
 
     def stop(self):
-        """Ask the senders to end: each one tries the pages still in the buffer once more, then returns."""
+        """Ask the publishers to end: each one tries the pages still in the buffer once more, then returns."""
         self.stopping.set()
         with self.work:
             self.work.notify_all()
 
     def join(self, timeout):
-        """Wait for the senders to end, after stop().
+        """Wait for the publishers to end, after stop().
 
         Args:
-            timeout (float): Most seconds to wait for each sender.
+            timeout (float): Most seconds to wait for each publisher.
         """
-        for sender in self.threads:
-            sender.join(timeout=timeout)
+        for publisher in self.threads:
+            publisher.join(timeout=timeout)
 
     def _take_batch(self):
         """Take the oldest buffered pages that go together in one call, waiting while the buffer is empty.
@@ -207,7 +207,7 @@ class Publisher:
                 batch.append(item)
             return batch
 
-    def _send_step(self):
+    def _publish_step(self):
         """Take the oldest pages of the buffer and deliver them, retrying after pauses until it works.
 
         Returns:
@@ -222,7 +222,7 @@ class Publisher:
         delivered = False
         try:
             delivered = self._deliver_until_done(pages)
-        except Exception:  # a bug in a page must not kill the sender, nor make it retry the pages for ever
+        except Exception:  # a bug in a page must not kill the publisher, nor make it retry the pages for ever
             log.exception("pages dropped, delivery crashed", extra={"pages": len(pages), "url": pages[0]["url"]})
         with self.space:
             self.buffered -= len(batch)

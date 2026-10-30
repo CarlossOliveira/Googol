@@ -12,7 +12,7 @@ import helpers
 from services.barrel.barrel import Barrel
 from services.common.config.config import Config
 from services.common.config.resources import Resources
-from services.downloader.components.publisher import Publisher
+from services.downloader.components.outbox import Outbox
 from services.gateway.gateway import Gateway
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
@@ -138,12 +138,12 @@ class ConfigRemovalTest(unittest.TestCase):
 
     def test_downloader_stops_writing_to_a_barrel_removed_from_the_config(self):
         """Pages go to both Barrels; after B leaves the config they only go to A, though B still runs."""
-        publisher = Publisher(lambda: self.resources.every("barrels"), 2, 5, 30)
-        self.assertTrue(publisher.deliver(helpers.PAGE))
+        outbox = Outbox(lambda: self.resources.every("barrels"), 2, 5, 30)
+        self.assertTrue(outbox.deliver(helpers.PAGE))
         self.assertEqual(self.barrels["b"].calls["IndexPages"], 1)
         self.remove_b()
         other = dict(helpers.PAGE, url="http://site.test/other")
-        self.assertTrue(publisher.deliver(other))
+        self.assertTrue(outbox.deliver(other))
         self.assertEqual(self.barrels["b"].calls["IndexPages"], 1)
         self.assertEqual(self.barrels["a"].calls["IndexPages"], 2)
 

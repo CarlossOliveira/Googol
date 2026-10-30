@@ -1,7 +1,7 @@
 """PeerSync: make a barrel's index equal to its peers' (a new barrel, or one back after a failure).
 
 Layer 2 (barrel component). The reliable multicast only writes to the barrels of a Downloader's pool, so a barrel that
-is new, was restored from an old file, or was expelled from the pool (see Publisher) lacks pages the others have.
+is new, was restored from an old file, or was expelled from the pool (see Outbox) lacks pages the others have.
 In a round, for each peer: ask its group fingerprints (Index.fingerprints), and only for the groups that differ list
 the peer's urls, keep the ones missing here and fetch those pages a few at a time (GetPages). Every page goes in with
 Index.add. Each barrel pulls what it lacks from all the others, so they converge. A page's URL is its identity and

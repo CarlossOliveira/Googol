@@ -17,7 +17,7 @@ flowchart LR
         G["Gateway<br/>fila única de URLs + Seen<br/>cache de robots.txt (não descarrega nada)<br/>uma thread por chamada"]
     end
     subgraph DL["Downloaders · src/downloader.py"]
-        W["Workers (threads)<br/>download + parse<br/>Publisher: buffer e threads de entrega"]
+        W["Workers (threads)<br/>download + parse<br/>Outbox: buffer · threads Publisher entregam"]
     end
     subgraph BR["Barrels · src/barrel.py"]
         B["Barrel<br/>índice invertido em ZODB<br/>pendentes → commit"]
@@ -51,7 +51,7 @@ Quatro tipos de processo, cada um com quantas instâncias se quiser: `src/gatewa
 | Componente                     | Função                                                                                                                                                                                                                                                                             |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Gateway**              | Porta de entrada dos clientes. Faz o **balanceamento de carga** das pesquisas: escolhe o Barrel com menos chamadas em curso (empates à vez) e faz failover para outro se falhar. Tem a **fila única de URLs** dos Downloaders (em memória) e o registo dos URLs já aceites, para nenhum ser descarregado duas vezes.                                |
-| **Downloader**           | Um processo com `WORKERS` threads independentes, sem orquestrador. Cada worker pede um URL à Gateway, descarrega e analisa a página (BeautifulSoup), lê o `robots.txt` do site (primeiro a sua própria cache, depois a Gateway; se o site é novo, descarrega o `robots.txt` e publica-o na Gateway, que o guarda para todos os Downloaders), devolve à Gateway os links encontrados e põe a página no buffer do `Publisher`, que a entrega a todos os Barrels, em lotes e com threads próprias: o worker não espera pelos ACKs.            |
+| **Downloader**           | Um processo com `WORKERS` threads independentes, sem orquestrador. Cada worker pede um URL à Gateway, descarrega e analisa a página (BeautifulSoup), lê o `robots.txt` do site (primeiro a sua própria cache, depois a Gateway; se o site é novo, descarrega o `robots.txt` e publica-o na Gateway, que o guarda para todos os Downloaders), devolve à Gateway os links encontrados e põe a página no buffer da `Outbox`, que a entrega a todos os Barrels, em lotes e com threads próprias: o worker não espera pelos ACKs.            |
 | **Index Storage Barrel** | Uma réplica do índice invertido, num processo próprio, guardada num ficheiro ZODB: cada passo entra numa só transação, por isso um crash nunca deixa uma página a meio. Só responde às pesquisas com páginas confirmadas (com commit), ordenadas por ligações recebidas. Sincroniza-se com os outros Barrels (PeerSync) para ficar igual a eles. |
 | **Cliente**              | Menu de texto (`src/client.py`): indexar um URL, pesquisar (10 resultados por página), estatísticas e ligações para um URL. Usa a primeira das suas Gateways que responder e repete o pedido quando nenhuma responde.                                                          |
 
@@ -80,12 +80,12 @@ flowchart LR
 
     subgraph DOWNLOADER["Processo Downloader (N instâncias)"]
         subgraph T_WK["threads Worker × WORKERS<br/>(cada uma com a sua RobotsCheck)"]
-            WK["Worker<br/>pede URL, lê o robots.txt (cache própria),<br/>descarrega, entrega a página ao Publisher"]
+            WK["Worker<br/>pede URL, lê o robots.txt (cache própria),<br/>descarrega, entrega a página à Outbox"]
             WEB["web.py<br/>fetch e parse do HTML<br/>(funções, na thread do Worker)"]
         end
-        PUB["Publisher<br/>buffer de páginas, Backoff partilhado,<br/>expulsão e readmissão de Barrels"]
-        subgraph T_SEND["threads de entrega × SENDERS<br/>(+ 1 thread curta por Barrel em cada passo)"]
-            SEND["Sender<br/>tira um lote do buffer, reliable multicast,<br/>chama os callbacks"]
+        OUT["Outbox<br/>buffer de páginas, Backoff partilhado,<br/>expulsão e readmissão de Barrels"]
+        subgraph T_PUB["threads Publisher × PUBLISHERS<br/>(+ 1 thread curta por Barrel em cada passo)"]
+            PUB["Publisher<br/>tira um lote da Outbox, reliable multicast,<br/>chama os callbacks"]
         end
     end
 
@@ -120,12 +120,12 @@ flowchart LR
     WK -->|"AddUrls: links novos"| GW
 
     %% verde: entrega com ACK de todos
-    WK -->|"submit(página, callback)"| PUB
-    SEND -->|"tira lotes"| PUB
-    SEND -->|"1. IndexPages → ACK de TODOS (em paralelo)"| BR
-    SEND -->|"2. CommitPages"| BR
+    WK -->|"submit(página, callback)"| OUT
+    PUB -->|"tira lotes"| OUT
+    PUB -->|"1. IndexPages → ACK de TODOS (em paralelo)"| BR
+    PUB -->|"2. CommitPages"| BR
     BR -->|"clean_page, add_pending, commit"| IDX
-    SEND -->|"Indexed (callback, tempo de indexação)"| GW
+    PUB -->|"Indexed (callback, tempo de indexação)"| GW
 
     %% laranja: pesquisa
     CL -->|"Search(query, página)"| GW
@@ -162,7 +162,7 @@ flowchart LR
     style T_CL fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
     style T_GW fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
     style T_WK fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
-    style T_SEND fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
+    style T_PUB fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
     style T_RPC fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
     style T_SYNC fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
     style T_HEART fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
@@ -173,12 +173,12 @@ Legenda:
 | Cor | Fluxo | O que acontece |
 | --- | ----- | -------------- |
 | 🔵 Azul | Indexar e descarregar | O cliente pede um URL, a Gateway valida-o e põe-no na fila, o Worker pede-o, o Worker lê o `robots.txt` do site (da cache própria ou da Gateway, `GetRobots`; se o site é novo, é o próprio Worker que o descarrega e o publica na Gateway, `PublishRobots`), o Worker descarrega a página e devolve os links encontrados |
-| 🟢 Verde | Entrega com ACK de todos | O Worker põe a página no buffer do Publisher e continua a descarregar; as threads de entrega (Sender) tiram lotes do buffer e entregam-nos aos Barrels, em lote (`IndexPages` e depois `CommitPages`, todos os Barrels ao mesmo tempo) e avisam a Gateway de que ficou indexada |
+| 🟢 Verde | Entrega com ACK de todos | O Worker põe a página no buffer da Outbox e continua a descarregar; as threads Publisher tiram lotes da Outbox e entregam-nos aos Barrels, em lote (`IndexPages` e depois `CommitPages`, todos os Barrels ao mesmo tempo) e avisam a Gateway de que ficou indexada |
 | 🟠 Laranja | Pesquisa | A Gateway escolhe o Barrel menos ocupado, que consulta o índice e devolve os resultados ordenados por ligações recebidas |
 | 🟣 Roxo | Auto-recuperação (PeerSync) | Cada Barrel compara-se com os outros e puxa as páginas que lhe faltam |
 | 🔴 Vermelho | Heartbeat e estatísticas | Os Barrels avisam a Gateway de que estão vivos; o cliente segue as estatísticas em tempo real |
 | ⚪ Cinzento tracejado | Configuração | Todos leem o `googol.properties`, relido em runtime |
-| ▭ Caixa tracejada | Thread(s) | Uma thread, ou várias do mesmo tipo (`× WORKERS`, `× SENDERS`, uma por chamada gRPC) |
+| ▭ Caixa tracejada | Thread(s) | Uma thread, ou várias do mesmo tipo (`× WORKERS`, `× PUBLISHERS`, uma por chamada gRPC) |
 
 ### Pesquisa
 
@@ -199,7 +199,7 @@ Cada página passa por dois passos, enviados pelo worker a **todos** os Barrels 
 
 Os Barrels são chamados ao mesmo tempo em cada passo (a entrega demora o tempo do mais lento, não a soma) e cada chamada leva até `PUBLISH_BATCH` páginas (e `PUBLISH_BATCH_BYTES`), o que poupa idas à rede e escritas no disco.
 
-Se faltar um ACK (ou um commit), o estado é inconsistente e nada de novo fica pesquisável. A página fica no buffer do `Publisher` (partilhado pelos workers do Downloader) e as suas threads `SENDERS` tentam outra vez, com pausas crescentes (1 s, 2 s, 4 s… até 30 s) que todas respeitam. Entretanto os workers continuam a descarregar para o buffer; quando enche (`BUFFER_SIZE` por worker), deixam de pedir URLs e dormem até uma página sair. Com os Barrels saudáveis o buffer também deixa os workers descarregar enquanto os ACKs chegam. Um lote que falha repete-se inteiro. Os dois passos podem ser repetidos sem efeito (uma página é identificada pelo seu URL), por isso tentar de novo é sempre seguro.
+Se faltar um ACK (ou um commit), o estado é inconsistente e nada de novo fica pesquisável. A página fica no buffer da `Outbox` (partilhado pelos workers do Downloader) e as suas threads `PUBLISHERS` tentam outra vez, com pausas crescentes (1 s, 2 s, 4 s… até 30 s) que todas respeitam. Entretanto os workers continuam a descarregar para o buffer; quando enche (`BUFFER_SIZE` por worker), deixam de pedir URLs e dormem até uma página sair. Com os Barrels saudáveis o buffer também deixa os workers descarregar enquanto os ACKs chegam. Um lote que falha repete-se inteiro. Os dois passos podem ser repetidos sem efeito (uma página é identificada pelo seu URL), por isso tentar de novo é sempre seguro.
 
 **Um Barrel em baixo pára a indexação dos Downloaders** (as pesquisas continuam, sobre o que já tem commit), mas só durante algum tempo: ao fim de `MAX_RETRIES` falhas seguidas (no máximo uma contada por `ROUND_GAP`, para os workers que falham juntos contarem como uma) o Downloader **expulsa** o Barrel e a indexação continua com os restantes. A cada `PROBE_INTERVAL` segundos pergunta-lhe o tamanho (`Size`) e, quando responde, o Barrel volta a receber páginas. Também se pode tirar o endereço de `BARRELS` à mão, com o sistema a correr. As páginas que o Barrel perdeu entretanto chegam-lhe pelo PeerSync.
 
@@ -271,8 +271,8 @@ BARRELS=localhost:9101,localhost:9102,localhost:9105
 | `LOG_MAX_BYTES`       | Bytes de um ficheiro de logs antes de ser rodado                                                                                             | `10000000` |
 | `LOG_BACKUPS`         | Ficheiros de logs rodados que se guardam ao lado do atual                                                                                    | `3`    |
 | `WORKERS`             | Threads worker por processo Downloader                                                                                                       | `8`    |
-| `BUFFER_SIZE`         | Páginas por worker que o Downloader guarda no buffer do `Publisher` (partilhado: `BUFFER_SIZE` × `WORKERS`) à espera de entrega; cheio, os workers deixam de pedir URLs | `20`   |
-| `SENDERS`             | Threads por Downloader que entregam as páginas do buffer aos Barrels (a espera pelos ACKs não pára o crawl)                              | `4`    |
+| `BUFFER_SIZE`         | Páginas por worker que o Downloader guarda no buffer da `Outbox` (partilhado: `BUFFER_SIZE` × `WORKERS`) à espera de entrega; cheio, os workers deixam de pedir URLs | `20`   |
+| `PUBLISHERS`          | Threads Publisher por Downloader que entregam as páginas da Outbox aos Barrels (a espera pelos ACKs não pára o crawl)                              | `4`    |
 | `GATEWAY_MAX_THREADS` | Máximo de chamadas que uma Gateway atende ao mesmo tempo (uma thread cada); acima disso recusa e o cliente/worker passa à Gateway seguinte | `200`  |
 | `MAX_QUEUE`           | Máximo de URLs à espera na fila de uma Gateway (limite rígido de memória); cheia, os links encontrados são descartados e o `IndexUrl` responde `RESOURCE_EXHAUSTED` | `100000` |
 | `NEXT_URL_WAIT`       | Segundos que a Gateway segura um pedido de URL com a fila vazia                                                                              | `10`   |
@@ -457,7 +457,7 @@ backend/
     │   │   └── components/                # camada 2: BarrelInfo (carga e tempos de cada Barrel), Seen, Robots (regras do `robots.txt` publicadas pelos Downloaders)
     │   ├── downloader/
     │   │   ├── worker.py                  # camada 3: Worker (uma thread)
-    │   │   └── components/                # camada 2: Publisher (buffer de páginas, threads de entrega, reliable multicast, expulsão e readmissão de Barrels), RobotsCheck (pergunta à Gateway e publica o `robots.txt`), web (fetch/parse)
+    │   │   └── components/                # camada 2: Outbox (buffer de páginas, threads Publisher que o esvaziam, reliable multicast, expulsão e readmissão de Barrels), RobotsCheck (pergunta à Gateway e publica o `robots.txt`), web (fetch/parse)
     │   ├── barrel/
     │   │   ├── barrel.py                  # camada 3: Barrel (gRPC)
     │   │   └── components/                # camada 2: Index (ZODB), PeerSync (sincronização entre Barrels), clean_page
@@ -490,7 +490,7 @@ flowchart TB
     subgraph L2["CAMADA 2 · peças de negócio (components/)"]
         BarrelInfo["BarrelInfo"]
         Seen["Seen"]
-        Publisher["Publisher"]
+        Outbox["Outbox"]
         Web["web.py<br/>fetch · parse"]
         Robots["Robots"]
         RobotsCheck["RobotsCheck"]
@@ -523,7 +523,7 @@ flowchart TB
     gatewaypy --> Gateway
     gatewaypy --> Config
     downloaderpy --> Worker
-    downloaderpy --> Publisher
+    downloaderpy --> Outbox
     downloaderpy --> Config
     barrelpy --> Barrel
     barrelpy --> Config
@@ -543,11 +543,11 @@ flowchart TB
     Worker --> Stubs
     Worker --> Web
     Worker --> RobotsCheck
-    Worker --> Publisher
+    Worker --> Outbox
     RobotsCheck --> Web
-    Publisher --> Stubs
-    Publisher --> Backoff
-    Publisher --> Loop
+    Outbox --> Stubs
+    Outbox --> Backoff
+    Outbox --> Loop
     Gateway --> Robots
     Web --> BS4
 
@@ -572,7 +572,7 @@ flowchart TB
     Barrel --> Resources
     Periodic -->|herda| Loop
     Stubs -. "classe do stub" .-> GrpcStubs
-    Publisher -. "barrels(): lista atual" .-> Config
+    Outbox -. "barrels(): lista atual" .-> Config
     Worker -. "gateways(): lista atual" .-> Config
 
     classDef l3 fill:#fde2e4,stroke:#c0392b,color:#222
@@ -580,7 +580,7 @@ flowchart TB
     classDef l1 fill:#d4edda,stroke:#2e7d32,color:#222
     classDef ext fill:#e8e8e8,stroke:#777,color:#222
     class Gateway,Worker,Barrel,Client l3
-    class BarrelInfo,Seen,Publisher,Web,Robots,RobotsCheck,Index,PeerSync,CleanPage,GatewayClient l2
+    class BarrelInfo,Seen,Outbox,Web,Robots,RobotsCheck,Index,PeerSync,CleanPage,GatewayClient l2
     class Config,Resources,Stubs,Words,Registry,Pulse,Periodic,ThreadPerTask,Loop,Backoff,Hash64 l1
     class GrpcStubs,BS4,ZODB ext
 ```
@@ -592,7 +592,7 @@ Os atalhos deliberados estão assinalados no código com comentários `ponytail:
 - **Um Barrel em baixo pára a indexação dos Downloaders** até ser expulso por eles, ao fim de `MAX_RETRIES` falhas (escolha deliberada: consistência antes de disponibilidade durante esse tempo; depois, consistência eventual com o PeerSync). As pesquisas continuam. Um Barrel atrasado só converge na ronda seguinte (até `SYNC_INTERVAL` s), e até lá uma pesquisa nele devolve menos resultados.
 - A fila de URLs tem um limite (`MAX_QUEUE`): com ela cheia perdem-se links, por isso o crawl pode ficar incompleto. Os URLs já aceites não têm limite.
 - A fila de URLs e os URLs já aceites vivem só na memória da Gateway: perdem-se se ela reiniciar. Com várias Gateways, cada uma tem a sua fila.
-- Os URLs que um worker está a processar, e as páginas no buffer do `Publisher` ainda não entregues, perdem-se se o processo Downloader morrer (já saíram da fila e já estão marcados como aceites).
+- Os URLs que um worker está a processar, e as páginas no buffer da `Outbox` ainda não entregues, perdem-se se o processo Downloader morrer (já saíram da fila e já estão marcados como aceites).
 - Num Barrel, as escritas (`IndexPages`, `CommitPages`, PeerSync) correm uma de cada vez, mas as leituras (pesquisas, `Size`, PeerSync) têm ligações ZODB próprias e não esperam por elas. Uma pesquisa continua a ordenar todas as páginas encontradas (só devolve a página pedida), e `Size` e a contagem de ligações recebidas percorrem as árvores (O(n)).
 - Uma Gateway pode mandar uma pesquisa a um Barrel que ainda não convergiu (entre duas rondas do PeerSync). Só um Barrel que nunca completou a primeira ronda é poupado, porque ainda não envia heartbeats.
 - O PeerSync tem um custo de O(256) impressões por vizinho em cada ronda, e uma lista de URLs por grupo diferente; para um índice muito grande, uma caixa de saída por Barrel vizinho encurtaria o atraso.

@@ -8,7 +8,7 @@ from google.protobuf import empty_pb2
 
 
 import helpers
-from services.downloader.components.publisher import Publisher
+from services.downloader.components.outbox import Outbox
 from services.gateway.gateway import Gateway
 from stubs.proto import googol_pb2
 
@@ -47,9 +47,9 @@ class FailoverTest(unittest.TestCase):
         self.barrel_a, self.server_a, self.a = self.start("a")
         self.barrel_b, self.server_b, self.b = self.start("b")
         self.pool = [self.a, self.b]
-        self.publisher = Publisher(self.current_pool, 3, 1000, 30)  # never expels: these tests are about the pool
+        self.outbox = Outbox(self.current_pool, 3, 1000, 30)  # never expels: these tests are about the pool
         for number, links in ((1, [2]), (2, []), (3, [2])):
-            self.assertTrue(self.publisher.deliver(page(number, links)))
+            self.assertTrue(self.outbox.deliver(page(number, links)))
         self.gateway = Gateway(self.current_pool, 60, 3, 0.05)
 
     def start(self, name):
@@ -124,7 +124,7 @@ class FailoverTest(unittest.TestCase):
         """After the dead Barrel leaves the Downloader's pool, new pages are searchable through the Gateway."""
         self.server_b.stop(0).wait()
         self.pool = [self.a]
-        self.assertTrue(self.publisher.deliver(page(4, [])))
+        self.assertTrue(self.outbox.deliver(page(4, [])))
         self.pool = [self.a, self.b]  # the Gateway still has both assigned
         for _ in range(10):
             self.assertIn("http://site.test/4", self.search("coimbra"))

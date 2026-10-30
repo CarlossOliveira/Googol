@@ -1,4 +1,4 @@
-"""Tests of the reliable multicast over real gRPC: Downloader's Publisher and two real Barrels (replicas)."""
+"""Tests of the reliable multicast over real gRPC: Downloader's Outbox and two real Barrels (replicas)."""
 
 import tempfile
 import unittest
@@ -9,7 +9,7 @@ from google.protobuf import empty_pb2
 
 import helpers
 from services.common.rpc.stubs import Stubs
-from services.downloader.components.publisher import Publisher
+from services.downloader.components.outbox import Outbox
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
 PAGE = {
@@ -25,14 +25,14 @@ class ReliableMulticastTest(unittest.TestCase):
     """Barrels end up with identical information, and a page is searchable only when all of them have it."""
 
     def setUp(self):
-        """Start two Barrels and a Publisher whose pool is both."""
+        """Start two Barrels and a Outbox whose pool is both."""
         self.directory = tempfile.TemporaryDirectory()
         self.started = []
         self.stubs = Stubs(googol_pb2_grpc.BarrelStub)
         self.barrel_a, self.server_a, self.a = self.start("a")
         self.barrel_b, self.server_b, self.b = self.start("b")
         self.pool = [self.a, self.b]
-        self.publisher = Publisher(self.current_pool, 3, 1000, 30)  # never expels: these tests are about the pool
+        self.outbox = Outbox(self.current_pool, 3, 1000, 30)  # never expels: these tests are about the pool
 
     def start(self, name):
         """Start a Barrel and remember it for tearDown.
@@ -88,7 +88,7 @@ class ReliableMulticastTest(unittest.TestCase):
 
     def test_replicas_hold_the_same_information(self):
         """After a delivery both Barrels answer the same search, with the same results and inlinks."""
-        self.assertTrue(self.publisher.deliver(PAGE))
+        self.assertTrue(self.outbox.deliver(PAGE))
         self.assertEqual((self.size(self.a), self.size(self.b)), (1, 1))
         self.assertEqual(self.search(self.a, ["coimbra"]), self.search(self.b, ["coimbra"]))
         self.assertEqual(self.search(self.a, ["coimbra"])[0].url, PAGE["url"])
@@ -132,7 +132,7 @@ class ReliableMulticastTest(unittest.TestCase):
     def test_search_returns_the_slice_asked_for(self):
         """Search with offset and limit returns only that part of the ranking."""
         pages = [dict(PAGE, url="http://site.test/%d" % number) for number in range(5)]
-        self.assertTrue(self.publisher.deliver_many(pages))
+        self.assertTrue(self.outbox.deliver_many(pages))
         stub = self.stubs.get(self.a)
         everything = [r.url for r in stub.Search(googol_pb2.BarrelSearchRequest(terms=["coimbra"]), timeout=3).results]
         self.assertEqual(len(everything), 5)
@@ -142,34 +142,34 @@ class ReliableMulticastTest(unittest.TestCase):
     def test_barrel_down_means_the_page_is_searchable_nowhere(self):
         """If a replica does not answer, the page is not searchable on the other one either (consistency)."""
         self.server_b.stop(0).wait()
-        self.assertFalse(self.publisher.deliver(PAGE))
+        self.assertFalse(self.outbox.deliver(PAGE))
         self.assertEqual(self.size(self.a), 0)
         self.assertEqual(self.search(self.a, ["coimbra"]), [])
 
     def test_removing_the_dead_barrel_from_the_pool_lets_indexing_go_on(self):
         """The same page is delivered again to the smaller pool and becomes searchable there."""
         self.server_b.stop(0).wait()
-        self.assertFalse(self.publisher.deliver(PAGE))
+        self.assertFalse(self.outbox.deliver(PAGE))
         self.pool = [self.a]
-        self.assertTrue(self.publisher.deliver(PAGE))
+        self.assertTrue(self.outbox.deliver(PAGE))
         self.assertEqual(self.search(self.a, ["coimbra"])[0].url, PAGE["url"])
 
     def test_delivering_twice_changes_nothing(self):
         """At-least-once delivery: a repeated page is acked and ignored."""
-        self.assertTrue(self.publisher.deliver(PAGE))
-        self.assertTrue(self.publisher.deliver(PAGE))
+        self.assertTrue(self.outbox.deliver(PAGE))
+        self.assertTrue(self.outbox.deliver(PAGE))
         self.assertEqual((self.size(self.a), self.size(self.b)), (1, 1))
         self.assertEqual(len(self.search(self.a, ["coimbra"])), 1)
 
     def test_empty_pool(self):
         """With zero Barrels nothing is delivered."""
         self.pool = []
-        self.assertFalse(self.publisher.deliver(PAGE))
+        self.assertFalse(self.outbox.deliver(PAGE))
 
     def test_barrel_does_not_trust_what_it_receives(self):
         """Control characters in the title are removed and unsafe links are dropped, whoever sent the page."""
         page = dict(PAGE, title="Hello\x1b[31m red", links=["javascript:alert(1)", "http://site.test/ok"])
-        self.assertTrue(self.publisher.deliver(page))
+        self.assertTrue(self.outbox.deliver(page))
         self.assertNotIn("\x1b", self.search(self.a, ["coimbra"])[0].title)
         stub = self.stubs.get(self.a)
         unsafe = stub.Inlinks(googol_pb2.UrlRequest(url="http://site.test/ok"), timeout=3)
@@ -178,7 +178,7 @@ class ReliableMulticastTest(unittest.TestCase):
     def test_unsafe_page_url_is_acked_and_dropped(self):
         """A page with an unsafe URL is acked (an error would make the worker retry forever) but never stored."""
         bad = dict(PAGE, url="javascript:alert(1)")
-        self.assertTrue(self.publisher.deliver(bad))
+        self.assertTrue(self.outbox.deliver(bad))
         self.assertEqual(self.size(self.a), 0)
 
 

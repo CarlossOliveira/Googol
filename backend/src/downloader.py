@@ -5,7 +5,7 @@ host:port is where this Downloader is on the network: it does not listen there, 
 log file and its log lines). It takes URLs from every Gateway and writes to every Barrel in the config.
 Start as many Downloaders (on as many machines) as wanted: they share the Gateways' queue and robots.txt cache.
 
-The workers share one Publisher: it holds the buffer of crawled pages and SENDERS threads that deliver them to the
+The workers share one Outbox: it holds the buffer of crawled pages and PUBLISHERS threads that deliver them to the
 Barrels, so the wait for the ACKs does not stop the crawl.
 """
 
@@ -16,7 +16,7 @@ from pathlib import Path
 from services.common.config.config import Config
 from services.common.config.resources import Resources
 from services.common.log.start_logging import start_logging
-from services.downloader.components.publisher import Publisher
+from services.downloader.components.outbox import Outbox
 from services.downloader.worker import Worker
 
 #: The configuration, re-read when googol.properties changes.
@@ -56,19 +56,19 @@ if __name__ == "__main__":
         int(config.get("LOG_BACKUPS")),
     )
     worker_count = int(config.get("WORKERS"))
-    publisher = Publisher(
+    outbox = Outbox(
         barrels,
         float(config.get("BARREL_TIMEOUT")),
         int(config.get("MAX_RETRIES")),
         float(config.get("PROBE_INTERVAL")),
         float(config.get("ROUND_GAP")),
         int(config.get("BUFFER_SIZE")) * worker_count,
-        int(config.get("SENDERS")),
+        int(config.get("PUBLISHERS")),
         float(config.get("BARREL_WAIT_MAX")),
         int(config.get("PUBLISH_BATCH")),
         int(config.get("PUBLISH_BATCH_BYTES")),
     )
-    publisher.start()
+    outbox.start()
     retry_pauses = []
     for pause in config.get_list("FETCH_RETRY_PAUSES"):
         retry_pauses.append(float(pause))
@@ -80,7 +80,7 @@ if __name__ == "__main__":
         worker = Worker(
             "worker-%d" % i,
             gateways,
-            publisher,
+            outbox,
             float(config.get("FETCH_TIMEOUT")),
             float(config.get("BARREL_TIMEOUT")),
             float(config.get("NEXT_URL_WAIT")),
@@ -110,7 +110,7 @@ if __name__ == "__main__":
         wait += float(config.get("BARREL_TIMEOUT")) + 2 * float(config.get("FETCH_TIMEOUT"))
         for worker in workers:
             worker.join(timeout=wait)
-        # no worker submits any more: the senders deliver what is buffered once more and end
-        publisher.stop()
-        publisher.join(timeout=2 * float(config.get("BARREL_TIMEOUT")))
+        # no worker submits any more: the publishers deliver what is buffered once more and end
+        outbox.stop()
+        outbox.join(timeout=2 * float(config.get("BARREL_TIMEOUT")))
         log.info("stopped")

@@ -12,7 +12,7 @@ flowchart LR
         G["Gateway<br/>fila única de URLs + Seen<br/>cache de robots.txt<br/>uma thread por chamada"]
     end
     subgraph DL["Downloaders (src/downloader.py)"]
-        W["Workers + Publisher<br/>buffer de páginas e entrega"]
+        W["Workers + Outbox<br/>buffer de páginas e entrega"]
     end
     subgraph BR["Barrels (src/barrel.py)"]
         B["Barrel<br/>índice em ZODB"]

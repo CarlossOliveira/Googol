@@ -11,7 +11,7 @@ import grpc
 import helpers
 from services.barrel.barrel import Barrel
 from services.common.config.config import Config
-from services.downloader.components.publisher import Publisher
+from services.downloader.components.outbox import Outbox
 from stubs.proto import googol_pb2_grpc
 
 
@@ -34,7 +34,7 @@ def page(number):
 
 
 class RecoveryTest(unittest.TestCase):
-    """Two real Barrels A and B, and a Publisher whose pool is both."""
+    """Two real Barrels A and B, and a Outbox whose pool is both."""
 
     def setUp(self):
         """Reserve a port for each Barrel, write the config that lists both, and start them."""
@@ -116,19 +116,19 @@ class RecoveryTest(unittest.TestCase):
     def test_barrel_dies_is_expelled_comes_back_and_catches_up(self):
         """Indexing goes on without B, B returns to the pool when it answers, and ends with every page."""
         # round_gap 0: every failure counts, the test delivers back to back
-        publisher = Publisher(lambda: [self.addresses["a"], self.addresses["b"]], 1, 2, 0, 0)
-        self.assertTrue(publisher.deliver(page(1)))
+        outbox = Outbox(lambda: [self.addresses["a"], self.addresses["b"]], 1, 2, 0, 0)
+        self.assertTrue(outbox.deliver(page(1)))
         self.kill("b")
-        self.assertFalse(publisher.deliver(page(2)))  # B does not answer: failure 1 of 2
-        self.assertFalse(publisher.deliver(page(2)))  # failure 2: B is expelled
-        self.assertIn(self.addresses["b"], publisher.expelled)
-        self.assertTrue(publisher.deliver(page(2)))  # indexing goes on with A alone
-        self.assertTrue(publisher.deliver(page(3)))
+        self.assertFalse(outbox.deliver(page(2)))  # B does not answer: failure 1 of 2
+        self.assertFalse(outbox.deliver(page(2)))  # failure 2: B is expelled
+        self.assertIn(self.addresses["b"], outbox.expelled)
+        self.assertTrue(outbox.deliver(page(2)))  # indexing goes on with A alone
+        self.assertTrue(outbox.deliver(page(3)))
         self.assertEqual(self.barrels["a"].index.size(), 3)
 
         self.restart("b")  # back, with only the page it had
         self.assertTrue(
-            self.wait_until(lambda: publisher.deliver(page(4)) and not publisher.expelled),
+            self.wait_until(lambda: outbox.deliver(page(4)) and not outbox.expelled),
             "B was not readmitted to the pool",
         )
         self.assertTrue(

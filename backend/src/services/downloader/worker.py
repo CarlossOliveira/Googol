@@ -1,4 +1,4 @@
-"""Worker: one Downloader thread that takes URLs from a Gateway, crawls them and hands the pages to the Publisher.
+"""Worker: one Downloader thread that takes URLs from a Gateway, crawls them and hands the pages to the Outbox.
 
 Layer 3 (wiring). There is no orchestrator: src/downloader.py starts WORKERS of these, each on its own. A worker:
 
@@ -6,12 +6,12 @@ Layer 3 (wiring). There is no orchestrator: src/downloader.py starts WORKERS of 
 2. checks the site's robots.txt (RobotsCheck: its own cache, then the Gateway's GetRobots, and when the site is new it
    downloads the robots.txt and publishes it with PublishRobots), and skips the URL if not allowed;
 3. downloads and parses it (web), and sends the links it found back to that Gateway (AddUrls);
-4. submits the page to the Publisher and goes on to the next URL. The Publisher's buffer and sender threads deliver it
+4. submits the page to the Outbox and goes on to the next URL. The Outbox's buffer and publisher threads deliver it
    with the reliable multicast: a page leaves the buffer only once EVERY barrel of the pool acked and committed it;
    then the Gateway it came from is told (Indexed, a callback the worker gave with the page), for the indexing time
    in its stats.
 
-When the barrels do not answer the Publisher keeps the pages and retries after growing pauses; once its buffer is
+When the barrels do not answer the Outbox keeps the pages and retries after growing pauses; once its buffer is
 full the worker stops taking URLs and sleeps until a page leaves it. A worker never dies on a URL: any exception is
 logged and the loop goes on. Only stop() (Ctrl+C in src/downloader.py) ends it.
 """
@@ -49,14 +49,14 @@ class Worker(Loop):
     Attributes:
         gateways (Callable[[], list[str]]): The Gateways this Downloader uses right now.
         gateway_stubs (Stubs): One GatewayStub per Gateway.
-        publisher (Publisher): The page buffer and reliable multicast, shared by every worker of the Downloader.
+        outbox (Outbox): The page buffer and reliable multicast, shared by every worker of the Downloader.
         fetch_timeout (float): Seconds a web server may take before the link counts as dead.
         rpc_timeout (float): Seconds for a Gateway call, on top of NextUrl's own wait.
         robots (RobotsCheck): The worker's robots.txt rules; asks the Gateway about a site it does not know and publishes
             the robots.txt of a site nobody has.
         next_url_wait (float): Seconds the Gateway holds NextUrl while its queue is empty.
         gateway_retry (float): Seconds to wait after a Gateway did not answer (or after an unexpected error), before
-            going on; also the longest sleep while the Publisher's buffer is full.
+            going on; also the longest sleep while the Outbox's buffer is full.
         max_words (int): Most words of a page that are kept.
         retry_pauses (tuple[float, ...]): Pauses between the tries of one download.
         retry_codes (tuple[int, ...]): HTTP error codes that are tried again.
@@ -72,7 +72,7 @@ class Worker(Loop):
         self,
         name,
         gateways,
-        publisher,
+        outbox,
         fetch_timeout,
         rpc_timeout,
         next_url_wait,
@@ -91,7 +91,7 @@ class Worker(Loop):
         Args:
             name (str): Thread name, shown in logs.
             gateways (Callable[[], list[str]]): The Gateways this Downloader uses right now (host:port).
-            publisher (Publisher): The page buffer and reliable multicast to the pool.
+            outbox (Outbox): The page buffer and reliable multicast to the pool.
             fetch_timeout (float): Seconds a web server may take to answer.
             rpc_timeout (float): Seconds for a Gateway call.
             next_url_wait (float): Seconds the Gateway holds NextUrl while its queue is empty.
@@ -109,7 +109,7 @@ class Worker(Loop):
         super().__init__(name, self.step)
         self.gateways = gateways
         self.gateway_stubs = Stubs(googol_pb2_grpc.GatewayStub)
-        self.publisher = publisher
+        self.outbox = outbox
         self.fetch_timeout = fetch_timeout
         self.rpc_timeout = rpc_timeout
         self.next_url_wait = next_url_wait
@@ -130,7 +130,7 @@ class Worker(Loop):
         self.stopping.set()
 
     def step(self):
-        """One round: crawl one URL, or sleep until there is room in the Publisher's buffer if it is full.
+        """One round: crawl one URL, or sleep until there is room in the Outbox's buffer if it is full.
 
         Returns:
             bool: False once stop() was called (the thread ends), otherwise True.
@@ -138,8 +138,8 @@ class Worker(Loop):
         if self.stopping.is_set():
             return False
         try:
-            if self.publisher.is_full():
-                self.publisher.wait_for_room(self.gateway_retry)  # wakes when a page leaves the buffer
+            if self.outbox.is_full():
+                self.outbox.wait_for_room(self.gateway_retry)  # wakes when a page leaves the buffer
             else:
                 self._crawl_one()
         except Exception:  # a bug must not kill the worker; the pause keeps it from spinning
@@ -150,7 +150,7 @@ class Worker(Loop):
     def _report_indexed(self, address, url):
         """Tell the Gateway a URL came from that its page is searchable now (for its indexing time).
 
-        The Publisher calls it from a sender thread, once every barrel committed the page.
+        The Outbox calls it from a publisher thread, once every barrel committed the page.
 
         Args:
             address (str): host:port of that Gateway.
@@ -162,7 +162,7 @@ class Worker(Loop):
             log.warning("could not report indexed", extra={"url": url, "error": repr(e)})
 
     def _crawl_one(self):
-        """Take one URL from the next Gateway, crawl it, send its links back and submit the page to the Publisher.
+        """Take one URL from the next Gateway, crawl it, send its links back and submit the page to the Outbox.
 
         A Gateway that does not answer costs ``gateway_retry`` seconds and the next one is asked next time; a dead
         link, a URL robots.txt forbids or bad HTML is skipped.
@@ -206,4 +206,4 @@ class Worker(Loop):
         except Exception as e:
             # ponytail: the links of this page are lost if its Gateway fails right now; retry AddUrls if that matters
             log.warning("links lost", extra={"url": url, "error": repr(e)})
-        self.publisher.submit(page, functools.partial(self._report_indexed, address, url))
+        self.outbox.submit(page, functools.partial(self._report_indexed, address, url))
