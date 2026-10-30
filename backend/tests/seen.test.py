@@ -45,6 +45,17 @@ class SeenTest(unittest.TestCase):
         self.assertEqual(answers.count(True), 1)
         self.assertEqual(len(answers), 16)
 
+    def test_add_many_keeps_only_the_new_ones_once_in_order(self):
+        """add_many answers the URLs that were new, in order and without repeats, and remembers them."""
+        seen = Seen()
+        seen.add("http://site.test/known")
+        fresh = seen.add_many(
+            ["http://site.test/b", "http://site.test/known", "http://site.test/a", "http://site.test/b"]
+        )
+        self.assertEqual(fresh, ["http://site.test/b", "http://site.test/a"])
+        self.assertFalse(seen.add("http://site.test/a"))
+        self.assertEqual(seen.add_many(["http://site.test/a"]), [])
+
 
 if __name__ == "__main__":
     unittest.main()

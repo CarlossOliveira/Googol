@@ -181,10 +181,11 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
             context (grpc.ServicerContext): The call.
 
         Returns:
-            googol_pb2.SearchResponse: Every page found, most inbound links first.
+            googol_pb2.SearchResponse: The pages found, most inbound links first: from ``request.offset``, at most
+            ``request.limit`` of them (all of them if the limit is 0).
         """
         results = []
-        for r in self.index.search(list(request.terms)):
+        for r in self.index.search(list(request.terms), max(request.offset, 0), max(request.limit, 0)):
             results.append(googol_pb2.Result(**r))
         return googol_pb2.SearchResponse(results=results)
 
@@ -251,6 +252,52 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
             return empty_pb2.Empty()  # its IndexPage was dropped too
         if not self.index.commit(request.url):
             context.abort(grpc.StatusCode.NOT_FOUND, "page not received: send IndexPage again")
+        return empty_pb2.Empty()
+
+    def IndexPages(self, request, context):
+        """Store several pages as pending in one transaction (step 1 for a batch); answering is the ACK of all.
+
+        Same rules as IndexPage for each page: one already pending or committed is acked again, one with an invalid
+        URL is acked and dropped, and title, snippet and links are cleaned.
+
+        Args:
+            request (googol_pb2.PageList): The pages.
+            context (grpc.ServicerContext): The call.
+
+        Returns:
+            google.protobuf.empty_pb2.Empty: The ACK.
+        """
+        pages = []
+        for received in request.pages:
+            page = clean_page(received, self.max_text, self.max_url_length)
+            if page is not None:
+                pages.append(page)
+        self.index.add_pending_many(pages)
+        return empty_pb2.Empty()
+
+    def CommitPages(self, request, context):
+        """Make several pending pages searchable in one transaction (step 2 for a batch).
+
+        All or nothing: if this barrel never got one of the pages nothing is committed. A URL that is not safe is
+        skipped (its IndexPage was dropped too).
+
+        Args:
+            request (googol_pb2.UrlList): The pages' URLs.
+            context (grpc.ServicerContext): The call, aborted if a page never arrived.
+
+        Returns:
+            google.protobuf.empty_pb2.Empty: Nothing.
+
+        Raises:
+            grpc.RpcError: Through context.abort: NOT_FOUND if this barrel never got one of the pages (the worker
+                sends IndexPages again).
+        """
+        urls = []
+        for url in request.urls:
+            if is_safe_url(url, self.max_url_length):
+                urls.append(url)
+        if not self.index.commit_many(urls):
+            context.abort(grpc.StatusCode.NOT_FOUND, "page not received: send IndexPages again")
         return empty_pb2.Empty()
 
     # --- used by the other Barrels (PeerSync) ---

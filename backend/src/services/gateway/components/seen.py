@@ -34,6 +34,23 @@ class Seen:
             self.urls.add(url)
             return True
 
+    def add_many(self, urls):
+        """Remember several URLs at once, taking the lock once; the ones already there are skipped.
+
+        Args:
+            urls (Iterable[str]): The URLs, already normalised (no fragment).
+
+        Returns:
+            list[str]: The ones that were new (and are now remembered), in order, each once.
+        """
+        fresh = []
+        with self.lock:
+            for url in urls:
+                if url not in self.urls:
+                    self.urls.add(url)
+                    fresh.append(url)
+        return fresh
+
     def remove(self, url):
         """Forget a URL, so a later add accepts it again (it was not queued after all).
 

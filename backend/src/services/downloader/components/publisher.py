@@ -1,7 +1,8 @@
-"""Publisher: the reliable multicast of a crawled page to every barrel of the Downloader's pool.
+"""Publisher: the reliable multicast of crawled pages to every barrel of the Downloader's pool.
 
-Layer 2 (downloader component). Two steps: IndexPage to every barrel (stored as pending, the answer is the ACK), then,
-only when EVERY barrel acked, Commit to every barrel (the page becomes searchable). Both steps ignore a page a barrel
+Layer 2 (downloader component). Two steps: IndexPages to every barrel (stored as pending, the answer is the ACK), then,
+only when EVERY barrel acked, CommitPages to every barrel (the pages become searchable). The barrels of a step are
+called at the same time, so a step takes as long as the slowest one, not the sum. Both steps ignore a page a barrel
 already has, so a failed delivery can always be tried again from the start.
 
 A barrel that keeps failing is expelled from the pool after ``max_retries`` failures in a row, so that indexing goes
@@ -9,16 +10,16 @@ on without it. Every ``probe_interval`` seconds the expelled barrel is asked its
 it is back in the pool. The pages it missed meanwhile reach it through PeerSync (see Barrel), not from here.
 
 The Publisher also owns the Downloader's page buffer. A worker hands it a crawled page with ``submit`` and goes back to
-crawling; ``senders`` threads deliver the buffered pages, so the wait for the ACKs never stops the crawl. A page that
-cannot be delivered (a barrel does not ack) stays in the buffer and is tried again after a pause (Backoff: 1 s, 2 s,
-4 s ... ``barrel_wait_max``) that all the senders respect. When the buffer is full the workers stop taking URLs
-(``is_full``, ``wait_for_room``).
+crawling; ``senders`` threads deliver the buffered pages, up to ``batch_size`` (and ``batch_bytes``) of them in one call
+to each barrel, so the wait for the ACKs never stops the crawl. Pages that cannot be delivered (a barrel does not ack)
+stay in the buffer and are tried again after a pause (Backoff: 1 s, 2 s, 4 s ... ``barrel_wait_max``) that all the
+senders respect. When the buffer is full the workers stop taking URLs (``is_full``, ``wait_for_room``).
 """
 
 import logging
-import queue
 import threading
 import time
+from collections import deque
 
 from google.protobuf import empty_pb2
 
@@ -40,6 +41,11 @@ BUFFER_SIZE = 20
 SENDERS = 2
 #: Seconds: longest pause between delivery tries, when the caller does not say (``BARREL_WAIT_MAX``).
 BARREL_WAIT_MAX = 30
+#: Most pages sent to the barrels in one call, when the caller does not say (``PUBLISH_BATCH``).
+BATCH_SIZE = 10
+#: Most bytes of pages (roughly) sent in one call, when the caller does not say (``PUBLISH_BATCH_BYTES``): a call over
+#: gRPC's 4 MB fails. A page bigger than this goes alone.
+BATCH_BYTES = 2_000_000
 
 
 class Publisher:
@@ -54,17 +60,22 @@ class Publisher:
         probe_interval (float): Seconds between the probes of an expelled barrel.
         round_gap (float): Seconds: failures of one barrel closer together than this count as one.
         stubs (Stubs): One BarrelStub per barrel.
-        lock (threading.Lock): Guards failures, last_failure and expelled. Never held while calling a barrel.
+        lock (threading.Lock): Guards failures, last_failure, expelled, the buffer and the backoff. Never held while
+            calling a barrel.
         failures (dict[str, int]): Failures counted in a row, per barrel; a barrel that commits a page starts again.
         last_failure (dict[str, float]): time.monotonic() of the last failure counted, per barrel.
         expelled (dict[str, float]): For each expelled barrel, time.monotonic() from which it may be probed again.
         buffer_size (int): Pages the buffer holds before the workers stop taking URLs. A soft limit: workers that
             checked just before it filled may each add one more.
         senders (int): Threads that deliver the buffered pages.
-        pending (queue.Queue): The pages waiting for a sender, each a ``(page, on_delivered)`` tuple, oldest first;
-            ``None`` tells a sender to end.
+        batch_size (int): Most pages sent to the barrels in one call.
+        batch_bytes (int): Most bytes of pages (roughly) sent in one call.
+        waiting (collections.deque): The pages waiting for a sender, each a ``(page, on_delivered, size)`` tuple, oldest
+            first.
         buffered (int): Pages in the buffer: waiting, or in a sender's hands until delivered.
-        space (threading.Condition): On ``lock``; notified each time a page leaves the buffer.
+        work (threading.Condition): On ``lock``; notified when a page is submitted or stop() is called (the senders
+            sleep on it while the buffer is empty).
+        space (threading.Condition): On ``lock``; notified each time pages leave the buffer.
         backoff (Backoff): The pause of the deliveries after a failure, guarded by ``lock``.
         stopping (threading.Event): Set by stop(); the senders deliver what is left once and end.
         threads (list[Loop]): The sender threads started.
@@ -80,6 +91,8 @@ class Publisher:
         buffer_size=BUFFER_SIZE,
         senders=SENDERS,
         barrel_wait_max=BARREL_WAIT_MAX,
+        batch_size=BATCH_SIZE,
+        batch_bytes=BATCH_BYTES,
     ):
         """Deliver to the barrels addresses() gives at each delivery, none of them expelled; senders start with start().
 
@@ -92,6 +105,8 @@ class Publisher:
             buffer_size (int): Pages the buffer holds before the workers stop taking URLs.
             senders (int): Threads that deliver the buffered pages.
             barrel_wait_max (float): Seconds: longest pause between delivery tries while some barrel does not answer.
+            batch_size (int): Most pages sent to the barrels in one call.
+            batch_bytes (int): Most bytes of pages (roughly) sent in one call.
         """
         self.addresses = addresses
         self.timeout = timeout
@@ -105,8 +120,11 @@ class Publisher:
         self.expelled = {}
         self.buffer_size = buffer_size
         self.senders = senders
-        self.pending = queue.Queue()
+        self.batch_size = batch_size
+        self.batch_bytes = batch_bytes
+        self.waiting = deque()
         self.buffered = 0
+        self.work = threading.Condition(self.lock)
         self.space = threading.Condition(self.lock)
         self.backoff = Backoff(barrel_wait_max)
         self.stopping = threading.Event()
@@ -127,9 +145,12 @@ class Publisher:
             on_delivered (Callable[[], None]): Called by the sender once every barrel committed the page (it never
                 runs for a page lost on shutdown).
         """
-        with self.lock:
+        # a rough size, cheap to get: it only decides how many pages go in one call
+        size = len(page["title"]) + len(page["snippet"]) + len(" ".join(page["words"])) + len(" ".join(page["links"]))
+        with self.work:
             self.buffered += 1
-        self.pending.put((page, on_delivered))
+            self.waiting.append((page, on_delivered, size))
+            self.work.notify()
 
     def is_full(self):
         """Tell whether the buffer is full, so the workers should take no more URLs.
@@ -141,7 +162,7 @@ class Publisher:
             return self.buffered >= self.buffer_size
 
     def wait_for_room(self, timeout):
-        """Sleep until a page leaves a full buffer, or ``timeout`` seconds pass (no spinning).
+        """Sleep until pages leave a full buffer, or ``timeout`` seconds pass (no spinning).
 
         Args:
             timeout (float): Most seconds to wait.
@@ -153,8 +174,8 @@ class Publisher:
     def stop(self):
         """Ask the senders to end: each one tries the pages still in the buffer once more, then returns."""
         self.stopping.set()
-        for _ in self.threads:
-            self.pending.put(None)  # behind the pages already waiting: the senders get to those first
+        with self.work:
+            self.work.notify_all()
 
     def join(self, timeout):
         """Wait for the senders to end, after stop().
@@ -165,41 +186,65 @@ class Publisher:
         for sender in self.threads:
             sender.join(timeout=timeout)
 
-    def _send_step(self):
-        """Take the oldest page of the buffer and deliver it, retrying after pauses until it works.
+    def _take_batch(self):
+        """Take the oldest buffered pages that go together in one call, waiting while the buffer is empty.
 
         Returns:
-            bool: False once stop() told this sender to end, otherwise True.
+            list[tuple] | None: The ``(page, on_delivered, size)`` of up to ``batch_size`` pages whose sizes add up to
+            at most ``batch_bytes`` (the first one always goes, however big). None once stop() was called and
+            nothing is left.
         """
-        item = self.pending.get()  # blocks while the buffer is empty
-        if item is None:
+        with self.work:
+            while not self.waiting:
+                if self.stopping.is_set():
+                    return None
+                self.work.wait()
+            batch = [self.waiting.popleft()]
+            total = batch[0][2]
+            while self.waiting and len(batch) < self.batch_size and total + self.waiting[0][2] <= self.batch_bytes:
+                item = self.waiting.popleft()
+                total += item[2]
+                batch.append(item)
+            return batch
+
+    def _send_step(self):
+        """Take the oldest pages of the buffer and deliver them, retrying after pauses until it works.
+
+        Returns:
+            bool: False once stop() was called and the buffer is empty, otherwise True.
+        """
+        batch = self._take_batch()  # blocks while the buffer is empty
+        if batch is None:
             return False
-        page, on_delivered = item
+        pages = []
+        for page, _, _ in batch:
+            pages.append(page)
         delivered = False
         try:
-            delivered = self._deliver_until_done(page)
-        except Exception:  # a bug on this page must not kill the sender, nor make it retry the page for ever
-            log.exception("page dropped, delivery crashed", extra={"url": page["url"]})
+            delivered = self._deliver_until_done(pages)
+        except Exception:  # a bug in a page must not kill the sender, nor make it retry the pages for ever
+            log.exception("pages dropped, delivery crashed", extra={"pages": len(pages), "url": pages[0]["url"]})
         with self.space:
-            self.buffered -= 1
+            self.buffered -= len(batch)
             self.space.notify_all()
-        if delivered:
-            try:
-                on_delivered()
-            except Exception as e:  # only a statistic is lost
-                log.warning("after-delivery callback failed", extra={"url": page["url"], "error": repr(e)})
-        elif self.stopping.is_set():
-            log.warning("page lost on shutdown", extra={"url": page["url"]})
+        for page, on_delivered, _ in batch:
+            if delivered:
+                try:
+                    on_delivered()
+                except Exception as e:  # only a statistic is lost
+                    log.warning("after-delivery callback failed", extra={"url": page["url"], "error": repr(e)})
+            elif self.stopping.is_set():
+                log.warning("page lost on shutdown", extra={"url": page["url"]})
         return True
 
-    def _deliver_until_done(self, page):
-        """Deliver a page, pausing (Backoff) after each failure and trying again.
+    def _deliver_until_done(self, pages):
+        """Deliver pages, pausing (Backoff) after each failure and trying again.
 
         Args:
-            page (dict): The page.
+            pages (list[dict]): The pages.
 
         Returns:
-            bool: True once it was delivered. False if stop() was called and the last try failed.
+            bool: True once they were delivered. False if stop() was called and the last try failed.
         """
         while True:
             if not self.stopping.is_set():
@@ -207,7 +252,7 @@ class Publisher:
                     remaining = self.backoff.retry_at - time.monotonic()
                 if remaining > 0:
                     self.stopping.wait(remaining)  # like sleep, but stop() wakes it up
-            if self.deliver(page):
+            if self.deliver_many(pages):
                 with self.lock:
                     self.backoff.ok()
                 return True
@@ -223,31 +268,91 @@ class Publisher:
             page (dict): {url, title, snippet, words, links}, as web.parse returns it.
 
         Returns:
-            bool: True once both steps reached every barrel (the page is searchable on all of them). False if a
+            bool: See deliver_many.
+        """
+        return self.deliver_many([page])
+
+    def deliver_many(self, pages):
+        """Deliver pages with the two-step reliable multicast, to the barrels of the pool that are not expelled.
+
+        All the barrels are called at the same time in each step, and the pages travel in one call each.
+
+        Args:
+            pages (list[dict]): {url, title, snippet, words, links} of each page, as web.parse returns it.
+
+        Returns:
+            bool: True once both steps reached every barrel (the pages are searchable on all of them). False if a
             barrel did not ack or commit, or no barrel is left: the state is inconsistent and nothing new is
             searchable until a later call succeeds.
         """
         addresses = self._active()
         if not addresses:
-            return False  # no barrel at all (or all expelled): nowhere to keep the page
-        request = googol_pb2.Page(**page)
+            return False  # no barrel at all (or all expelled): nowhere to keep the pages
+        messages = []
+        urls = []
+        for page in pages:
+            messages.append(googol_pb2.Page(**page))
+            urls.append(page["url"])
+        failed = self._call_all(
+            addresses, "IndexPages", googol_pb2.PageList(pages=messages), "barrel did not ack", urls
+        )
+        if failed:
+            return False
+        failed = self._call_all(addresses, "CommitPages", googol_pb2.UrlList(urls=urls), "barrel did not commit", urls)
         for address in addresses:
-            try:
-                self.stubs.get(address).IndexPage(request, timeout=self.timeout)
-            except Exception as e:  # unreachable OR answered with an error: no ACK either way
-                log.warning("barrel did not ack", extra={"barrel": address, "url": page["url"], "error": repr(e)})
-                self._failed(address)
-                return False
-        commit = googol_pb2.UrlRequest(url=page["url"])
+            if address not in failed:
+                self._succeeded(address)
+        return len(failed) == 0
+
+    def _call_all(self, addresses, method, request, warning, urls):
+        """Call a method on every barrel at the same time, and count a failure for each one that did not answer.
+
+        Args:
+            addresses (list[str]): The barrels to call.
+            method (str): The BarrelStub method, e.g. "IndexPages".
+            request (google.protobuf.message.Message): Its request.
+            warning (str): What to log for a barrel that failed.
+            urls (list[str]): The URLs of the pages, for the log.
+
+        Returns:
+            list[str]: The barrels that failed (unreachable, or answered with an error: no ACK either way).
+        """
+        errors = {}
+        threads = []
+        if len(addresses) == 1:
+            self._call_one(addresses[0], method, request, errors)  # nothing to run beside it
+        else:
+            for address in addresses:
+                thread = threading.Thread(target=self._call_one, args=(address, method, request, errors), daemon=True)
+                thread.start()
+                threads.append(thread)
+            for thread in threads:
+                thread.join()
+        failed = []
         for address in addresses:
-            try:
-                self.stubs.get(address).Commit(commit, timeout=self.timeout)
-            except Exception as e:
-                log.warning("barrel did not commit", extra={"barrel": address, "url": page["url"], "error": repr(e)})
+            error = errors[address]
+            if error is not None:
+                log.warning(
+                    warning, extra={"barrel": address, "url": urls[0], "pages": len(urls), "error": repr(error)}
+                )
                 self._failed(address)
-                return False
-            self._succeeded(address)
-        return True
+                failed.append(address)
+        return failed
+
+    def _call_one(self, address, method, request, errors):
+        """Call a method on one barrel and record how it went (it runs in a thread of _call_all).
+
+        Args:
+            address (str): The barrel's host:port.
+            method (str): The BarrelStub method.
+            request (google.protobuf.message.Message): Its request.
+            errors (dict[str, Exception | None]): Where to record the outcome: None, or the exception raised.
+        """
+        try:
+            getattr(self.stubs.get(address), method)(request, timeout=self.timeout)
+            errors[address] = None
+        except Exception as e:  # unreachable OR answered with an error
+            errors[address] = e
 
     def _active(self):
         """Return the barrels of the pool that take part in a delivery now.
@@ -313,7 +418,7 @@ class Publisher:
         log.warning("barrel expelled from the pool", extra={"barrel": address, "failures": count})
 
     def _succeeded(self, address):
-        """Forget the failures of a barrel that just committed a page.
+        """Forget the failures of a barrel that just committed pages.
 
         Args:
             address (str): The barrel's host:port.

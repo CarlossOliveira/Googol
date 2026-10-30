@@ -1,6 +1,7 @@
 """Tests of Publisher: the two-step reliable multicast of a page to every Barrel of the pool (ACKs, then commit)."""
 
 import threading
+import time
 import unittest
 
 import grpc
@@ -17,9 +18,9 @@ class RecordingBarrel:
     Attributes:
         name (str): Who it is, in the events.
         events (list[tuple[str, str]]): (step, barrel name) in the order they happened, shared.
-        fail_index (grpc.StatusCode | None): If set, IndexPage fails with it.
-        fail_commit (grpc.StatusCode | None): If set, Commit fails with it.
-        requests (list[googol_pb2.Page]): The pages received by IndexPage.
+        fail_index (grpc.StatusCode | None): If set, IndexPages fails with it.
+        fail_commit (grpc.StatusCode | None): If set, CommitPages fails with it.
+        requests (list[googol_pb2.Page]): The pages received by IndexPages.
     """
 
     def __init__(self, name, events):
@@ -35,23 +36,23 @@ class RecordingBarrel:
         self.fail_commit = None
         self.requests = []
 
-    def IndexPage(self, request, timeout=None):
+    def IndexPages(self, request, timeout=None):
         """Step 1: record it, or fail.
 
         Args:
-            request (googol_pb2.Page): The page.
+            request (googol_pb2.PageList): The pages.
             timeout (float | None): Ignored.
         """
         self.events.append(("index", self.name))
         if self.fail_index is not None:
             raise helpers.FakeRpcError(self.fail_index)
-        self.requests.append(request)
+        self.requests.extend(request.pages)
 
-    def Commit(self, request, timeout=None):
+    def CommitPages(self, request, timeout=None):
         """Step 2: record it, or fail.
 
         Args:
-            request (googol_pb2.UrlRequest): The URL.
+            request (googol_pb2.UrlList): The URLs.
             timeout (float | None): Ignored.
         """
         self.events.append(("commit", self.name))
@@ -80,9 +81,10 @@ class PublisherTest(unittest.TestCase):
         return list(self.addresses)
 
     def test_commit_only_after_every_ack(self):
-        """All IndexPage first, and only then all Commit."""
+        """All IndexPages first, and only then all CommitPages (the barrels of one step in any order)."""
         self.assertTrue(self.publisher.deliver(helpers.PAGE))
-        self.assertEqual(self.events, [("index", "a"), ("index", "b"), ("commit", "a"), ("commit", "b")])
+        self.assertEqual(sorted(self.events[:2]), [("index", "a"), ("index", "b")])
+        self.assertEqual(sorted(self.events[2:]), [("commit", "a"), ("commit", "b")])
 
     def test_missing_ack_means_no_commit_anywhere(self):
         """If one Barrel does not ack, no Barrel is told to commit."""
@@ -113,7 +115,8 @@ class PublisherTest(unittest.TestCase):
         self.b.fail_index = None
         self.events.clear()
         self.assertTrue(self.publisher.deliver(helpers.PAGE))
-        self.assertEqual(self.events, [("index", "a"), ("index", "b"), ("commit", "a"), ("commit", "b")])
+        self.assertEqual(sorted(self.events[:2]), [("index", "a"), ("index", "b")])
+        self.assertEqual(sorted(self.events[2:]), [("commit", "a"), ("commit", "b")])
 
     def test_pool_is_read_at_every_delivery(self):
         """A Barrel added to (or removed from) the pool is used by the next delivery, with nothing restarted."""
@@ -123,7 +126,8 @@ class PublisherTest(unittest.TestCase):
         self.events.clear()
         self.addresses = ["a:1", "b:2"]
         self.assertTrue(self.publisher.deliver(helpers.PAGE))
-        self.assertEqual(self.events, [("index", "a"), ("index", "b"), ("commit", "a"), ("commit", "b")])
+        self.assertEqual(sorted(self.events[:2]), [("index", "a"), ("index", "b")])
+        self.assertEqual(sorted(self.events[2:]), [("commit", "a"), ("commit", "b")])
 
     def test_page_reaches_the_barrel_whole(self):
         """The Barrel receives url, title, snippet, words and links."""
@@ -159,23 +163,23 @@ class FlakyBarrel:
         if self.down:
             raise helpers.FakeRpcError(grpc.StatusCode.UNAVAILABLE)
 
-    def IndexPage(self, request, timeout=None):
+    def IndexPages(self, request, timeout=None):
         """Step 1.
 
         Args:
-            request (googol_pb2.Page): The page.
+            request (googol_pb2.PageList): The pages.
             timeout (float | None): Ignored.
         """
-        self.answer("IndexPage")
+        self.answer("IndexPages")
 
-    def Commit(self, request, timeout=None):
+    def CommitPages(self, request, timeout=None):
         """Step 2.
 
         Args:
-            request (googol_pb2.UrlRequest): The URL.
+            request (googol_pb2.UrlList): The URLs.
             timeout (float | None): Ignored.
         """
-        self.answer("Commit")
+        self.answer("CommitPages")
 
     def Size(self, request, timeout=None):
         """The probe of an expelled barrel.
@@ -224,7 +228,7 @@ class ExpulsionTest(unittest.TestCase):
         self.b.calls.clear()
         self.assertTrue(publisher.deliver(helpers.PAGE))
         self.assertEqual(self.b.calls, [])
-        self.assertIn("Commit", self.a.calls)
+        self.assertIn("CommitPages", self.a.calls)
 
     def test_failures_below_the_limit_do_not_expel(self):
         """Two failures out of three: B is still in the pool, and gets the page when it is back."""
@@ -235,7 +239,7 @@ class ExpulsionTest(unittest.TestCase):
         self.b.down = False
         self.b.calls.clear()
         self.assertTrue(publisher.deliver(helpers.PAGE))
-        self.assertEqual(self.b.calls, ["IndexPage", "Commit"])
+        self.assertEqual(self.b.calls, ["IndexPages", "CommitPages"])
 
     def test_a_commit_starts_the_count_again(self):
         """Failures must be in a row: 2 failures, a success, 2 more failures do not expel with a limit of 3."""
@@ -251,7 +255,7 @@ class ExpulsionTest(unittest.TestCase):
         self.b.down = False
         self.b.calls.clear()
         self.assertTrue(publisher.deliver(helpers.PAGE))
-        self.assertEqual(self.b.calls, ["IndexPage", "Commit"])
+        self.assertEqual(self.b.calls, ["IndexPages", "CommitPages"])
 
     def test_failures_in_the_same_round_count_once(self):
         """Within ROUND_GAP seconds, several failures of one barrel (the workers fail together) count as one."""
@@ -262,7 +266,7 @@ class ExpulsionTest(unittest.TestCase):
         self.b.down = False
         self.b.calls.clear()
         self.assertTrue(publisher.deliver(helpers.PAGE))
-        self.assertEqual(self.b.calls, ["IndexPage", "Commit"])
+        self.assertEqual(self.b.calls, ["IndexPages", "CommitPages"])
 
     def test_expelled_barrel_is_probed_and_comes_back(self):
         """With a probe due at once: B stays out while it is down, and is back in the pool as soon as it answers."""
@@ -275,7 +279,7 @@ class ExpulsionTest(unittest.TestCase):
         self.b.down = False
         self.b.calls.clear()
         self.assertTrue(publisher.deliver(helpers.PAGE))  # probed (Size answers), back in the pool
-        self.assertEqual(self.b.calls, ["Size", "IndexPage", "Commit"])
+        self.assertEqual(self.b.calls, ["Size", "IndexPages", "CommitPages"])
 
     def test_expelled_barrel_is_not_probed_before_the_interval(self):
         """Until probe_interval has passed, B is left alone even if it is back."""
@@ -323,12 +327,12 @@ class BufferTest(unittest.TestCase):
         self.publisher.join(5)
 
     def test_submitted_page_is_delivered_in_the_background_and_reported(self):
-        """submit returns at once; a sender delivers the page and then calls the callback."""
+        """Submit returns at once; a sender delivers the page and then calls the callback."""
         done = threading.Event()
         self.publisher.start()
         self.publisher.submit(helpers.PAGE, done.set)
         self.assertTrue(done.wait(5))
-        self.assertEqual(self.barrel.calls, ["IndexPage", "Commit"])
+        self.assertEqual(self.barrel.calls, ["IndexPages", "CommitPages"])
         self.assertFalse(self.publisher.is_full())
         self.assertEqual(self.publisher.buffered, 0)
 
@@ -367,7 +371,7 @@ class BufferTest(unittest.TestCase):
         self.publisher.join(5)
         self.assertEqual(called, [])
         self.assertEqual(self.publisher.buffered, 0)
-        self.assertGreaterEqual(self.barrel.calls.count("IndexPage"), 1)
+        self.assertGreaterEqual(self.barrel.calls.count("IndexPages"), 1)
 
     def test_stop_delivers_what_can_still_go(self):
         """A page buffered when stop() comes, with the barrel up, is delivered before the senders end."""
@@ -391,6 +395,124 @@ class BufferTest(unittest.TestCase):
         self.assertTrue(done.wait(5))
         publisher.stop()
         publisher.join(5)
+
+
+class SlowBarrel(FlakyBarrel):
+    """A flaky barrel whose IndexPages takes a while.
+
+    Attributes:
+        delay (float): Seconds IndexPages takes.
+    """
+
+    def __init__(self, delay):
+        """Start working, slowly.
+
+        Args:
+            delay (float): Seconds IndexPages takes.
+        """
+        super().__init__()
+        self.delay = delay
+
+    def IndexPages(self, request, timeout=None):
+        """Step 1, after the delay.
+
+        Args:
+            request (googol_pb2.PageList): The pages.
+            timeout (float | None): Ignored.
+        """
+        time.sleep(self.delay)
+        super().IndexPages(request, timeout)
+
+
+class ParallelTest(unittest.TestCase):
+    """The barrels of a step are called at the same time, and pages travel together."""
+
+    def test_slow_barrels_are_waited_for_together_not_one_after_the_other(self):
+        """Two barrels that take 0.3 s to ack make a delivery last about 0.3 s, not 0.6 s."""
+        a = SlowBarrel(0.3)
+        b = SlowBarrel(0.3)
+        publisher = Publisher(lambda: ["a:1", "b:2"], 5, 1000, 30)
+        publisher.stubs = helpers.FakeStubs({"a:1": a, "b:2": b})
+        started = time.monotonic()
+        self.assertTrue(publisher.deliver(helpers.PAGE))
+        self.assertLess(time.monotonic() - started, 0.55)
+        self.assertEqual(a.calls, ["IndexPages", "CommitPages"])
+        self.assertEqual(b.calls, ["IndexPages", "CommitPages"])
+
+    def test_one_failing_barrel_blocks_the_commit_on_all(self):
+        """With the barrels called together, a barrel that does not ack still means no commit anywhere."""
+        a = FlakyBarrel()
+        b = FlakyBarrel()
+        b.down = True
+        publisher = Publisher(lambda: ["a:1", "b:2"], 1, 1000, 30)
+        publisher.stubs = helpers.FakeStubs({"a:1": a, "b:2": b})
+        self.assertFalse(publisher.deliver(helpers.PAGE))
+        self.assertEqual(a.calls, ["IndexPages"])
+
+    def test_pages_of_one_call_go_in_one_request_per_barrel(self):
+        """deliver_many sends all the pages in one IndexPages and one CommitPages to each barrel."""
+        events = []
+        barrel = RecordingBarrel("a", events)
+        publisher = Publisher(lambda: ["a:1"], 1, 1000, 30)
+        publisher.stubs = helpers.FakeStubs({"a:1": barrel})
+        pages = [dict(helpers.PAGE, url="http://site.test/%d" % number) for number in range(3)]
+        self.assertTrue(publisher.deliver_many(pages))
+        self.assertEqual(events, [("index", "a"), ("commit", "a")])
+        self.assertEqual([page.url for page in barrel.requests], [page["url"] for page in pages])
+
+
+class BatchTest(unittest.TestCase):
+    """The senders take several buffered pages for one call, as many as batch_size and batch_bytes allow."""
+
+    def send(self, batch_size, batch_bytes, count):
+        """Submit pages to a Publisher that is not started, then let one sender deliver them all.
+
+        Args:
+            batch_size (int): Most pages in one call.
+            batch_bytes (int): Most bytes of pages in one call.
+            count (int): Pages to submit.
+
+        Returns:
+            list[int]: How many pages each IndexPages call carried.
+        """
+        sizes = []
+
+        class CountingBarrel(FlakyBarrel):
+            """Records how many pages each IndexPages carries."""
+
+            def IndexPages(self, request, timeout=None):
+                """Step 1.
+
+                Args:
+                    request (googol_pb2.PageList): The pages.
+                    timeout (float | None): Ignored.
+                """
+                sizes.append(len(request.pages))
+                super().IndexPages(request, timeout)
+
+        publisher = Publisher(lambda: ["a:1"], 1, 1000, 30, 0, 100, 1, 1, batch_size, batch_bytes)
+        publisher.stubs = helpers.FakeStubs({"a:1": CountingBarrel()})
+        done = threading.Event()
+        for number in range(count - 1):
+            publisher.submit(dict(helpers.PAGE, url="http://site.test/%d" % number), done_nothing)
+        publisher.submit(dict(helpers.PAGE, url="http://site.test/last"), done.set)
+        publisher.start()
+        self.assertTrue(done.wait(5))
+        publisher.stop()
+        publisher.join(5)
+        return sizes
+
+    def test_buffered_pages_are_sent_together_up_to_batch_size(self):
+        """Five pages with a batch of 2 go as 2 + 2 + 1."""
+        self.assertEqual(self.send(2, 10_000_000, 5), [2, 2, 1])
+
+    def test_batch_bytes_limits_a_call(self):
+        """Pages that do not fit together in batch_bytes go in separate calls; each page goes at least alone."""
+        self.assertEqual(self.send(10, 1, 3), [1, 1, 1])
+
+    def test_everything_fits_in_one_call_when_the_limits_allow(self):
+        """Three small pages with generous limits go in one call."""
+        self.assertEqual(self.send(10, 10_000_000, 3), [3])
 
 
 def done_nothing():

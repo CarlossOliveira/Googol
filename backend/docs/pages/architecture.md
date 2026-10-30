@@ -22,8 +22,8 @@ flowchart LR
     C -- "IndexUrl, Search, Inlinks, WatchStats" --> G
     G -- "Search, Inlinks, Size (um Barrel)" --> B
     B -- "RegisterBarrel (heartbeat)" --> G
-    W -- "NextUrl (bloqueante), CanFetch, PublishRobots,<br/>AddUrls, Indexed" --> G
-    W -- "1. IndexPage → ACK (todos)<br/>2. Commit (todos)" --> B
+    W -- "NextUrl (bloqueante), GetRobots, PublishRobots,<br/>AddUrls, Indexed" --> G
+    W -- "1. IndexPages → ACK (todos)<br/>2. CommitPages (todos), em lote" --> B
     W -- "HTTP GET (páginas e robots.txt)" --> WEB
 ```
 

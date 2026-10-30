@@ -192,32 +192,32 @@ class QueueTest(unittest.TestCase):
 
 
 class FakeRobots:
-    """A Robots store that answers from a dict and records what is published.
+    """A Robots store that keeps what is published and gives it back.
 
     Attributes:
-        verdicts (dict[str, bool]): For each URL, what check answers; a URL not in it is unknown (None).
+        files (dict[str, tuple[int, str]]): For each URL asked about, the (status, body) to answer; others are unknown.
         stored (list[tuple[str, int, str]]): (site, status, text) of each store call.
     """
 
-    def __init__(self, verdicts=None):
-        """Start with the verdicts.
+    def __init__(self, files=None):
+        """Start with the files to answer with.
 
         Args:
-            verdicts (dict[str, bool] | None): What check answers per URL.
+            files (dict[str, tuple[int, str]] | None): The (status, body) per URL.
         """
-        self.verdicts = verdicts or {}
+        self.files = files or {}
         self.stored = []
 
-    def check(self, url):
+    def get(self, url):
         """Answer for a URL.
 
         Args:
             url (str): The URL.
 
         Returns:
-            bool | None: Its verdict, None if unknown.
+            tuple[int, str] | None: Its (status, body), None if unknown.
         """
-        return self.verdicts.get(url)
+        return self.files.get(url)
 
     def store(self, site, status, text):
         """Record a publication.
@@ -235,24 +235,24 @@ class FakeRobots:
 
 
 class RobotsRpcTest(unittest.TestCase):
-    """CanFetch answers the workers from the published robots.txt rules; PublishRobots takes them, checked."""
+    """GetRobots gives the workers the published robots.txt; PublishRobots takes it, checked."""
 
     def setUp(self):
         """A Gateway whose Robots store is a fake."""
         self.gateway = make_gateway({"b:1": helpers.FakeBarrel()})
-        self.robots = FakeRobots({"http://site.test/private": False, "http://site.test/public": True})
+        self.robots = FakeRobots({"http://site.test/private": (200, "User-agent: *\nDisallow: /private\n")})
         self.gateway.robots = self.robots
 
-    def can_fetch(self, url):
-        """Ask CanFetch, as a worker does.
+    def get_robots(self, url):
+        """Ask GetRobots, as a worker does.
 
         Args:
             url (str): The URL.
 
         Returns:
-            googol_pb2.CanFetchResponse: The answer.
+            googol_pb2.RobotsResponse: The answer.
         """
-        return self.gateway.CanFetch(googol_pb2.UrlRequest(url=url), CONTEXT)
+        return self.gateway.GetRobots(googol_pb2.UrlRequest(url=url), CONTEXT)
 
     def publish(self, site, status=200, text="User-agent: *\n"):
         """Publish a robots.txt, as a worker does.
@@ -265,28 +265,25 @@ class RobotsRpcTest(unittest.TestCase):
         request = googol_pb2.RobotsRequest(site=site, status=status, text=text)
         self.gateway.PublishRobots(request, CONTEXT)
 
-    def test_answers_from_the_published_rules(self):
-        """A known URL gets known=True and the verdict."""
-        refused = self.can_fetch("http://site.test/private")
-        self.assertTrue(refused.known)
-        self.assertFalse(refused.allowed)
-        allowed = self.can_fetch("http://site.test/public")
-        self.assertTrue(allowed.known)
-        self.assertTrue(allowed.allowed)
+    def test_gives_the_published_file(self):
+        """A site with a file gets known=True with its status and body; the Gateway reads none of it."""
+        answer = self.get_robots("http://site.test/private")
+        self.assertTrue(answer.known)
+        self.assertEqual(answer.status, 200)
+        self.assertEqual(answer.text, "User-agent: *\nDisallow: /private\n")
 
-    def test_site_without_rules_is_unknown_so_the_worker_publishes(self):
-        """No rules yet: known=False, and the Gateway downloaded nothing."""
-        answer = self.can_fetch("http://new.test/page")
-        self.assertFalse(answer.known)
+    def test_site_without_a_file_is_unknown_so_the_worker_publishes(self):
+        """Nothing published yet: known=False, and the Gateway downloaded nothing."""
+        self.assertFalse(self.get_robots("http://new.test/page").known)
 
     def test_unsafe_url_is_refused(self):
-        """CanFetch refuses a URL that fails is_safe_url with INVALID_ARGUMENT."""
+        """GetRobots refuses a URL that fails is_safe_url with INVALID_ARGUMENT."""
         for url in ("file:///etc/passwd", "http://exa mple.test/", "http://user:pw@site.test/", ""):
             with self.assertRaises(helpers.Aborted) as error:
-                self.can_fetch(url)
+                self.get_robots(url)
             self.assertEqual(error.exception.code, grpc.StatusCode.INVALID_ARGUMENT, repr(url))
 
-    def test_publish_keeps_the_rules(self):
+    def test_publish_keeps_the_file(self):
         """A valid publication reaches the store."""
         self.publish("http://new.test", 200, "User-agent: *\nDisallow: /x\n")
         self.assertEqual(self.robots.stored, [("http://new.test", 200, "User-agent: *\nDisallow: /x\n")])
@@ -308,6 +305,58 @@ class RobotsRpcTest(unittest.TestCase):
         self.assertEqual(self.robots.stored, [])
 
 
+class AddUrlsTest(unittest.TestCase):
+    """AddUrls queues the links of a page together, with the same rules as the other ways in."""
+
+    def setUp(self):
+        """A Gateway and a way to send links."""
+        self.gateway = make_gateway({"b:1": helpers.FakeBarrel()}, max_queue=3)
+
+    def add_urls(self, gateway, urls):
+        """Send links, as a worker does.
+
+        Args:
+            gateway (Gateway): The Gateway.
+            urls (list[str]): The links.
+        """
+        gateway.AddUrls(googol_pb2.UrlList(urls=urls), CONTEXT)
+
+    def test_new_links_are_queued_once_in_order_without_fragments(self):
+        """Links are queued in order; repeats, known URLs and unsafe ones are dropped; #fragments are removed."""
+        index_url(self.gateway, "http://site.test/known")
+        self.add_urls(
+            self.gateway,
+            [
+                "http://site.test/a#x",
+                "http://site.test/a",
+                "http://site.test/known",
+                "file:///etc",
+                "http://site.test/b",
+            ],
+        )
+        self.assertEqual(
+            [next_url(self.gateway) for _ in range(3)],
+            ["http://site.test/known", "http://site.test/a", "http://site.test/b"],
+        )
+        self.assertEqual(next_url(self.gateway), "")
+
+    def test_full_queue_drops_the_rest_and_lets_them_come_again(self):
+        """With max_queue 3 only three fit; the others are forgotten, so they are accepted once there is room."""
+        self.add_urls(self.gateway, ["http://site.test/%d" % number for number in range(5)])
+        self.assertEqual(self.gateway.Health(empty_pb2.Empty(), CONTEXT)["queued"], 3)
+        self.assertEqual(next_url(self.gateway), "http://site.test/0")
+        self.add_urls(self.gateway, ["http://site.test/4", "http://site.test/0"])
+        queued = [next_url(self.gateway) for _ in range(3)]
+        self.assertEqual(queued, ["http://site.test/1", "http://site.test/2", "http://site.test/4"])
+
+    def test_indexing_time_still_counts_for_links(self):
+        """A link queued by AddUrls is timed from its entering the queue, like any other URL."""
+        self.add_urls(self.gateway, ["http://site.test/a"])
+        url = next_url(self.gateway)
+        self.gateway.Indexed(googol_pb2.UrlRequest(url=url), CONTEXT)
+        self.assertEqual(self.gateway.indexed, 1)
+
+
 class SearchTest(unittest.TestCase):
     """Search returns the Barrel's results 10 at a time."""
 
@@ -323,6 +372,11 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(search(self.gateway, "coimbra", 1), everything[10:20])
         self.assertEqual(search(self.gateway, "coimbra", 2), everything[20:25])
         self.assertEqual(search(self.gateway, "coimbra", 3), [])
+
+    def test_only_the_page_asked_for_is_requested_from_the_barrel(self):
+        """The Gateway asks the Barrel for page * 10 .. +10 only, not for every result."""
+        search(self.gateway, "coimbra", 2)
+        self.assertEqual(self.barrel.requests, [(20, 10)])
 
     def test_result_shows_url_title_and_snippet(self):
         """Each result has the full URL, the title and a short quote."""
@@ -556,6 +610,89 @@ class StatsTest(unittest.TestCase):
         stream.close()
         self.assertEqual(list(second.top_searches), ["coimbra"])
         self.assertGreaterEqual(time.monotonic() - started, 0.15)
+
+
+class CountingBarrel(helpers.FakeBarrel):
+    """A fake Barrel that counts the Size calls it gets.
+
+    Attributes:
+        size_calls (int): How many Size calls were made.
+    """
+
+    def __init__(self, results=()):
+        """Start with the results.
+
+        Args:
+            results (Iterable[googol_pb2.Result]): What Search answers.
+        """
+        super().__init__(results)
+        self.size_calls = 0
+
+    def Size(self, request, timeout=None):
+        """Count the call, then answer.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            timeout (float | None): Ignored.
+
+        Returns:
+            googol_pb2.SizeResponse: How many results it has.
+        """
+        self.size_calls += 1
+        return super().Size(request, timeout)
+
+
+class StatsIntervalTest(unittest.TestCase):
+    """STATS_INTERVAL keeps many watchers and many searches from asking the Barrels their size all the time."""
+
+    def test_size_is_reused_within_the_interval(self):
+        """Two statistics asked at once cost one Size call per Barrel."""
+        barrel = CountingBarrel(helpers.results(3))
+        gateway = make_gateway({"a:1": barrel}, stats_interval=60)
+        gateway.Stats(empty_pb2.Empty(), CONTEXT)
+        gateway.Stats(empty_pb2.Empty(), CONTEXT)
+        self.assertEqual(barrel.size_calls, 1)
+
+    def test_size_is_asked_again_after_the_interval(self):
+        """Once the interval is over the next statistics ask the Barrel again."""
+        barrel = CountingBarrel(helpers.results(3))
+        gateway = make_gateway({"a:1": barrel}, stats_interval=60)
+        gateway.Stats(empty_pb2.Empty(), CONTEXT)
+        size, asked_at = gateway.sizes["a:1"]
+        gateway.sizes["a:1"] = (size, asked_at - 61)
+        gateway.Stats(empty_pb2.Empty(), CONTEXT)
+        self.assertEqual(barrel.size_calls, 2)
+
+    def test_no_interval_means_no_reuse(self):
+        """With 0 (the default) every statistics ask the Barrels."""
+        barrel = CountingBarrel(helpers.results(3))
+        gateway = make_gateway({"a:1": barrel})
+        gateway.Stats(empty_pb2.Empty(), CONTEXT)
+        gateway.Stats(empty_pb2.Empty(), CONTEXT)
+        self.assertEqual(barrel.size_calls, 2)
+
+    def test_watch_messages_are_at_least_one_interval_apart(self):
+        """A change right after a message waits for the interval before the next message is made."""
+        gateway = make_gateway({"a:1": helpers.FakeBarrel(helpers.results(3))}, stats_interval=0.4)
+        stream = gateway.WatchStats(empty_pb2.Empty(), CONTEXT)
+        started = time.monotonic()
+        next(stream)
+        search(gateway, "coimbra")
+        second = next(stream)
+        stream.close()
+        self.assertEqual(list(second.top_searches), ["coimbra"])
+        self.assertGreaterEqual(time.monotonic() - started, 0.4)
+
+    def test_watch_messages_do_not_wait_when_the_interval_is_zero(self):
+        """With no interval a change is sent at once."""
+        gateway = make_gateway({"a:1": helpers.FakeBarrel(helpers.results(3))})
+        stream = gateway.WatchStats(empty_pb2.Empty(), CONTEXT)
+        started = time.monotonic()
+        next(stream)
+        search(gateway, "coimbra")
+        next(stream)
+        stream.close()
+        self.assertLess(time.monotonic() - started, 0.4)
 
 
 if __name__ == "__main__":

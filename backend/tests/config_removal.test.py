@@ -34,7 +34,7 @@ class CountingBarrel(Barrel):
             path (str): Its ZODB file.
             config (Config): The configuration.
         """
-        self.calls = {"Search": 0, "IndexPage": 0, "Fingerprints": 0}
+        self.calls = {"Search": 0, "IndexPages": 0, "Fingerprints": 0}
         super().__init__(address, path, config)
 
     def Search(self, request, context):
@@ -50,18 +50,18 @@ class CountingBarrel(Barrel):
         self.calls["Search"] += 1
         return super().Search(request, context)
 
-    def IndexPage(self, request, context):
-        """Count a page, then store it.
+    def IndexPages(self, request, context):
+        """Count a batch of pages, then store it.
 
         Args:
-            request (googol_pb2.Page): The page.
+            request (googol_pb2.PageList): The pages.
             context (grpc.ServicerContext): The call.
 
         Returns:
             google.protobuf.empty_pb2.Empty: The ACK.
         """
-        self.calls["IndexPage"] += 1
-        return super().IndexPage(request, context)
+        self.calls["IndexPages"] += 1
+        return super().IndexPages(request, context)
 
     def Fingerprints(self, request, context):
         """Count a sync round of a peer, then answer it.
@@ -140,12 +140,12 @@ class ConfigRemovalTest(unittest.TestCase):
         """Pages go to both Barrels; after B leaves the config they only go to A, though B still runs."""
         publisher = Publisher(lambda: self.resources.every("barrels"), 2, 5, 30)
         self.assertTrue(publisher.deliver(helpers.PAGE))
-        self.assertEqual(self.barrels["b"].calls["IndexPage"], 1)
+        self.assertEqual(self.barrels["b"].calls["IndexPages"], 1)
         self.remove_b()
         other = dict(helpers.PAGE, url="http://site.test/other")
         self.assertTrue(publisher.deliver(other))
-        self.assertEqual(self.barrels["b"].calls["IndexPage"], 1)
-        self.assertEqual(self.barrels["a"].calls["IndexPage"], 2)
+        self.assertEqual(self.barrels["b"].calls["IndexPages"], 1)
+        self.assertEqual(self.barrels["a"].calls["IndexPages"], 2)
 
     def test_other_barrels_stop_syncing_with_a_barrel_removed_from_the_config(self):
         """A asks B for its fingerprints every round; after B leaves the config it does not any more."""

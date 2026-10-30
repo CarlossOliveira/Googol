@@ -30,10 +30,11 @@ service Gateway {
 
     // Downloader workers: NextUrl blocks while the queue is empty and answers url "" when its wait runs out.
     rpc NextUrl (google.protobuf.Empty) returns (UrlRequest);
-    // May the worker download this URL? Answered from the robots.txt rules that Downloaders published (one cache for
-    // every Downloader; the Gateway downloads nothing). known = false: no rules for the site yet (or they expired), so
-    // the worker downloads the site's robots.txt and sends it with PublishRobots. INVALID_ARGUMENT if the URL is not safe.
-    rpc CanFetch (UrlRequest) returns (CanFetchResponse);
+    // The robots.txt that a Downloader published for the site of this URL (one cache for every Downloader; the Gateway
+    // downloads nothing and does not read the rules: the worker does). known = false: nothing published yet (or it
+    // expired), so the worker downloads the site's robots.txt and sends it with PublishRobots. INVALID_ARGUMENT if the
+    // URL is not safe.
+    rpc GetRobots (UrlRequest) returns (RobotsResponse);
     // A worker publishes what the site's robots.txt answered: its HTTP status and body. INVALID_ARGUMENT for a site
     // that is not a plain http(s) origin, a status outside 100..599 or a body over the limit. 5xx are not kept.
     rpc PublishRobots (RobotsRequest) returns (google.protobuf.Empty);
@@ -51,6 +52,10 @@ service Barrel {
     // once EVERY barrel acked, the worker sends Commit and the page becomes searchable. Both are safe to repeat.
     rpc IndexPage (Page) returns (google.protobuf.Empty);
     rpc Commit (UrlRequest) returns (google.protobuf.Empty);  // NOT_FOUND if the page is neither pending nor committed
+    // The same two steps for several pages in one call and one transaction (what the Downloaders use). CommitPages
+    // commits nothing and answers NOT_FOUND if any URL is neither pending nor committed: the whole batch is sent again.
+    rpc IndexPages (PageList) returns (google.protobuf.Empty);
+    rpc CommitPages (UrlList) returns (google.protobuf.Empty);
 
     // Barrel to barrel, to make the replicas equal (PeerSync): compare the fingerprints of the 256 groups of committed
     // URLs, list the URLs of a group that differs, and fetch the pages that are missing (a few at a time).
@@ -99,9 +104,10 @@ message IndexUrlResponse {
     bool is_new = 1;
 }
 
-message CanFetchResponse {
-    bool known = 1;  // false: the Gateway has no robots.txt rules for the URL's site
-    bool allowed = 2;  // only meaningful when known
+message RobotsResponse {
+    bool known = 1;  // false: the Gateway has no robots.txt for the URL's site
+    int32 status = 2;  // HTTP status of the site's /robots.txt, as published (only meaningful when known)
+    string text = 3;  // its body
 }
 
 message RobotsRequest {
@@ -119,6 +125,8 @@ message SearchRequest {
 // exact phrase (side by side, in order). Most inbound links first.
 message BarrelSearchRequest {
     repeated string terms = 1;
+    int32 offset = 2;  // results to skip (the best first)
+    int32 limit = 3;  // most results to return after the offset; 0 = all of them
 }
 
 message Result {

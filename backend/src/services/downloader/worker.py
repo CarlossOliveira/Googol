@@ -3,8 +3,8 @@
 Layer 3 (wiring). There is no orchestrator: src/downloader.py starts WORKERS of these, each on its own. A worker:
 
 1. asks one of its Gateways for a URL (NextUrl blocks there while the queue is empty: no busy waiting);
-2. asks that Gateway whether the site's robots.txt allows it (RobotsCheck: CanFetch, and when the site is new it
-   downloads the robots.txt and publishes it with PublishRobots), and skips the URL if not;
+2. checks the site's robots.txt (RobotsCheck: its own cache, then the Gateway's GetRobots, and when the site is new it
+   downloads the robots.txt and publishes it with PublishRobots), and skips the URL if not allowed;
 3. downloads and parses it (web), and sends the links it found back to that Gateway (AddUrls);
 4. submits the page to the Publisher and goes on to the next URL. The Publisher's buffer and sender threads deliver it
    with the reliable multicast: a page leaves the buffer only once EVERY barrel of the pool acked and committed it;
@@ -26,7 +26,7 @@ from google.protobuf import empty_pb2
 from services.common.rpc.stubs import Stubs
 from services.common.threads.loop import Loop
 from services.common.url.is_safe_url import MAX_URL_LENGTH
-from services.downloader.components.robots_check import RobotsCheck
+from services.downloader.components.robots_check import ROBOTS_LOCAL_TTL, RobotsCheck
 from services.downloader.components.web import (
     MAX_SNIPPET,
     MAX_TITLE,
@@ -52,7 +52,8 @@ class Worker(Loop):
         publisher (Publisher): The page buffer and reliable multicast, shared by every worker of the Downloader.
         fetch_timeout (float): Seconds a web server may take before the link counts as dead.
         rpc_timeout (float): Seconds for a Gateway call, on top of NextUrl's own wait.
-        robots (RobotsCheck): Asks the Gateway about the site's robots.txt and publishes it when the site is new.
+        robots (RobotsCheck): The worker's robots.txt rules; asks the Gateway about a site it does not know and publishes
+            the robots.txt of a site nobody has.
         next_url_wait (float): Seconds the Gateway holds NextUrl while its queue is empty.
         gateway_retry (float): Seconds to wait after a Gateway did not answer (or after an unexpected error), before
             going on; also the longest sleep while the Publisher's buffer is full.
@@ -83,6 +84,7 @@ class Worker(Loop):
         max_title=MAX_TITLE,
         max_snippet=MAX_SNIPPET,
         max_url_length=MAX_URL_LENGTH,
+        robots_local_ttl=ROBOTS_LOCAL_TTL,
     ):
         """Create the thread; start() runs it.
 
@@ -101,6 +103,8 @@ class Worker(Loop):
             max_title (int): Most characters of a page's title that are kept.
             max_snippet (int): Most characters of a page's snippet that are kept.
             max_url_length (int): Longest URL accepted, in characters.
+            robots_local_ttl (float): Seconds the worker keeps the robots.txt rules of a site before asking the Gateway
+                again.
         """
         super().__init__(name, self.step)
         self.gateways = gateways
@@ -117,7 +121,7 @@ class Worker(Loop):
         self.max_title = max_title
         self.max_snippet = max_snippet
         self.max_url_length = max_url_length
-        self.robots = RobotsCheck(fetch_timeout, rpc_timeout, user_agent)
+        self.robots = RobotsCheck(fetch_timeout, rpc_timeout, user_agent, robots_local_ttl)
         self.turn = 0
         self.stopping = threading.Event()
 

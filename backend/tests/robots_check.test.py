@@ -1,4 +1,4 @@
-"""Tests of RobotsCheck: the worker asks the Gateway, and downloads and publishes a robots.txt only for a new site."""
+"""Tests of RobotsCheck: a worker's own cache, then the Gateway's, and a download only for a site nobody has."""
 
 import unittest
 
@@ -11,35 +11,38 @@ RULES = b"User-agent: *\nDisallow: /private\n"
 
 
 class GatewayWithRobots:
-    """A GatewayStub that answers CanFetch and PublishRobots with a real Robots store.
+    """A GatewayStub that answers GetRobots and PublishRobots with a real Robots store.
 
     Attributes:
         robots (Robots): The store.
         published (list[tuple[str, int]]): (site, status) of each PublishRobots, in order.
+        asked (int): How many GetRobots calls were made.
     """
 
     def __init__(self):
         """Start with an empty store."""
-        self.robots = Robots("test-agent")
+        self.robots = Robots()
         self.published = []
+        self.asked = 0
 
-    def CanFetch(self, request, timeout=None):
+    def GetRobots(self, request, timeout=None):
         """Answer from the store.
 
         Args:
-            request (googol_pb2.UrlRequest): The URL.
+            request (googol_pb2.UrlRequest): A URL of the site.
             timeout (float | None): Ignored.
 
         Returns:
-            googol_pb2.CanFetchResponse: known, and allowed.
+            googol_pb2.RobotsResponse: known, and the status and body if so.
         """
-        verdict = self.robots.check(request.url)
-        if verdict is None:
-            return googol_pb2.CanFetchResponse(known=False, allowed=False)
-        return googol_pb2.CanFetchResponse(known=True, allowed=verdict)
+        self.asked += 1
+        file = self.robots.get(request.url)
+        if file is None:
+            return googol_pb2.RobotsResponse(known=False)
+        return googol_pb2.RobotsResponse(known=True, status=file[0], text=file[1])
 
     def PublishRobots(self, request, timeout=None):
-        """Keep the rules in the store.
+        """Keep the file in the store.
 
         Args:
             request (googol_pb2.RobotsRequest): The site, status and body.
@@ -50,7 +53,7 @@ class GatewayWithRobots:
 
 
 class RobotsCheckTest(unittest.TestCase):
-    """RobotsCheck gets rules from the Gateway, and only downloads and publishes them for a site it does not know."""
+    """RobotsCheck asks as little as it can: its own rules, the Gateway's file, a download, in that order."""
 
     def setUp(self):
         """A local site with a robots.txt, a Gateway with an empty store and a RobotsCheck."""
@@ -62,14 +65,14 @@ class RobotsCheckTest(unittest.TestCase):
         self.gateway = GatewayWithRobots()
         self.check = RobotsCheck(2, 1, "test-agent")
 
-    def test_new_site_is_downloaded_published_and_answered(self):
+    def test_new_site_is_downloaded_published_and_applied(self):
         """The first URL of a site downloads its robots.txt, publishes it and is answered by its rules."""
         self.assertFalse(self.check.allowed(self.gateway, self.base + "/private/x"))
         self.assertEqual(self.gateway.published, [(self.base, 200)])
         self.assertEqual(self.hits["/robots.txt"], 1)
 
-    def test_known_site_is_not_downloaded_again(self):
-        """Once the Gateway has the rules, no worker downloads that robots.txt again (this one or another's)."""
+    def test_site_the_gateway_has_is_not_downloaded_again(self):
+        """Once any worker published the file, another worker (a new RobotsCheck) takes it from the Gateway."""
         self.check.allowed(self.gateway, self.base + "/a")
         other_worker = RobotsCheck(2, 1, "test-agent")
         self.assertTrue(other_worker.allowed(self.gateway, self.base + "/public"))
@@ -77,14 +80,39 @@ class RobotsCheckTest(unittest.TestCase):
         self.assertEqual(self.hits["/robots.txt"], 1)
         self.assertEqual(len(self.gateway.published), 1)
 
+    def test_known_site_costs_no_call_at_all(self):
+        """After the first URL of a site the worker keeps the rules: the next URLs ask neither the Gateway nor the site."""
+        self.check.allowed(self.gateway, self.base + "/a")
+        asked = self.gateway.asked
+        for path in ("/b", "/c", "/private/d"):
+            self.check.allowed(self.gateway, self.base + path)
+        self.assertEqual(self.gateway.asked, asked)
+        self.assertEqual(self.hits["/robots.txt"], 1)
+
+    def test_local_rules_expire(self):
+        """After the local time to live the worker asks the Gateway again (which still has the file: no download)."""
+        self.check.allowed(self.gateway, self.base + "/a")
+        rules, _ = self.check.rules[self.base]
+        self.check.rules[self.base] = (rules, 0)  # expired
+        asked = self.gateway.asked
+        self.assertFalse(self.check.allowed(self.gateway, self.base + "/private/x"))
+        self.assertEqual(self.gateway.asked, asked + 1)
+        self.assertEqual(self.hits["/robots.txt"], 1)
+
     def test_site_without_robots_txt_is_open_and_published(self):
         """A 404 is published too (the other Downloaders learn the site has no rules), and everything is allowed."""
         del self.routes["/robots.txt"]
         self.assertTrue(self.check.allowed(self.gateway, self.base + "/private/x"))
         self.assertEqual(self.gateway.published, [(self.base, 404)])
 
+    def test_forbidden_robots_txt_closes_the_site(self):
+        """A 403 on robots.txt is read as "keep out", and published."""
+        self.routes["/robots.txt"] = (403, "text/plain", b"no")
+        self.assertFalse(self.check.allowed(self.gateway, self.base + "/anything"))
+        self.assertEqual(self.gateway.published, [(self.base, 403)])
+
     def test_unreadable_robots_txt_closes_the_url_and_publishes_nothing(self):
-        """A 503 refuses the URL and is not published, so the next URL of the site tries the download again."""
+        """A 503 refuses the URL and is not published nor kept, so the next URL of the site tries the download again."""
         self.routes["/robots.txt"] = (503, "text/plain", b"down")
         self.assertFalse(self.check.allowed(self.gateway, self.base + "/a"))
         self.assertFalse(self.check.allowed(self.gateway, self.base + "/b"))

@@ -65,6 +65,8 @@ if __name__ == "__main__":
         int(config.get("BUFFER_SIZE")) * worker_count,
         int(config.get("SENDERS")),
         float(config.get("BARREL_WAIT_MAX")),
+        int(config.get("PUBLISH_BATCH")),
+        int(config.get("PUBLISH_BATCH_BYTES")),
     )
     publisher.start()
     retry_pauses = []
@@ -90,6 +92,7 @@ if __name__ == "__main__":
             int(config.get("MAX_TITLE")),
             int(config.get("MAX_SNIPPET")),
             int(config.get("MAX_URL_LENGTH")),
+            float(config.get("ROBOTS_LOCAL_TTL")),
         )
         worker.start()
         workers.append(worker)

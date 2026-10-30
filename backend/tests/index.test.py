@@ -186,5 +186,138 @@ class IndexTest(unittest.TestCase):
         self.assertEqual(len(self.index.search(["common"])), 40)
 
 
+class IndexBatchAndReadTest(unittest.TestCase):
+    """Batches are one transaction, a search can return just one page of results, and reads never wait for writes."""
+
+    def setUp(self):
+        """Open an index in a temporary folder."""
+        self.directory = tempfile.TemporaryDirectory()
+        self.index = Index(str(Path(self.directory.name) / "barrel.fs"))
+
+    def tearDown(self):
+        """Close the index and remove the folder."""
+        self.index.close()
+        self.directory.cleanup()
+
+    def page(self, name, text="common", links=()):
+        """Describe a page.
+
+        Args:
+            name (str): The last part of its URL.
+            text (str): Its text.
+            links (Iterable[str]): The URLs it links to.
+
+        Returns:
+            dict: {url, title, snippet, words, links}.
+        """
+        url = "http://s.test/" + name
+        return {"url": url, "title": "t " + name, "snippet": "s " + name, "words": words(text), "links": list(links)}
+
+    def test_batch_is_stored_and_committed_together(self):
+        """add_pending_many keeps every page pending, commit_many makes them all searchable in one go."""
+        pages = [self.page(name) for name in "abc"]
+        self.assertEqual(self.index.add_pending_many(pages), 3)
+        self.assertEqual(self.index.search(["common"]), [])
+        self.assertTrue(self.index.commit_many([page["url"] for page in pages]))
+        self.assertEqual(self.index.size(), 3)
+        self.assertEqual(len(self.index.search(["common"])), 3)
+
+    def test_batch_ignores_pages_already_there(self):
+        """Repeating a batch changes nothing: both steps are idempotent."""
+        pages = [self.page(name) for name in "ab"]
+        self.index.add_pending_many(pages)
+        self.assertEqual(self.index.add_pending_many(pages), 0)
+        self.assertTrue(self.index.commit_many([page["url"] for page in pages]))
+        self.assertTrue(self.index.commit_many([page["url"] for page in pages]))
+        self.assertEqual(self.index.add_pending_many(pages), 0)
+        self.assertEqual(self.index.size(), 2)
+
+    def test_commit_of_a_batch_with_a_page_never_received_commits_nothing(self):
+        """All or nothing: one missing page leaves the others pending and not searchable."""
+        self.index.add_pending_many([self.page("a")])
+        self.assertFalse(self.index.commit_many(["http://s.test/a", "http://s.test/never"]))
+        self.assertEqual(self.index.size(), 0)
+        self.assertTrue(self.index.commit_many(["http://s.test/a"]))
+        self.assertEqual(self.index.size(), 1)
+
+    def test_same_page_twice_in_a_batch_is_committed_once(self):
+        """A repeated URL in one batch does not break the transaction."""
+        self.index.add_pending_many([self.page("a")])
+        self.assertTrue(self.index.commit_many(["http://s.test/a", "http://s.test/a"]))
+        self.assertEqual(self.index.size(), 1)
+
+    def test_search_returns_only_the_page_asked_for(self):
+        """Offset and limit give a slice of the ranking (most inbound links first, ties by URL), the same as slicing all."""
+        self.index.add_pending_many([self.page(name) for name in "abcdef"])
+        self.index.commit_many(["http://s.test/" + name for name in "abcdef"])
+        # c gets 3 inbound links, e gets 2, a gets 1
+        add_page(self.index, "http://s.test/l1", "other", ["http://s.test/c", "http://s.test/e", "http://s.test/a"])
+        add_page(self.index, "http://s.test/l2", "other", ["http://s.test/c", "http://s.test/e"])
+        add_page(self.index, "http://s.test/l3", "other", ["http://s.test/c"])
+        everything = urls(self.index.search(["common"]))
+        self.assertEqual(everything, ["http://s.test/" + name for name in "ceabdf"])
+        self.assertEqual(urls(self.index.search(["common"], 0, 2)), everything[0:2])
+        self.assertEqual(urls(self.index.search(["common"], 2, 2)), everything[2:4])
+        self.assertEqual(urls(self.index.search(["common"], 4, 10)), everything[4:])
+        self.assertEqual(urls(self.index.search(["common"], 10, 10)), [])
+        self.assertEqual(urls(self.index.search(["common"], 3, 0)), everything[3:])
+
+    def test_phrase_search_can_be_paged_too(self):
+        """The limit applies after the phrase check."""
+        self.index.add_pending_many(
+            [self.page("a", "ola mundo"), self.page("b", "mundo ola"), self.page("c", "ola mundo")]
+        )
+        self.index.commit_many(["http://s.test/" + name for name in "abc"])
+        self.assertEqual(urls(self.index.search(["ola", "mundo"], 0, 1)), ["http://s.test/a"])
+        self.assertEqual(urls(self.index.search(["ola", "mundo"], 1, 1)), ["http://s.test/c"])
+
+    def test_searches_do_not_wait_for_a_write_in_progress(self):
+        """With the write lock held (a commit running) a search, a size and a PeerSync read still answer at once."""
+        add_page(self.index, "http://s.test/a", "common")
+        answers = []
+
+        def read():
+            """Read the index while the write lock is held."""
+            answers.append(urls(self.index.search(["common"])))
+            answers.append(self.index.size())
+            answers.append(self.index.fingerprints()[0] >= 0)
+
+        with self.index.lock:
+            thread = threading.Thread(target=read)
+            thread.start()
+            thread.join(5)
+            finished = not thread.is_alive()
+        self.assertTrue(finished, "a read waited for the write lock")
+        self.assertEqual(answers, [["http://s.test/a"], 1, True])
+
+    def test_a_search_never_sees_half_a_batch(self):
+        """While batches are being committed, every search sees a multiple of the batch size, never part of one."""
+        failures = []
+        stop = threading.Event()
+
+        def writer():
+            """Commit batches of 5 pages until told to stop."""
+            for batch in range(20):
+                pages = [self.page("%d-%d" % (batch, number)) for number in range(5)]
+                self.index.add_pending_many(pages)
+                self.index.commit_many([page["url"] for page in pages])
+            stop.set()
+
+        def reader():
+            """Search until the writer is done, checking each answer."""
+            while not stop.is_set():
+                found = len(self.index.search(["common"]))
+                if found % 5 != 0:
+                    failures.append(found)
+
+        threads = [threading.Thread(target=writer)] + [threading.Thread(target=reader) for _ in range(3)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+        self.assertEqual(failures, [])
+        self.assertEqual(len(self.index.search(["common"])), 100)
+
+
 if __name__ == "__main__":
     unittest.main()

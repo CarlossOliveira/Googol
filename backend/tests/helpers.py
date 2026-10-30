@@ -140,6 +140,7 @@ class FakeBarrel:
         results (list[googol_pb2.Result]): What Search answers.
         error (grpc.RpcError | None): If set, every call raises it.
         searched (list[list[str]]): The terms of each Search received.
+        requests (list[tuple[int, int]]): The (offset, limit) of each Search received.
     """
 
     def __init__(self, results=(), error=None):
@@ -152,21 +153,26 @@ class FakeBarrel:
         self.results = list(results)
         self.error = error
         self.searched = []
+        self.requests = []
 
     def Search(self, request, timeout=None):
         """Answer a search.
 
         Args:
-            request (googol_pb2.BarrelSearchRequest): The terms.
+            request (googol_pb2.BarrelSearchRequest): The terms, offset and limit.
             timeout (float | None): Ignored.
 
         Returns:
-            googol_pb2.SearchResponse: results.
+            googol_pb2.SearchResponse: results from the offset, at most limit of them (all if the limit is 0).
         """
         self.searched.append(list(request.terms))
+        self.requests.append((request.offset, request.limit))
         if self.error is not None:
             raise self.error
-        return googol_pb2.SearchResponse(results=self.results)
+        results = self.results[request.offset :]
+        if request.limit > 0:
+            results = results[: request.limit]
+        return googol_pb2.SearchResponse(results=results)
 
     def Size(self, request, timeout=None):
         """Answer a size.

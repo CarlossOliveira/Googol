@@ -2,8 +2,9 @@
 
 Layer 2 (barrel component). A page arrives in two steps (the reliable multicast of the Downloader workers):
 add_pending stores it apart, not searchable; commit moves it into the index once every barrel of the pool has it.
-Each step is one transaction: either all of it (docs, words, inlinks) is on disk or none of it is. A URL is the page's
-identity (each URL is crawled once), so a page already there is ignored: both steps are safe to repeat.
+Each step is one transaction, for one page or for a batch of them: either all of it (docs, words, inlinks) is on disk
+or none of it is. A URL is the page's identity (each URL is crawled once), so a page already there is ignored: both
+steps are safe to repeat.
 
 The ZODB root holds six OOBTrees:
 
@@ -16,9 +17,14 @@ The ZODB root holds six OOBTrees:
 
 The last two let two barrels find out what one lacks (PeerSync): equal fingerprints mean equal groups, so only the
 groups that differ are compared url by url. Both are updated in the same transaction as the commit that changes them.
+
+Writes go through one connection behind a lock. Reads (searches, PeerSync) each open their own read-only connection:
+ZODB gives it a consistent snapshot of the last commit, so a search never waits for a write nor sees half of one.
 """
 
+import heapq
 import threading
+from contextlib import contextmanager
 
 import transaction
 import ZODB
@@ -32,19 +38,21 @@ GROUPS = 256
 
 
 class Index:
-    """The index of one barrel. Thread-safe: one ZODB connection behind one lock.
+    """The index of one barrel. Thread-safe: writes one at a time on one connection, reads on connections of their own.
 
     Attributes:
-        lock (threading.Lock): Every operation holds it, so they run one at a time.
+        lock (threading.Lock): Every write (add_pending, commit, add, close) holds it, so they run one at a time.
+            Reads do not take it.
         db (ZODB.DB): The database in the barrel's file.
-        tm (transaction.TransactionManager): The connection's transactions (explicit: the default one is per
+        tm (transaction.TransactionManager): The write connection's transactions (explicit: the default one is per
             thread, and gRPC uses many).
-        docs (BTrees.OOBTree.OOBTree): url -> (title, snippet, words, links) of the searchable pages.
-        pending (BTrees.OOBTree.OOBTree): url -> the same tuple, acked but not committed.
-        index (BTrees.OOBTree.OOBTree): word -> OOTreeSet of urls.
-        inlinks (BTrees.OOBTree.OOBTree): url -> OOTreeSet of the urls linking to it.
-        groups (BTrees.OOBTree.OOBTree): group number -> OOTreeSet of the committed urls in it.
-        group_prints (BTrees.OOBTree.OOBTree): group number -> fingerprint (XOR of the 64-bit hashes of its urls).
+        docs (BTrees.OOBTree.OOBTree): url -> (title, snippet, words, links) of the searchable pages (write connection).
+        pending (BTrees.OOBTree.OOBTree): url -> the same tuple, acked but not committed (write connection).
+        index (BTrees.OOBTree.OOBTree): word -> OOTreeSet of urls (write connection).
+        inlinks (BTrees.OOBTree.OOBTree): url -> OOTreeSet of the urls linking to it (write connection).
+        groups (BTrees.OOBTree.OOBTree): group number -> OOTreeSet of the committed urls in it (write connection).
+        group_prints (BTrees.OOBTree.OOBTree): group number -> fingerprint (XOR of the 64-bit hashes of its urls)
+            (write connection).
     """
 
     def __init__(self, path):
@@ -53,8 +61,6 @@ class Index:
         Args:
             path (str): The ZODB file, e.g. data/barrel-localhost-9101.fs.
         """
-        # ponytail: one connection behind one lock, so operations run one at a time and ZODB never raises
-        # ConflictError; a connection per thread (and retrying conflicts) if searches must run in parallel
         self.lock = threading.Lock()
         self.db = ZODB.DB(ZODB.FileStorage.FileStorage(path))
         self.db.pack()  # drop the old object versions every commit leaves behind, or the file only grows
@@ -81,6 +87,24 @@ class Index:
                 self._register(url)
         self.tm.commit()
 
+    @contextmanager
+    def _reader(self):
+        """Open a read-only connection for one read, and close it after.
+
+        Its view is the database as of the last commit when it was opened, so the read never sees half a write and
+        never waits for one. ZODB keeps closed connections in a pool, with their caches, for the next read.
+
+        Yields:
+            ZODB.Connection.Connection root: The root mapping of that connection (docs, index, inlinks...).
+        """
+        manager = transaction.TransactionManager()
+        connection = self.db.open(manager)
+        try:
+            yield connection.root()
+        finally:
+            manager.abort()
+            connection.close()
+
     def add_pending(self, url, title, snippet, words, links):
         """Store a page as pending (step 1), in one transaction.
 
@@ -94,16 +118,33 @@ class Index:
         Returns:
             bool: False if it was already pending or committed (nothing changes), True if stored now.
         """
+        page = {"url": url, "title": title, "snippet": snippet, "words": words, "links": links}
+        return self.add_pending_many([page]) > 0
+
+    def add_pending_many(self, pages):
+        """Store several pages as pending (step 1), all in one transaction.
+
+        Args:
+            pages (list[dict]): {url, title, snippet, words, links} of each page.
+
+        Returns:
+            int: How many were stored now (the ones already pending or committed are ignored).
+        """
         with self.lock:
-            if url in self.docs or url in self.pending:
-                return False
+            stored = 0
             try:
-                self.pending[url] = (title, snippet, tuple(words), tuple(links))  # a tuple: replaced, never changed
+                for page in pages:
+                    url = page["url"]
+                    if url in self.docs or url in self.pending:
+                        continue
+                    # a tuple: replaced, never changed
+                    self.pending[url] = (page["title"], page["snippet"], tuple(page["words"]), tuple(page["links"]))
+                    stored += 1
                 self.tm.commit()
             except Exception:
                 self.tm.abort()
                 raise
-            return True
+            return stored
 
     def commit(self, url):
         """Make a pending page searchable (step 2), in one transaction.
@@ -117,15 +158,30 @@ class Index:
         Returns:
             bool: True if it is committed now (or already was), False if this barrel never got it.
         """
+        return self.commit_many([url])
+
+    def commit_many(self, urls):
+        """Make several pending pages searchable (step 2), all in one transaction.
+
+        All or nothing: if this barrel never got one of the pages, nothing is committed.
+
+        Args:
+            urls (list[str]): The pages' URLs.
+
+        Returns:
+            bool: True if every page is committed now (or already was), False if this barrel never got one of them.
+        """
         with self.lock:
-            if url in self.docs:
-                return True
-            if url not in self.pending:
-                return False
-            doc = self.pending[url]
+            for url in urls:
+                if url not in self.docs and url not in self.pending:
+                    return False
             try:
-                del self.pending[url]
-                self._store(url, doc)
+                for url in urls:
+                    if url in self.docs:
+                        continue  # committed before, or earlier in this same batch
+                    doc = self.pending[url]
+                    del self.pending[url]
+                    self._store(url, doc)
                 self.tm.commit()
             except Exception:
                 self.tm.abort()  # undo the half-made changes, in memory too
@@ -197,39 +253,50 @@ class Index:
             tree[key] = OOTreeSet()
         tree[key].add(url)
 
-    def search(self, terms):
+    def search(self, terms, offset=0, limit=0):
         """Find the pages of a search, most inbound links first.
 
         The inverted index gives the pages with every term; with more than one term, each of those is then checked
-        for the terms side by side, in order (exact phrase).
+        for the terms side by side, in order (exact phrase). Only the pages asked for are returned, and only their
+        title and snippet are read.
 
         Args:
             terms (list[str]): Lower-case words, in query order (one term: pages with that word).
+            offset (int): How many of the best pages to skip.
+            limit (int): Most pages to return after the offset; 0 means all of them.
 
         Returns:
-            list[dict]: {url, title, snippet} of each page found; ties in URL order.
+            list[dict]: {url, title, snippet} of each page asked for; ties in URL order.
         """
-        with self.lock:
+        with self._reader() as root:
+            index = root["index"]
+            docs = root["docs"]
+            inlinks = root["inlinks"]
             found = None
             for term in terms:
-                if term not in self.index:
+                if term not in index:
                     return []
                 if found is None:
-                    found = self.index[term]
+                    found = index[term]
                 else:
-                    found = intersection(found, self.index[term])
+                    found = intersection(found, index[term])
             if found is None:
                 return []
             phrase = tuple(terms)
             ranked = []
             for url in found:
-                if len(phrase) > 1 and not self._has_phrase(self.docs[url][2], phrase):
+                if len(phrase) > 1 and not self._has_phrase(docs[url][2], phrase):
                     continue
-                ranked.append((-self._inlink_count(url), url))  # most inlinks first, ties in URL order
-            ranked.sort()
+                ranked.append((-self._inlink_count(inlinks, url), url))  # most inlinks first, ties in URL order
+            if limit > 0:
+                best = heapq.nsmallest(offset + limit, ranked)  # no need to sort what is not returned
+                wanted = best[offset:]
+            else:
+                ranked.sort()
+                wanted = ranked[offset:]
             results = []
-            for _, url in ranked:
-                title, snippet, _, _ = self.docs[url]
+            for _, url in wanted:
+                title, snippet, _, _ = docs[url]
                 results.append({"url": url, "title": title, "snippet": snippet})
             return results
 
@@ -251,17 +318,18 @@ class Index:
             start += 1
         return False
 
-    def _inlink_count(self, url):
-        """Count the pages linking to a URL. Call with lock held.
+    def _inlink_count(self, inlinks, url):
+        """Count the pages linking to a URL.
 
         Args:
+            inlinks (BTrees.OOBTree.OOBTree): The inlinks tree of the connection being read.
             url (str): The URL.
 
         Returns:
             int: How many committed pages link to it.
         """
-        if url in self.inlinks:
-            return len(self.inlinks[url])
+        if url in inlinks:
+            return len(inlinks[url])
         return 0
 
     def inlinks_of(self, url):
@@ -273,9 +341,10 @@ class Index:
         Returns:
             list[str]: The URLs of the committed pages that link to it.
         """
-        with self.lock:
-            if url in self.inlinks:
-                return list(self.inlinks[url])
+        with self._reader() as root:
+            inlinks = root["inlinks"]
+            if url in inlinks:
+                return list(inlinks[url])
             return []
 
     def fingerprints(self):
@@ -285,10 +354,11 @@ class Index:
             list[int]: GROUPS numbers, each the XOR of the 64-bit hashes of the group's URLs (0 for an empty group).
             Two barrels with the same URLs in a group have the same number there.
         """
-        with self.lock:
+        with self._reader() as root:
+            group_prints = root["group_prints"]
             prints = []
             for group in range(GROUPS):
-                prints.append(self.group_prints.get(group, 0))
+                prints.append(group_prints.get(group, 0))
             return prints
 
     def urls_in(self, group):
@@ -300,9 +370,10 @@ class Index:
         Returns:
             list[str]: Its URLs (none for an empty group).
         """
-        with self.lock:
-            if group in self.groups:
-                return list(self.groups[group])
+        with self._reader() as root:
+            groups = root["groups"]
+            if group in groups:
+                return list(groups[group])
             return []
 
     def missing(self, urls):
@@ -316,10 +387,11 @@ class Index:
         Returns:
             list[str]: Those not in docs, in the same order.
         """
-        with self.lock:
+        with self._reader() as root:
+            docs = root["docs"]
             absent = []
             for url in urls:
-                if url not in self.docs:
+                if url not in docs:
                     absent.append(url)
             return absent
 
@@ -332,18 +404,19 @@ class Index:
         Returns:
             list[dict]: {url, title, snippet, words, links} of each one committed here (the others are skipped).
         """
-        with self.lock:
+        with self._reader() as root:
+            docs = root["docs"]
             found = []
             for url in urls:
-                if url in self.docs:
-                    title, snippet, words, links = self.docs[url]
+                if url in docs:
+                    title, snippet, words, links = docs[url]
                     found.append(
                         {"url": url, "title": title, "snippet": snippet, "words": list(words), "links": list(links)}
                     )
             return found
 
     def close(self):
-        """Close the database, after the operation in progress (it holds the lock) has finished.
+        """Close the database, after the write in progress (it holds the lock) has finished.
 
         Nothing may use the index afterwards.
         """
@@ -356,5 +429,5 @@ class Index:
         Returns:
             int: Number of committed pages.
         """
-        with self.lock:
-            return len(self.docs)
+        with self._reader() as root:
+            return len(root["docs"])

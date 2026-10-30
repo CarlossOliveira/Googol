@@ -111,6 +111,34 @@ class ReliableMulticastTest(unittest.TestCase):
             self.stubs.get(self.a).Commit(googol_pb2.UrlRequest(url="http://site.test/never"), timeout=3)
         self.assertEqual(error.exception.code(), grpc.StatusCode.NOT_FOUND)
 
+    def test_batch_is_acked_then_committed_in_one_call_each(self):
+        """IndexPages stores several pages as pending; CommitPages makes them all searchable."""
+        stub = self.stubs.get(self.a)
+        pages = [dict(PAGE, url="http://site.test/%d" % number) for number in range(3)]
+        stub.IndexPages(googol_pb2.PageList(pages=[googol_pb2.Page(**page) for page in pages]), timeout=3)
+        self.assertEqual(self.size(self.a), 0)
+        stub.CommitPages(googol_pb2.UrlList(urls=[page["url"] for page in pages]), timeout=3)
+        self.assertEqual(self.size(self.a), 3)
+
+    def test_commit_of_a_batch_with_a_page_never_received(self):
+        """CommitPages answers NOT_FOUND and commits nothing if one page never arrived, so the worker sends all again."""
+        stub = self.stubs.get(self.a)
+        stub.IndexPages(googol_pb2.PageList(pages=[googol_pb2.Page(**PAGE)]), timeout=3)
+        with self.assertRaises(grpc.RpcError) as error:
+            stub.CommitPages(googol_pb2.UrlList(urls=[PAGE["url"], "http://site.test/never"]), timeout=3)
+        self.assertEqual(error.exception.code(), grpc.StatusCode.NOT_FOUND)
+        self.assertEqual(self.size(self.a), 0)
+
+    def test_search_returns_the_slice_asked_for(self):
+        """Search with offset and limit returns only that part of the ranking."""
+        pages = [dict(PAGE, url="http://site.test/%d" % number) for number in range(5)]
+        self.assertTrue(self.publisher.deliver_many(pages))
+        stub = self.stubs.get(self.a)
+        everything = [r.url for r in stub.Search(googol_pb2.BarrelSearchRequest(terms=["coimbra"]), timeout=3).results]
+        self.assertEqual(len(everything), 5)
+        asked = googol_pb2.BarrelSearchRequest(terms=["coimbra"], offset=1, limit=2)
+        self.assertEqual([r.url for r in stub.Search(asked, timeout=3).results], everything[1:3])
+
     def test_barrel_down_means_the_page_is_searchable_nowhere(self):
         """If a replica does not answer, the page is not searchable on the other one either (consistency)."""
         self.server_b.stop(0).wait()

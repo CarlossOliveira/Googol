@@ -1,4 +1,4 @@
-"""Tests of Worker: crawling URLs from the Gateways, asking CanFetch, and handing pages to the Publisher."""
+"""Tests of Worker: crawling URLs from the Gateways, checking robots.txt, and handing pages to the Publisher."""
 
 import unittest
 from unittest import mock
@@ -22,10 +22,11 @@ class FakeGatewayStub:
         next_calls (int): How many NextUrl calls were made.
         added (list[list[str]]): The links of each AddUrls.
         indexed (list[str]): The URLs reported by Indexed.
-        forbidden (set[str]): The URLs CanFetch refuses.
-        can_fetch_timeouts (list[float]): The timeout of each CanFetch call.
+        robots_status (int): The status of the robots.txt GetRobots gives (404: the site has none).
+        robots_text (str): Its body.
+        get_robots_timeouts (list[float]): The timeout of each GetRobots call.
         error (Exception | None): If set, NextUrl raises it.
-        can_fetch_error (Exception | None): If set, CanFetch raises it.
+        get_robots_error (Exception | None): If set, GetRobots raises it.
     """
 
     def __init__(self, urls=()):
@@ -38,10 +39,11 @@ class FakeGatewayStub:
         self.next_calls = 0
         self.added = []
         self.indexed = []
-        self.forbidden = set()
-        self.can_fetch_timeouts = []
+        self.robots_status = 404
+        self.robots_text = ""
+        self.get_robots_timeouts = []
         self.error = None
-        self.can_fetch_error = None
+        self.get_robots_error = None
 
     def NextUrl(self, request, timeout=None):
         """Give the next URL.
@@ -60,20 +62,20 @@ class FakeGatewayStub:
             return googol_pb2.UrlRequest(url=self.urls.pop(0))
         return googol_pb2.UrlRequest(url="")
 
-    def CanFetch(self, request, timeout=None):
-        """Answer from the forbidden set.
+    def GetRobots(self, request, timeout=None):
+        """Give the robots.txt the test set up.
 
         Args:
-            request (googol_pb2.UrlRequest): The URL.
+            request (googol_pb2.UrlRequest): A URL of the site.
             timeout (float | None): Recorded.
 
         Returns:
-            googol_pb2.CanFetchResponse: known, and allowed unless the URL is in ``forbidden``.
+            googol_pb2.RobotsResponse: Known, with ``robots_status`` and ``robots_text``.
         """
-        self.can_fetch_timeouts.append(timeout)
-        if self.can_fetch_error is not None:
-            raise self.can_fetch_error
-        return googol_pb2.CanFetchResponse(known=True, allowed=request.url not in self.forbidden)
+        self.get_robots_timeouts.append(timeout)
+        if self.get_robots_error is not None:
+            raise self.get_robots_error
+        return googol_pb2.RobotsResponse(known=True, status=self.robots_status, text=self.robots_text)
 
     def AddUrls(self, request, timeout=None):
         """Record the links.
@@ -212,24 +214,27 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(self.gateway.indexed, [])
 
     def test_url_forbidden_by_robots_txt_is_not_downloaded(self):
-        """A URL the Gateway's CanFetch refuses is skipped without being requested, and nothing is submitted."""
+        """A URL the site's robots.txt (from the Gateway) disallows is skipped without being requested."""
         self.gateway.urls = [self.base + "/a"]
-        self.gateway.forbidden.add(self.base + "/a")
+        self.gateway.robots_status = 200
+        self.gateway.robots_text = "User-agent: *\nDisallow: /a\n"
         self.worker.step()
         self.assertNotIn("/a", self.hits)
         self.assertEqual(self.publisher.submitted, [])
         self.assertEqual(self.gateway.added, [])
 
-    def test_can_fetch_is_a_short_call(self):
-        """The Gateway downloads nothing, so CanFetch only gets the normal rpc_timeout."""
-        self.gateway.urls = [self.base + "/a"]
+    def test_robots_are_asked_once_per_site_not_once_per_url(self):
+        """The worker keeps the site's rules: the second URL of the site does not ask the Gateway again."""
+        self.gateway.urls = [self.base + "/a", self.base + "/b"]
         self.worker.step()
-        self.assertEqual(self.gateway.can_fetch_timeouts, [1])
+        self.worker.step()
+        self.assertEqual(self.gateway.get_robots_timeouts, [1])
+        self.assertEqual(len(self.publisher.submitted), 2)
 
-    def test_gateway_failing_on_can_fetch_skips_the_url_and_the_worker_goes_on(self):
-        """If CanFetch fails the URL is skipped (nothing is requested) and the worker lives."""
+    def test_gateway_failing_on_get_robots_skips_the_url_and_the_worker_goes_on(self):
+        """If GetRobots fails the URL is skipped (nothing is requested) and the worker lives."""
         self.gateway.urls = [self.base + "/a"]
-        self.gateway.can_fetch_error = helpers.FakeRpcError(grpc.StatusCode.UNAVAILABLE)
+        self.gateway.get_robots_error = helpers.FakeRpcError(grpc.StatusCode.UNAVAILABLE)
         self.assertTrue(self.worker.step())
         self.assertNotIn("/a", self.hits)
         self.assertEqual(self.publisher.submitted, [])
