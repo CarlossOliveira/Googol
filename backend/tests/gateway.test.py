@@ -191,6 +191,123 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(next_url(gateway), "http://site.test/a")
 
 
+class FakeRobots:
+    """A Robots store that answers from a dict and records what is published.
+
+    Attributes:
+        verdicts (dict[str, bool]): For each URL, what check answers; a URL not in it is unknown (None).
+        stored (list[tuple[str, int, str]]): (site, status, text) of each store call.
+    """
+
+    def __init__(self, verdicts=None):
+        """Start with the verdicts.
+
+        Args:
+            verdicts (dict[str, bool] | None): What check answers per URL.
+        """
+        self.verdicts = verdicts or {}
+        self.stored = []
+
+    def check(self, url):
+        """Answer for a URL.
+
+        Args:
+            url (str): The URL.
+
+        Returns:
+            bool | None: Its verdict, None if unknown.
+        """
+        return self.verdicts.get(url)
+
+    def store(self, site, status, text):
+        """Record a publication.
+
+        Args:
+            site (str): The site.
+            status (int): The status.
+            text (str): The body.
+
+        Returns:
+            bool: Always True.
+        """
+        self.stored.append((site, status, text))
+        return True
+
+
+class RobotsRpcTest(unittest.TestCase):
+    """CanFetch answers the workers from the published robots.txt rules; PublishRobots takes them, checked."""
+
+    def setUp(self):
+        """A Gateway whose Robots store is a fake."""
+        self.gateway = make_gateway({"b:1": helpers.FakeBarrel()})
+        self.robots = FakeRobots({"http://site.test/private": False, "http://site.test/public": True})
+        self.gateway.robots = self.robots
+
+    def can_fetch(self, url):
+        """Ask CanFetch, as a worker does.
+
+        Args:
+            url (str): The URL.
+
+        Returns:
+            googol_pb2.CanFetchResponse: The answer.
+        """
+        return self.gateway.CanFetch(googol_pb2.UrlRequest(url=url), CONTEXT)
+
+    def publish(self, site, status=200, text="User-agent: *\n"):
+        """Publish a robots.txt, as a worker does.
+
+        Args:
+            site (str): The site.
+            status (int): The HTTP status of its robots.txt.
+            text (str): Its body.
+        """
+        request = googol_pb2.RobotsRequest(site=site, status=status, text=text)
+        self.gateway.PublishRobots(request, CONTEXT)
+
+    def test_answers_from_the_published_rules(self):
+        """A known URL gets known=True and the verdict."""
+        refused = self.can_fetch("http://site.test/private")
+        self.assertTrue(refused.known)
+        self.assertFalse(refused.allowed)
+        allowed = self.can_fetch("http://site.test/public")
+        self.assertTrue(allowed.known)
+        self.assertTrue(allowed.allowed)
+
+    def test_site_without_rules_is_unknown_so_the_worker_publishes(self):
+        """No rules yet: known=False, and the Gateway downloaded nothing."""
+        answer = self.can_fetch("http://new.test/page")
+        self.assertFalse(answer.known)
+
+    def test_unsafe_url_is_refused(self):
+        """CanFetch refuses a URL that fails is_safe_url with INVALID_ARGUMENT."""
+        for url in ("file:///etc/passwd", "http://exa mple.test/", "http://user:pw@site.test/", ""):
+            with self.assertRaises(helpers.Aborted) as error:
+                self.can_fetch(url)
+            self.assertEqual(error.exception.code, grpc.StatusCode.INVALID_ARGUMENT, repr(url))
+
+    def test_publish_keeps_the_rules(self):
+        """A valid publication reaches the store."""
+        self.publish("http://new.test", 200, "User-agent: *\nDisallow: /x\n")
+        self.assertEqual(self.robots.stored, [("http://new.test", 200, "User-agent: *\nDisallow: /x\n")])
+
+    def test_publish_is_checked_at_the_border(self):
+        """A site with a path or credentials, an odd status or a huge body is refused and nothing is stored."""
+        bad = [
+            dict(site="http://new.test/path"),
+            dict(site="http://user:pw@new.test"),
+            dict(site="file:///etc"),
+            dict(site="http://new.test", status=99),
+            dict(site="http://new.test", status=600),
+            dict(site="http://new.test", text="x" * (500 * 1024 + 1)),
+        ]
+        for arguments in bad:
+            with self.assertRaises(helpers.Aborted) as error:
+                self.publish(**arguments)
+            self.assertEqual(error.exception.code, grpc.StatusCode.INVALID_ARGUMENT, arguments["site"])
+        self.assertEqual(self.robots.stored, [])
+
+
 class SearchTest(unittest.TestCase):
     """Search returns the Barrel's results 10 at a time."""
 

@@ -60,6 +60,8 @@ if __name__ == "__main__":
         float(config.get("DISCONNECT_CHECK")),
         int(config.get("MAX_URL_LENGTH")),
         int(config.get("MAX_QUEUE")),
+        config.get("USER_AGENT"),
+        float(config.get("ROBOTS_TTL")),
     )
     limit = int(config.get("GATEWAY_MAX_THREADS"))
     server = grpc.server(ThreadPerTask(limit), maximum_concurrent_rpcs=limit)

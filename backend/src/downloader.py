@@ -3,7 +3,10 @@
 Run from backend/:  python src/downloader.py host:port   (config comes from backend/googol.properties)
 host:port is where this Downloader is on the network: it does not listen there, it only names the process (in its
 log file and its log lines). It takes URLs from every Gateway and writes to every Barrel in the config.
-Start as many Downloaders (on as many machines) as wanted: they share the Gateways' queue.
+Start as many Downloaders (on as many machines) as wanted: they share the Gateways' queue and robots.txt cache.
+
+The workers share one Publisher: it holds the buffer of crawled pages and SENDERS threads that deliver them to the
+Barrels, so the wait for the ACKs does not stop the crawl.
 """
 
 import logging
@@ -14,7 +17,6 @@ from services.common.config.config import Config
 from services.common.config.resources import Resources
 from services.common.log.start_logging import start_logging
 from services.downloader.components.publisher import Publisher
-from services.downloader.components.robots import Robots
 from services.downloader.worker import Worker
 
 #: The configuration, re-read when googol.properties changes.
@@ -53,18 +55,18 @@ if __name__ == "__main__":
         int(config.get("LOG_MAX_BYTES")),
         int(config.get("LOG_BACKUPS")),
     )
+    worker_count = int(config.get("WORKERS"))
     publisher = Publisher(
         barrels,
         float(config.get("BARREL_TIMEOUT")),
         int(config.get("MAX_RETRIES")),
         float(config.get("PROBE_INTERVAL")),
         float(config.get("ROUND_GAP")),
+        int(config.get("BUFFER_SIZE")) * worker_count,
+        int(config.get("SENDERS")),
+        float(config.get("BARREL_WAIT_MAX")),
     )
-    robots = Robots(
-        float(config.get("FETCH_TIMEOUT")),
-        config.get("USER_AGENT"),
-        float(config.get("ROBOTS_TTL")),
-    )
+    publisher.start()
     retry_pauses = []
     for pause in config.get_list("FETCH_RETRY_PAUSES"):
         retry_pauses.append(float(pause))
@@ -72,17 +74,14 @@ if __name__ == "__main__":
     for code in config.get_list("FETCH_RETRY_CODES"):
         retry_codes.append(int(code))
     workers = []
-    for i in range(int(config.get("WORKERS"))):
+    for i in range(worker_count):
         worker = Worker(
             "worker-%d" % i,
             gateways,
             publisher,
-            robots,
-            int(config.get("BUFFER_SIZE")),
             float(config.get("FETCH_TIMEOUT")),
             float(config.get("BARREL_TIMEOUT")),
             float(config.get("NEXT_URL_WAIT")),
-            float(config.get("BARREL_WAIT_MAX")),
             float(config.get("GATEWAY_RETRY")),
             int(config.get("MAX_WORDS")),
             retry_pauses,
@@ -103,9 +102,12 @@ if __name__ == "__main__":
         log.info("stopping")
         for worker in workers:
             worker.stop()
-        # a worker waiting for a URL or a web server ends when that call does, at most this long
+        # a worker waiting for a URL, a robots.txt or a web server ends when that call does, at most this long
         wait = float(config.get("NEXT_URL_WAIT"))
-        wait += float(config.get("BARREL_TIMEOUT")) + float(config.get("FETCH_TIMEOUT"))
+        wait += float(config.get("BARREL_TIMEOUT")) + 2 * float(config.get("FETCH_TIMEOUT"))
         for worker in workers:
             worker.join(timeout=wait)
+        # no worker submits any more: the senders deliver what is buffered once more and end
+        publisher.stop()
+        publisher.join(timeout=2 * float(config.get("BARREL_TIMEOUT")))
         log.info("stopped")

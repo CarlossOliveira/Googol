@@ -174,5 +174,39 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(fetch(self.base + "/Página", 5), "<html>accent</html>")
 
 
+class FetchRobotsTest(unittest.TestCase):
+    """fetch_robots gives the status and body of a site's robots.txt, for the worker to publish."""
+
+    def setUp(self):
+        """Start a local Web server with a robots.txt that can be changed."""
+        self.routes = {"/robots.txt": (200, "text/plain", "User-agent: *\nDisallow: /áé\n".encode("utf-8"))}
+        self.server, self.base, self.hits = helpers.start_web_server(self.routes)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def test_returns_status_and_text(self):
+        """A 200 gives its status and the decoded body."""
+        self.assertEqual(web.fetch_robots(self.base, 5), (200, "User-agent: *\nDisallow: /áé\n"))
+
+    def test_error_status_is_a_result(self):
+        """A 404 or a 503 is returned with an empty body, not raised: the worker publishes or decides on it."""
+        del self.routes["/robots.txt"]
+        self.assertEqual(web.fetch_robots(self.base, 5), (404, ""))
+        self.routes["/robots.txt"] = (503, "text/plain", b"down")
+        self.assertEqual(web.fetch_robots(self.base, 5), (503, ""))
+
+    def test_unreachable_site_raises(self):
+        """A site that refuses the connection raises URLError: there is nothing to publish."""
+        with self.assertRaises(URLError):
+            web.fetch_robots("http://localhost:1", 2)
+
+    def test_unsafe_site_is_never_requested(self):
+        """The worker does not trust what it is given: an unsafe site raises ValueError without any request."""
+        for site in ("file:///etc", "http://exa mple.test", "http://user:pw@localhost"):
+            with self.assertRaises(ValueError):
+                web.fetch_robots(site, 2)
+        self.assertEqual(self.hits, {})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,15 +7,24 @@ already has, so a failed delivery can always be tried again from the start.
 A barrel that keeps failing is expelled from the pool after ``max_retries`` failures in a row, so that indexing goes
 on without it. Every ``probe_interval`` seconds the expelled barrel is asked its size, and the first time it answers
 it is back in the pool. The pages it missed meanwhile reach it through PeerSync (see Barrel), not from here.
+
+The Publisher also owns the Downloader's page buffer. A worker hands it a crawled page with ``submit`` and goes back to
+crawling; ``senders`` threads deliver the buffered pages, so the wait for the ACKs never stops the crawl. A page that
+cannot be delivered (a barrel does not ack) stays in the buffer and is tried again after a pause (Backoff: 1 s, 2 s,
+4 s ... ``barrel_wait_max``) that all the senders respect. When the buffer is full the workers stop taking URLs
+(``is_full``, ``wait_for_room``).
 """
 
 import logging
+import queue
 import threading
 import time
 
 from google.protobuf import empty_pb2
 
+from services.common.flow.backoff import Backoff
 from services.common.rpc.stubs import Stubs
+from services.common.threads.loop import Loop
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
 #: This module's logger (the entry point decides where the logs go).
@@ -24,10 +33,19 @@ log = logging.getLogger(__name__)
 #: and one round of their retries is one try), when the caller does not say (``ROUND_GAP``). Keep it at the shortest
 #: pause of the workers' Backoff (1 s).
 ROUND_GAP = 1
+#: Pages the buffer holds before the workers stop taking URLs, when the caller does not say (``BUFFER_SIZE`` times
+#: ``WORKERS`` in googol.properties).
+BUFFER_SIZE = 20
+#: Threads that deliver the buffered pages, when the caller does not say (``SENDERS`` in googol.properties).
+SENDERS = 2
+#: Seconds: longest pause between delivery tries, when the caller does not say (``BARREL_WAIT_MAX``).
+BARREL_WAIT_MAX = 30
 
 
 class Publisher:
-    """Delivers pages to the barrels; shared by every worker of a Downloader (its stubs are thread-safe).
+    """Buffers the crawled pages and delivers them to the barrels; shared by every worker of a Downloader.
+
+    Its stubs are thread-safe, and so is the buffer: the workers submit, the sender threads deliver.
 
     Attributes:
         addresses (Callable[[], list[str]]): The barrels of the pool right now (the config is re-read).
@@ -40,10 +58,30 @@ class Publisher:
         failures (dict[str, int]): Failures counted in a row, per barrel; a barrel that commits a page starts again.
         last_failure (dict[str, float]): time.monotonic() of the last failure counted, per barrel.
         expelled (dict[str, float]): For each expelled barrel, time.monotonic() from which it may be probed again.
+        buffer_size (int): Pages the buffer holds before the workers stop taking URLs. A soft limit: workers that
+            checked just before it filled may each add one more.
+        senders (int): Threads that deliver the buffered pages.
+        pending (queue.Queue): The pages waiting for a sender, each a ``(page, on_delivered)`` tuple, oldest first;
+            ``None`` tells a sender to end.
+        buffered (int): Pages in the buffer: waiting, or in a sender's hands until delivered.
+        space (threading.Condition): On ``lock``; notified each time a page leaves the buffer.
+        backoff (Backoff): The pause of the deliveries after a failure, guarded by ``lock``.
+        stopping (threading.Event): Set by stop(); the senders deliver what is left once and end.
+        threads (list[Loop]): The sender threads started.
     """
 
-    def __init__(self, addresses, timeout, max_retries, probe_interval, round_gap=ROUND_GAP):
-        """Deliver to the barrels addresses() gives at each delivery, none of them expelled.
+    def __init__(
+        self,
+        addresses,
+        timeout,
+        max_retries,
+        probe_interval,
+        round_gap=ROUND_GAP,
+        buffer_size=BUFFER_SIZE,
+        senders=SENDERS,
+        barrel_wait_max=BARREL_WAIT_MAX,
+    ):
+        """Deliver to the barrels addresses() gives at each delivery, none of them expelled; senders start with start().
 
         Args:
             addresses (Callable[[], list[str]]): The barrels of the pool right now (host:port).
@@ -51,6 +89,9 @@ class Publisher:
             max_retries (int): Failures in a row after which a barrel is expelled from the pool.
             probe_interval (float): Seconds between the probes of an expelled barrel.
             round_gap (float): Seconds: failures of one barrel closer together than this count as one.
+            buffer_size (int): Pages the buffer holds before the workers stop taking URLs.
+            senders (int): Threads that deliver the buffered pages.
+            barrel_wait_max (float): Seconds: longest pause between delivery tries while some barrel does not answer.
         """
         self.addresses = addresses
         self.timeout = timeout
@@ -62,6 +103,118 @@ class Publisher:
         self.failures = {}
         self.last_failure = {}
         self.expelled = {}
+        self.buffer_size = buffer_size
+        self.senders = senders
+        self.pending = queue.Queue()
+        self.buffered = 0
+        self.space = threading.Condition(self.lock)
+        self.backoff = Backoff(barrel_wait_max)
+        self.stopping = threading.Event()
+        self.threads = []
+
+    def start(self):
+        """Start the sender threads (call it once)."""
+        for number in range(self.senders):
+            sender = Loop("sender-%d" % number, self._send_step)
+            sender.start()
+            self.threads.append(sender)
+
+    def submit(self, page, on_delivered):
+        """Put a crawled page in the buffer; a sender delivers it, so the caller can go on crawling at once.
+
+        Args:
+            page (dict): {url, title, snippet, words, links}, as web.parse returns it.
+            on_delivered (Callable[[], None]): Called by the sender once every barrel committed the page (it never
+                runs for a page lost on shutdown).
+        """
+        with self.lock:
+            self.buffered += 1
+        self.pending.put((page, on_delivered))
+
+    def is_full(self):
+        """Tell whether the buffer is full, so the workers should take no more URLs.
+
+        Returns:
+            bool: True if ``buffer_size`` pages or more are buffered.
+        """
+        with self.lock:
+            return self.buffered >= self.buffer_size
+
+    def wait_for_room(self, timeout):
+        """Sleep until a page leaves a full buffer, or ``timeout`` seconds pass (no spinning).
+
+        Args:
+            timeout (float): Most seconds to wait.
+        """
+        with self.space:
+            if self.buffered >= self.buffer_size:
+                self.space.wait(timeout)
+
+    def stop(self):
+        """Ask the senders to end: each one tries the pages still in the buffer once more, then returns."""
+        self.stopping.set()
+        for _ in self.threads:
+            self.pending.put(None)  # behind the pages already waiting: the senders get to those first
+
+    def join(self, timeout):
+        """Wait for the senders to end, after stop().
+
+        Args:
+            timeout (float): Most seconds to wait for each sender.
+        """
+        for sender in self.threads:
+            sender.join(timeout=timeout)
+
+    def _send_step(self):
+        """Take the oldest page of the buffer and deliver it, retrying after pauses until it works.
+
+        Returns:
+            bool: False once stop() told this sender to end, otherwise True.
+        """
+        item = self.pending.get()  # blocks while the buffer is empty
+        if item is None:
+            return False
+        page, on_delivered = item
+        delivered = False
+        try:
+            delivered = self._deliver_until_done(page)
+        except Exception:  # a bug on this page must not kill the sender, nor make it retry the page for ever
+            log.exception("page dropped, delivery crashed", extra={"url": page["url"]})
+        with self.space:
+            self.buffered -= 1
+            self.space.notify_all()
+        if delivered:
+            try:
+                on_delivered()
+            except Exception as e:  # only a statistic is lost
+                log.warning("after-delivery callback failed", extra={"url": page["url"], "error": repr(e)})
+        elif self.stopping.is_set():
+            log.warning("page lost on shutdown", extra={"url": page["url"]})
+        return True
+
+    def _deliver_until_done(self, page):
+        """Deliver a page, pausing (Backoff) after each failure and trying again.
+
+        Args:
+            page (dict): The page.
+
+        Returns:
+            bool: True once it was delivered. False if stop() was called and the last try failed.
+        """
+        while True:
+            if not self.stopping.is_set():
+                with self.lock:
+                    remaining = self.backoff.retry_at - time.monotonic()
+                if remaining > 0:
+                    self.stopping.wait(remaining)  # like sleep, but stop() wakes it up
+            if self.deliver(page):
+                with self.lock:
+                    self.backoff.ok()
+                return True
+            with self.lock:
+                self.backoff.fail()
+            if self.stopping.is_set():
+                return False
 
     def deliver(self, page):
         """Deliver one page with the two-step reliable multicast, to the barrels of the pool that are not expelled.

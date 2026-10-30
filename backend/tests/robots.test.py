@@ -1,70 +1,70 @@
-"""Tests of Robots: what a site's robots.txt lets the Downloader crawl, and how long the answer is kept."""
+"""Tests of Robots: the Gateway's store of the robots.txt rules that the workers publish (it downloads nothing)."""
 
 import unittest
 
-import helpers
-from services.downloader.components.robots import Robots
+from services.gateway.components.robots import Robots
 
-RULES = b"User-agent: *\nDisallow: /private\nAllow: /private/open\n"
+RULES = "User-agent: *\nDisallow: /private\nAllow: /private/open\n"
+SITE = "http://site.test"
 
 
 class RobotsTest(unittest.TestCase):
-    """Robots follows the rules of the site's robots.txt and fails closed when it cannot read them."""
+    """Robots answers from the published rules and says "unknown" for a site nobody published."""
 
-    def start_site(self, routes):
-        """Start a local Web server.
-
-        Args:
-            routes (dict): The routes, as helpers.start_web_server takes them.
-
-        Returns:
-            str: Its base URL.
-        """
-        server, base, self.hits = helpers.start_web_server(routes)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        return base
+    def test_unknown_site_is_unknown(self):
+        """No rules published: the answer is None, so the asking worker publishes them."""
+        self.assertIsNone(Robots("test-agent").check(SITE + "/page"))
 
     def test_disallowed_paths_are_refused_and_the_rest_allowed(self):
         """A path under Disallow is refused, an Allow inside it and every other path are accepted."""
-        base = self.start_site({"/robots.txt": (200, "text/plain", RULES)})
-        robots = Robots(2, "test-agent")
-        self.assertFalse(robots.allowed(base + "/private/secret"))
-        self.assertTrue(robots.allowed(base + "/private/open"))
-        self.assertTrue(robots.allowed(base + "/public"))
+        robots = Robots("test-agent")
+        self.assertTrue(robots.store(SITE, 200, RULES))
+        self.assertFalse(robots.check(SITE + "/private/secret"))
+        self.assertTrue(robots.check(SITE + "/private/open"))
+        self.assertTrue(robots.check(SITE + "/public"))
 
     def test_missing_robots_txt_allows_everything(self):
-        """A 404 means the site sets no rules."""
-        base = self.start_site({})
-        self.assertTrue(Robots(2, "test-agent").allowed(base + "/anything"))
+        """A 404 (or any client error but 401 and 403) means the site sets no rules."""
+        robots = Robots("test-agent")
+        self.assertTrue(robots.store(SITE, 404, ""))
+        self.assertTrue(robots.check(SITE + "/anything"))
 
     def test_forbidden_robots_txt_closes_the_site(self):
-        """A 403 on robots.txt is read as "keep out"."""
-        base = self.start_site({"/robots.txt": (403, "text/plain", b"no")})
-        self.assertFalse(Robots(2, "test-agent").allowed(base + "/anything"))
+        """A 401 or 403 on robots.txt is read as "keep out"."""
+        for status in (401, 403):
+            robots = Robots("test-agent")
+            self.assertTrue(robots.store(SITE, status, ""))
+            self.assertFalse(robots.check(SITE + "/anything"), status)
 
-    def test_unreadable_robots_txt_closes_the_site_but_is_asked_again(self):
-        """A 503 refuses the URL, is not remembered, and the next URL asks for the file again."""
-        base = self.start_site({"/robots.txt": (503, "text/plain", b"down")})
-        robots = Robots(2, "test-agent")
-        self.assertFalse(robots.allowed(base + "/a"))
-        self.assertFalse(robots.allowed(base + "/b"))
-        self.assertEqual(self.hits["/robots.txt"], 2)
+    def test_server_error_is_not_kept(self):
+        """A 5xx says nothing about the site: nothing is stored, the site stays unknown."""
+        robots = Robots("test-agent")
+        self.assertFalse(robots.store(SITE, 503, ""))
+        self.assertIsNone(robots.check(SITE + "/page"))
 
-    def test_unreachable_site_is_closed(self):
-        """A site that refuses the connection is not crawled."""
-        self.assertFalse(Robots(2, "test-agent").allowed("http://localhost:1/page"))
+    def test_sites_are_separate(self):
+        """The rules of one site (host, scheme and port) never apply to another."""
+        robots = Robots("test-agent")
+        robots.store(SITE, 200, "User-agent: *\nDisallow: /\n")
+        self.assertFalse(robots.check(SITE + "/page"))
+        self.assertIsNone(robots.check("https://site.test/page"))
+        self.assertIsNone(robots.check("http://site.test:8080/page"))
+        self.assertIsNone(robots.check("http://other.test/page"))
 
-    def test_rules_are_kept_for_the_ttl(self):
-        """robots.txt is downloaded once for many URLs of a site, and again once the time to live is over."""
-        base = self.start_site({"/robots.txt": (200, "text/plain", RULES)})
-        robots = Robots(2, "test-agent", ttl=60)
-        robots.allowed(base + "/a")
-        robots.allowed(base + "/b")
-        self.assertEqual(self.hits["/robots.txt"], 1)
-        robots.rules[base] = (robots.rules[base][0], 0)  # expired
-        robots.allowed(base + "/c")
-        self.assertEqual(self.hits["/robots.txt"], 2)
+    def test_rules_expire_after_the_ttl(self):
+        """Once the time to live is over the site is unknown again, so a worker publishes fresh rules."""
+        robots = Robots("test-agent", ttl=60)
+        robots.store(SITE, 200, RULES)
+        self.assertTrue(robots.check(SITE + "/public"))
+        robots.rules[SITE] = (robots.rules[SITE][0], 0)  # expired
+        self.assertIsNone(robots.check(SITE + "/public"))
+
+    def test_published_again_replaces_the_rules(self):
+        """A new publication replaces the old rules of the site."""
+        robots = Robots("test-agent")
+        robots.store(SITE, 200, "User-agent: *\nDisallow: /\n")
+        robots.store(SITE, 404, "")
+        self.assertTrue(robots.check(SITE + "/page"))
 
 
 if __name__ == "__main__":

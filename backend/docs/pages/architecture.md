@@ -9,10 +9,10 @@ pelo seu `host:port` no `googol.properties`.
 flowchart LR
     C["Cliente<br/>src/client.py"]
     subgraph GW["Gateways (src/gateway.py)"]
-        G["Gateway<br/>fila única de URLs + Seen<br/>uma thread por chamada"]
+        G["Gateway<br/>fila única de URLs + Seen<br/>cache de robots.txt<br/>uma thread por chamada"]
     end
     subgraph DL["Downloaders (src/downloader.py)"]
-        W["Workers<br/>buffer de saída"]
+        W["Workers + Publisher<br/>buffer de páginas e entrega"]
     end
     subgraph BR["Barrels (src/barrel.py)"]
         B["Barrel<br/>índice em ZODB"]
@@ -22,9 +22,9 @@ flowchart LR
     C -- "IndexUrl, Search, Inlinks, WatchStats" --> G
     G -- "Search, Inlinks, Size (um Barrel)" --> B
     B -- "RegisterBarrel (heartbeat)" --> G
-    W -- "NextUrl (bloqueante), AddUrls, Indexed" --> G
+    W -- "NextUrl (bloqueante), CanFetch, PublishRobots,<br/>AddUrls, Indexed" --> G
     W -- "1. IndexPage → ACK (todos)<br/>2. Commit (todos)" --> B
-    W -- "HTTP GET" --> WEB
+    W -- "HTTP GET (páginas e robots.txt)" --> WEB
 ```
 
 O código está em camadas, de baixo para cima: **camada 1** (`services/common`, genérico, não sabe o que é um URL ou um

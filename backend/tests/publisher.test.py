@@ -1,5 +1,6 @@
 """Tests of Publisher: the two-step reliable multicast of a page to every Barrel of the pool (ACKs, then commit)."""
 
+import threading
 import unittest
 
 import grpc
@@ -296,6 +297,104 @@ class ExpulsionTest(unittest.TestCase):
         before = len(self.a.calls) + len(self.b.calls)
         self.assertFalse(publisher.deliver(helpers.PAGE))
         self.assertEqual(len(self.a.calls) + len(self.b.calls), before)
+
+
+class BufferTest(unittest.TestCase):
+    """The buffer: submit returns at once, the senders deliver, and a failed page waits and is tried again."""
+
+    def setUp(self):
+        """One flaky barrel, and a Publisher with a buffer of 2 pages and one sender (not started yet)."""
+        self.barrel = FlakyBarrel()
+        self.publisher = Publisher(self.pool, 1, 1000, 30, 0, buffer_size=2, senders=1, barrel_wait_max=1)
+        self.publisher.stubs = helpers.FakeStubs({"a:1": self.barrel})
+        self.addCleanup(self.stop)
+
+    def pool(self):
+        """Return the pool.
+
+        Returns:
+            list[str]: The one barrel.
+        """
+        return ["a:1"]
+
+    def stop(self):
+        """End the senders, so no thread outlives the test."""
+        self.publisher.stop()
+        self.publisher.join(5)
+
+    def test_submitted_page_is_delivered_in_the_background_and_reported(self):
+        """submit returns at once; a sender delivers the page and then calls the callback."""
+        done = threading.Event()
+        self.publisher.start()
+        self.publisher.submit(helpers.PAGE, done.set)
+        self.assertTrue(done.wait(5))
+        self.assertEqual(self.barrel.calls, ["IndexPage", "Commit"])
+        self.assertFalse(self.publisher.is_full())
+        self.assertEqual(self.publisher.buffered, 0)
+
+    def test_page_waits_in_the_buffer_while_the_barrel_is_down_and_goes_when_it_is_back(self):
+        """A barrel that does not ack keeps the page buffered (callback not called); it is delivered after the pause."""
+        done = threading.Event()
+        self.barrel.down = True
+        self.publisher.start()
+        self.publisher.submit(helpers.PAGE, done.set)
+        self.assertFalse(done.wait(0.3))
+        self.assertEqual(self.publisher.buffered, 1)
+        self.barrel.down = False
+        self.assertTrue(done.wait(5))  # the pause is 1 s
+        self.assertEqual(self.publisher.buffered, 0)
+
+    def test_full_buffer_is_reported_and_room_wakes_the_waiter(self):
+        """With buffer_size pages buffered is_full is True; wait_for_room returns when a page has been delivered."""
+        self.barrel.down = True
+        self.publisher.start()
+        for _ in range(2):
+            self.publisher.submit(helpers.PAGE, done_nothing)
+        self.assertTrue(self.publisher.is_full())
+        self.publisher.wait_for_room(0.05)  # nothing leaves: it times out
+        self.assertTrue(self.publisher.is_full())
+        self.barrel.down = False
+        self.publisher.wait_for_room(5)
+        self.assertFalse(self.publisher.is_full())
+
+    def test_stop_tries_a_last_delivery_and_drops_what_cannot_go(self):
+        """On stop each buffered page gets one more try; one that fails is lost (its callback never runs)."""
+        called = []
+        self.barrel.down = True
+        self.publisher.start()
+        self.publisher.submit(helpers.PAGE, called.append)
+        self.publisher.stop()
+        self.publisher.join(5)
+        self.assertEqual(called, [])
+        self.assertEqual(self.publisher.buffered, 0)
+        self.assertGreaterEqual(self.barrel.calls.count("IndexPage"), 1)
+
+    def test_stop_delivers_what_can_still_go(self):
+        """A page buffered when stop() comes, with the barrel up, is delivered before the senders end."""
+        done = threading.Event()
+        self.publisher.start()
+        self.publisher.submit(helpers.PAGE, done.set)
+        self.publisher.stop()
+        self.publisher.join(5)
+        self.assertTrue(done.is_set())
+
+    def test_no_barrels_means_the_page_stays_buffered(self):
+        """With zero barrels nothing is delivered and nothing is lost: the page waits for one to come back."""
+        pool = []
+        publisher = Publisher(lambda: pool, 1, 5, 30, 0, buffer_size=2, senders=1, barrel_wait_max=1)
+        publisher.stubs = helpers.FakeStubs({"a:1": self.barrel})
+        publisher.start()
+        done = threading.Event()
+        publisher.submit(helpers.PAGE, done.set)
+        self.assertFalse(done.wait(0.3))
+        pool.append("a:1")
+        self.assertTrue(done.wait(5))
+        publisher.stop()
+        publisher.join(5)
+
+
+def done_nothing():
+    """Do nothing: the callback of a page whose delivery is not what the test is about."""
 
 
 if __name__ == "__main__":

@@ -31,6 +31,9 @@ USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Ge
 RETRY_CODES = (502, 503, 504)
 #: Pauses in seconds between the tries of one download, so a page is tried len(RETRY_PAUSES) + 1 times.
 RETRY_PAUSES = (1, 2)
+#: Most bytes read from a robots.txt (the standard asks crawlers for at least 500 KiB; the Gateway refuses more).
+#: Not a setting: it is the size the standard gives.
+MAX_ROBOTS_BYTES = 500 * 1024
 #: ASCII characters quote() must keep as they are in a URL (including "%", so existing escapes are not doubled).
 #: Not a setting: it is how URLs are written.
 ASCII_PUNCTUATION = "%/:?=&#@!$'()*+,;~[]"
@@ -78,6 +81,35 @@ def fetch(
             if e.code not in retry_codes or not pauses:
                 raise
             time.sleep(pauses.pop(0))
+
+
+def fetch_robots(site, timeout, user_agent=USER_AGENT):
+    """Download the robots.txt of a site.
+
+    At most ``MAX_ROBOTS_BYTES`` are read. An error answer is a result, not an exception: the worker publishes it, because
+    "this site has no robots.txt" (404) is something the other Downloaders should know too.
+
+    Args:
+        site (str): ``scheme://host:port`` of the site, as site_of gives it.
+        timeout (float): Seconds the server may take to answer.
+        user_agent (str): The User-Agent sent to the web server.
+
+    Returns:
+        tuple[int, str]: The HTTP status of ``site``/robots.txt, and its body (empty unless the status is 2xx).
+
+    Raises:
+        ValueError: The site fails is_safe_url (a worker never trusts what it is given).
+        urllib.error.URLError: The server cannot be reached or times out (nothing to publish).
+    """
+    if not is_safe_url(site):
+        raise ValueError("unsafe site")
+    request = Request(site + "/robots.txt", headers={"User-Agent": user_agent})
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            return response.status, response.read(MAX_ROBOTS_BYTES).decode("utf-8", "replace")
+    except HTTPError as e:
+        e.close()
+        return e.code, ""
 
 
 def _download(url, timeout, user_agent):

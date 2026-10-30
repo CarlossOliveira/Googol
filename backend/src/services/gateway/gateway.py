@@ -27,7 +27,9 @@ from google.protobuf import empty_pb2, json_format, struct_pb2
 from services.common.heartbeat.registry import Registry
 from services.common.text.words import words
 from services.common.url.is_safe_url import MAX_URL_LENGTH, is_safe_url
+from services.common.url.site_of import site_of
 from services.gateway.components.barrel_info import BarrelInfo
+from services.gateway.components.robots import MAX_ROBOTS_BYTES, ROBOTS_TTL, USER_AGENT, Robots
 from services.gateway.components.seen import Seen
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
@@ -59,6 +61,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         barrel_beats (Registry): Which barrels sent a recent heartbeat.
         searches (collections.Counter): How many times each query was searched.
         seen (Seen): Every URL this Gateway accepted.
+        robots (Robots): The robots.txt rules the workers published, shared by every worker that asks CanFetch.
         urls (queue.Queue): URLs waiting for a worker, first come first served; holds at most max_queue.
         queued_at (dict[str, float]): time.monotonic() each URL entered the queue, until its worker reports Indexed.
         index_seconds (float): Total queue-to-searchable time of the URLs reported by Indexed.
@@ -76,6 +79,8 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         disconnect_check=1,
         max_url_length=MAX_URL_LENGTH,
         max_queue=100000,
+        user_agent=USER_AGENT,
+        robots_ttl=ROBOTS_TTL,
     ):
         """Start with an empty queue; the barrels listed now get one grace period before their first heartbeat.
 
@@ -91,6 +96,8 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             max_url_length (int): Longest URL accepted, in characters.
             max_queue (int): Most URLs waiting in the queue; a URL that finds it full is refused (and forgotten, so it
                 can be accepted later).
+            user_agent (str): The User-Agent the workers send, which the robots.txt rules are read for.
+            robots_ttl (float): Seconds the rules of a site's robots.txt are kept.
         """
         self.barrel_timeout = barrel_timeout
         self.next_url_wait = next_url_wait
@@ -110,6 +117,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             self._register(address)
         self.searches = Counter()
         self.seen = Seen()
+        self.robots = Robots(user_agent, robots_ttl)
         self.urls = queue.Queue(maxsize=max_queue)
         # ponytail: a URL whose worker dies never reports Indexed and stays here; drop old entries if that grows
         self.queued_at = {}
@@ -462,6 +470,55 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
                 break
             return googol_pb2.UrlRequest(url=url)
         return googol_pb2.UrlRequest(url="")
+
+    def CanFetch(self, request, context):
+        """Tell a worker whether the robots.txt rules published for the URL's site allow it.
+
+        The Gateway downloads nothing: when it has no rules for the site (never published, or expired) it says so and
+        the worker downloads the robots.txt and sends it with PublishRobots.
+
+        Args:
+            request (googol_pb2.UrlRequest): The URL.
+            context (grpc.ServicerContext): The worker's call.
+
+        Returns:
+            googol_pb2.CanFetchResponse: known False if there are no rules for the site, otherwise allowed.
+
+        Raises:
+            grpc.RpcError: Through context.abort: INVALID_ARGUMENT if the URL is not safe http(s).
+        """
+        if not is_safe_url(request.url, self.max_url_length):
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "invalid URL (only http and https)")
+        verdict = self.robots.check(request.url)
+        if verdict is None:
+            return googol_pb2.CanFetchResponse(known=False, allowed=False)
+        return googol_pb2.CanFetchResponse(known=True, allowed=verdict)
+
+    def PublishRobots(self, request, context):
+        """Keep the robots.txt a worker downloaded, for every Downloader.
+
+        Any caller can publish, so the input is checked: a site that is not a plain http(s) origin, a status outside
+        100..599 and a body over the limit are refused. A server error (5xx) is accepted but not kept.
+
+        Args:
+            request (googol_pb2.RobotsRequest): The site, the status of its /robots.txt and its body.
+            context (grpc.ServicerContext): The worker's call.
+
+        Returns:
+            google.protobuf.empty_pb2.Empty: Nothing.
+
+        Raises:
+            grpc.RpcError: Through context.abort: INVALID_ARGUMENT for a bad site, status or body size.
+        """
+        if not is_safe_url(request.site, self.max_url_length) or site_of(request.site) != request.site:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "site must be scheme://host[:port]")
+        if request.status < 100 or request.status > 599:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "invalid HTTP status")
+        if len(request.text) > MAX_ROBOTS_BYTES:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "robots.txt too long")
+        # ponytail: whoever can call the Gateway can publish rules that close a site; the effect is a smaller crawl
+        self.robots.store(request.site, request.status, request.text)
+        return empty_pb2.Empty()
 
     def AddUrls(self, request, context):
         """Queue the links a worker found in a page (invalid or already accepted ones are dropped).
