@@ -52,6 +52,7 @@ generate_ps1=$(get config.generatePs1) || exit 1
 
 changed=$(git diff --name-only "$1" "$2" -- "$proto" 2>/dev/null)
 if [ -z "$changed" ]; then
+    echo "githook: $proto unchanged, nothing to regenerate"
     exit 0
 fi
 
@@ -66,5 +67,7 @@ case "$(uname -s)" in
 esac
 if [ $? -ne 0 ]; then
     echo "githook: generate failed, run $generate_sh (or $generate_ps1) by hand" >&2
+else
+    echo "githook: gRPC code regenerated"
 fi
 exit 0
