@@ -34,7 +34,8 @@ fi
 if ! "$python" -c "import yaml" >/dev/null 2>&1; then
     echo "githook: PyYAML missing, installing scripts/requirements.txt with $python"
     if ! "$python" -m pip install --quiet --disable-pip-version-check -r scripts/requirements.txt; then
-        echo "githook: install failed, run: $python -m pip install -r scripts/requirements.txt" >&2
+        # A Python from Homebrew (macOS) or a distro refuses a global pip install (PEP 668): use the project's venv.
+        echo "githook: install failed. Create backend/.venv (see the README) and run: backend/.venv/bin/python -m pip install -r scripts/requirements.txt, or set PYTHON" >&2
         exit 1
     fi
 fi
