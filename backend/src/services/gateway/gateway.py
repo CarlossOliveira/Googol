@@ -57,6 +57,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         known_batch (int): Most URLs asked of a barrel in one Known call.
         consistency (Consistency): Whether the live barrels hold the same pages; if they do not (twice in a row),
             Search and Inlinks are refused with RECOVERING until they do.
+        prints (dict[str, list[int]]): The fingerprints of each barrel that answered the last check.
         max_query_length (int): Longest search query accepted, in characters (longer ones are refused, not cut).
         disconnect_check (float): Seconds between the checks of NextUrl and WatchStats that their caller is still
             connected (they block meanwhile, no spinning).
@@ -130,6 +131,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         self.max_search_pages = max_search_pages
         self.known_batch = known_batch
         self.consistency = Consistency(consistency_interval)
+        self.prints = {}
         self.max_query_length = max_query_length
         self.disconnect_check = disconnect_check
         self.max_url_length = max_url_length
@@ -352,14 +354,16 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         """
         with self.lock:
             alive = [(a, self.barrels[a]) for a in self._usable()]
-        found = []
+        found = {}
         for address, info in alive:
             try:
-                found.append(list(info.stub.Fingerprints(empty_pb2.Empty(), timeout=self.barrel_timeout).groups))
+                found[address] = list(info.stub.Fingerprints(empty_pb2.Empty(), timeout=self.barrel_timeout).groups)
             except grpc.RpcError as e:
                 if e.code() in DOWN:
                     self.barrel_beats.stop(address)
-        return found
+        with self.lock:
+            self.prints = found
+        return list(found.values())
 
     def _call(self, context, method, request):
         """Call a method on one usable barrel, the least busy first, skipping those that do not answer.
@@ -493,15 +497,17 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
 
         Returns:
             googol_pb2.StatsResponse: The 10 most common searches (the counts of all barrels added up); per usable
-            barrel its size and the average time it took to answer a search (deciseconds, the processing time, as the
-            barrel measured it); the searchable pages (largest barrel); and the average time from a URL entering the
+            barrel its size, the average time it took to answer a search (deciseconds, the processing time, as the
+            barrel measured it) and whether it is in sync (see Consistency.in_sync); the searchable pages (largest barrel); and the average time from a URL entering the
             queue to its page being searchable.
         """
         addresses = self._usable()
         with self.lock:
             alive = [(a, self.barrels[a]) for a in addresses]
             avg_index = self.index_seconds / self.indexed if self.indexed else 0.0
-        barrels = []
+        self.consistency.recovering(self._fingerprints)
+        averages = {}
+        sizes = {}
         pages = 0
         counts = Counter()
         for address, info in alive:
@@ -516,8 +522,17 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             avg_ds = 0.0
             if searched.searches > 0:
                 avg_ds = searched.search_seconds / searched.searches * 10
-            barrels.append(googol_pb2.BarrelStats(address=address, size=size, avg_ds=round(avg_ds, 1)))
+            averages[address] = round(avg_ds, 1)
+            sizes[address] = size
             pages = max(pages, size)
+        with self.lock:
+            prints = self.prints
+        synced = self.consistency.in_sync(prints, sizes)
+        barrels = []
+        for address, size in sizes.items():
+            barrels.append(
+                googol_pb2.BarrelStats(address=address, size=size, avg_ds=averages[address], in_sync=address in synced)
+            )
         # ponytail: each barrel reports only its SEARCH_STATS_TOP most common queries, so a query that is never in
         # the top of any one barrel but is common over all of them can be missed; raise SEARCH_STATS_TOP if it matters
         ranked = []

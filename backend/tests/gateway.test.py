@@ -788,6 +788,20 @@ class RecoveringTest(unittest.TestCase):
         self.assertTrue(self.refused(partial(search, self.gateway, "coimbra")))
         self.assertTrue(self.refused(partial(search, self.gateway, "coimbra")))
 
+    def test_stats_tell_which_barrel_is_in_sync(self):
+        """The statistics mark the differing Barrel only from the second check on, until it catches up."""
+
+        def in_sync():
+            """Return the in_sync column of the statistics, by Barrel."""
+            return {b.address: b.in_sync for b in self.gateway._stats().barrels}
+
+        self.assertEqual(in_sync(), {"a:1": True, "b:2": True})
+        self.b.prints = [0, 5, 0]
+        self.assertEqual(in_sync(), {"a:1": True, "b:2": True})
+        self.assertEqual(in_sync(), {"a:1": True, "b:2": False})
+        self.b.prints = self.a.prints
+        self.assertEqual(in_sync(), {"a:1": True, "b:2": True})
+
     def test_inlinks_are_refused_too(self):
         """Inlinks read the Barrels as well, so they wait for the recovery too."""
         self.b.prints = [0, 5, 0]
