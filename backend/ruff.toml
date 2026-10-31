@@ -2,8 +2,6 @@ line-length = 120
 extend-exclude = ["src/stubs/proto/*_pb2*.py", "docs/_build", "docs/api"]  # generated code and generated docs
 
 [lint]
-# E/F/W: errors, undefined names, unused imports. D: every module, class and function has a docstring
-# in the Google style (pydocstyle, see .claude/CLAUDE.md "Docstrings").
 select = ["E4", "E7", "E9", "F", "W", "D"]
 ignore = ["E731", "E741"]  # deliberate short lambda / comprehension names
 

@@ -25,7 +25,7 @@ class Seen:
         """
         self.lock = threading.Lock()
         self.max_size = max_size
-        # ponytail: first in, first out (a URL seen again keeps its place); an LRU would keep the busy ones longer
+        # shortcut: first in, first out (a URL seen again keeps its place); an LRU would keep the busy ones longer
         self.urls = OrderedDict()
 
     def add(self, url):

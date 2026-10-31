@@ -37,7 +37,7 @@ class Robots:
             ttl (float): Seconds a published robots.txt is kept.
         """
         self.ttl = ttl
-        # ponytail: one entry per site, never evicted (the body is at most 500 KiB, usually a few hundred bytes); a
+        # shortcut: one entry per site, never evicted (the body is at most 500 KiB, usually a few hundred bytes); a
         # size-limited cache if a crawl reaches millions of sites
         self.files = {}
         self.lock = threading.Lock()

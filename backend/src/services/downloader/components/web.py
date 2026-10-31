@@ -21,7 +21,7 @@ from services.common.url.is_safe_url import MAX_URL_LENGTH, is_safe_url
 MAX_TITLE = 200
 #: Most characters of a page's snippet that are kept.
 MAX_SNIPPET = 200
-# ponytail: only the first MAX_WORDS words of a page are searchable (keeps a Page far below gRPC's 4 MB);
+# shortcut: only the first MAX_WORDS words of a page are searchable (keeps a Page far below gRPC's 4 MB);
 # send the unique words instead of the whole text if long pages must be searchable to the end
 #: Most words of a page that are kept (and searchable).
 MAX_WORDS = 20000
@@ -126,7 +126,7 @@ def _download(url, timeout, user_agent):
     Returns:
         str | None: The HTML, or None if the page is not HTML.
     """
-    # ponytail: a non-ASCII host name (IDN) is not converted to punycode, so such a URL fails as a dead link
+    # shortcut: a non-ASCII host name (IDN) is not converted to punycode, so such a URL fails as a dead link
     request_url = quote(url, safe=ASCII_PUNCTUATION)
     with urlopen(Request(request_url, headers={"User-Agent": user_agent}), timeout=timeout) as r:
         if "html" not in r.headers.get("Content-Type", ""):

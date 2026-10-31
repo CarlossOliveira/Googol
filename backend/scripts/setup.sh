@@ -84,4 +84,4 @@ else
     echo "setup: not a git clone, git hooks skipped"
 fi
 
-echo "setup: done. Start the system as the README says (Execução)."
+echo "setup: done. Start the system as backend/docs/pages/installation.md says (Execução)."

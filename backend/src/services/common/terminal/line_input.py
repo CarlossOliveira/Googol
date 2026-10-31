@@ -42,7 +42,7 @@ class LineInput:
                 readline.add_history(line)
         typed = input(prompt)
         remembered = typed.strip()
-        # ponytail: unbounded, it only grows with what one person types in one session.
+        # shortcut: unbounded, it only grows with what one person types in one session.
         if remembered != "" and (len(lines) == 0 or lines[-1] != remembered):
             lines.append(remembered)
         return typed

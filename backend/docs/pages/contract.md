@@ -67,3 +67,8 @@ Entre Barrels (PeerSync, não são para os clientes):
 ```protobuf
 --8<-- "googol.proto"
 ```
+
+---
+
+<!-- navegação entre páginas -->
+[← Anterior: Configuração](configuration.md) · [Índice](index.md) · [Seguinte: Estrutura do código →](code_structure.md)

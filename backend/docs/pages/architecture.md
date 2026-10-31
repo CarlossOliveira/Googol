@@ -87,3 +87,8 @@ Atributos, métodos e heranças de todas as classes.
 ```mermaid
 --8<-- "classes_common.mmd"
 ```
+
+---
+
+<!-- navegação entre páginas -->
+[← Anterior: Estrutura do código](code_structure.md) · [Índice](index.md) · [Seguinte: Pontos de entrada →](entry_points.md)

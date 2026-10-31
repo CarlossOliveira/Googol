@@ -524,7 +524,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             barrels.append(
                 googol_pb2.BarrelStats(address=address, size=size, avg_ds=averages[address], in_sync=address in synced)
             )
-        # ponytail: each barrel reports only its SEARCH_STATS_TOP most common queries, so a query that is never in
+        # shortcut: each barrel reports only its SEARCH_STATS_TOP most common queries, so a query that is never in
         # the top of any one barrel but is common over all of them can be missed; raise SEARCH_STATS_TOP if it matters
         ranked = []
         for query, count in counts.items():
@@ -603,7 +603,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         Yields:
             googol_pb2.StatsResponse: The statistics, each time they differ from the last message.
         """
-        # ponytail: every slice asks every barrel for its size and search statistics (once per stats_interval at most,
+        # shortcut: every slice asks every barrel for its size and search statistics (once per stats_interval at most,
         # see _report_of), for every watcher; a barrel that pushed changes to the Gateways would avoid the questions
         version = -1
         last = None
@@ -676,11 +676,11 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             except queue.Empty:
                 continue
             if not context.is_active():
-                # ponytail: it goes to the back of the queue, not to where it was; a deque with put-front if order matters
+                # shortcut: it goes to the back of the queue, not to where it was; a deque with put-front if order matters
                 try:
                     self.urls.put_nowait(url)
                 except queue.Full:
-                    # ponytail: the queue refilled in this instant; the URL is dropped (and forgotten, so a link to it can come again)
+                    # shortcut: the queue refilled in this instant; the URL is dropped (and forgotten, so a link to it can come again)
                     self._forget(url)
                 break
             return googol_pb2.UrlRequest(url=url)
@@ -733,7 +733,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "invalid HTTP status")
         if len(request.text) > MAX_ROBOTS_BYTES:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "robots.txt too long")
-        # ponytail: whoever can call the Gateway can publish rules that close a site; the effect is a smaller crawl
+        # shortcut: whoever can call the Gateway can publish rules that close a site; the effect is a smaller crawl
         self.robots.store(request.site, request.status, request.text)
         return empty_pb2.Empty()
 

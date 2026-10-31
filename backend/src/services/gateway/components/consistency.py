@@ -83,7 +83,7 @@ class Consistency:
             recovering = self.recovering_now
         if not recovering:
             return set(sizes)
-        # ponytail: two barrels of the same size with different pages: the first one counts as the reference
+        # shortcut: two barrels of the same size with different pages: the first one counts as the reference
         reference = None
         for address, size in sizes.items():
             if address in prints and (reference is None or size > sizes[reference]):

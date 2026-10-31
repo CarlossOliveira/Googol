@@ -1,5 +1,55 @@
 # Visão geral: partes, responsabilidades e fluxos
 
+## Resumo
+
+```mermaid
+flowchart LR
+    C["Cliente<br/>src/client.py<br/>menu de texto"]
+    subgraph GW["Gateways · src/gateway.py"]
+        G["Gateway<br/>fila única de URLs + Seen (FIFO com teto)<br/>cache de robots.txt (não descarrega nada)<br/>uma thread por chamada"]
+    end
+    subgraph DL["Downloaders · src/downloader.py"]
+        W["Workers (threads)<br/>download + parse<br/>Outbox: buffer · threads Publisher entregam"]
+    end
+    subgraph BR["Barrels · src/barrel.py"]
+        B["Barrel<br/>índice invertido em ZODB<br/>pendentes → commit"]
+    end
+    WEB[("Web")]
+    CFG[/"googol.properties<br/>Gateways e Barrels por host:port<br/>(relido em runtime)"/]
+
+    C -- "gRPC: IndexUrl, Search,<br/>Inlinks, WatchStats" --> G
+    G -- "gRPC: Search, Inlinks, Size, Known<br/>(o Barrel menos ocupado, failover)<br/>SearchStats, Size (a todos, para as estatísticas)" --> B
+    B -- "gRPC: RegisterBarrel<br/>(heartbeat)" --> G
+    B -- "gRPC: Fingerprints, GroupUrls,<br/>GetPages (PeerSync)" --> B
+    W -- "gRPC: NextUrl (bloqueante), AddUrls, Indexed,<br/>GetRobots e PublishRobots (robots.txt)" --> G
+    W -- "gRPC: 1. IndexPages → ACK de todos<br/>2. CommitPages a todos (em lote)" --> B
+    W -- "HTTP GET (páginas e robots.txt)" --> WEB
+    CFG -. "lido por todos" .-> GW
+    CFG -.-> DL
+    CFG -.-> BR
+```
+
+| De → para                | Chamadas                                                          | Para quê                                                                                          |
+| ------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Cliente → Gateway        | `IndexUrl`, `Search`, `Inlinks`, `WatchStats`             | As opções do menu; failover para a Gateway seguinte (também a meio do stream das estatísticas) |
+| Worker → Gateway         | `NextUrl` (bloqueia com a fila vazia), `GetRobots`, `PublishRobots`, `AddUrls`, `Indexed` | Ir buscar trabalho, ler o `robots.txt` do site à Gateway (e publicá-lo se o site é novo), devolver os links encontrados, avisar que uma página ficou pesquisável |
+| Worker → Barrels         | `IndexPages` → ACK, depois `CommitPages` (várias páginas por chamada, a todos os Barrels ao mesmo tempo) | Reliable multicast: as páginas só ficam pesquisáveis com o ACK de todos                             |
+| Gateway → um Barrel      | `Search`, `Inlinks`, `Size`, `Known`                                 | Responder ao cliente: o Barrel menos ocupado primeiro, com failover para outro; `Known` diz quais dos URLs que o `Seen` esqueceu já estão indexados                                               |
+| Gateway → todos os Barrels | `Size`, `SearchStats`                                              | Montar as estatísticas: os Barrels guardam as pesquisas que serviram e o tempo que levaram; a Gateway pergunta a todos e soma                       |
+| Barrel → Gateways        | `RegisterBarrel`                                                | Heartbeat (só depois do primeiro sync): sem ele durante 3 intervalos, o Barrel deixa de ser usado                               |
+| Worker → Web             | HTTP `GET`                                                      | Descarregar as páginas e, para um site novo, o seu `robots.txt`                                  |
+
+Quatro tipos de processo, cada um com quantas instâncias se quiser: `src/gateway.py`, `src/downloader.py`, `src/barrel.py` e `src/client.py`.
+
+| Componente                     | Função                                                                                                                                                                                                                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Gateway**              | Porta de entrada dos clientes. Faz o **balanceamento de carga** das pesquisas: escolhe o Barrel com menos chamadas em curso (empates pelo menor tempo médio de resposta) e faz failover para outro se falhar. Tem a **fila única de URLs** dos Downloaders (em memória) e o registo dos últimos URLs aceites (`Seen`, um FIFO com teto `MAX_SEEN`); um URL que já esqueceu é perguntado a um Barrel (`Known`), para nenhum ser descarregado duas vezes.                                |
+| **Downloader**           | Um processo com `WORKERS` threads independentes, sem orquestrador. Cada worker pede um URL à Gateway, descarrega e analisa a página (BeautifulSoup), lê o `robots.txt` do site (primeiro a cache do Downloader, partilhada por todos os seus workers, depois a Gateway; se o site é novo, descarrega o `robots.txt` e publica-o na Gateway, que o guarda para todos os Downloaders), devolve à Gateway os links encontrados e põe a página no buffer da `Outbox`, que a entrega a todos os Barrels, em lotes e com threads próprias: o worker não espera pelos ACKs.            |
+| **Index Storage Barrel** | Uma réplica do índice invertido, num processo próprio, guardada num ficheiro ZODB: cada passo entra numa só transação, por isso um crash nunca deixa uma página a meio. Só responde às pesquisas com páginas confirmadas (com commit), ordenadas por ligações recebidas. **Guarda as estatísticas das pesquisas que serviu** (cada pesquisa e o tempo que levou) no mesmo ficheiro, por isso sobrevivem a um reinício e todas as Gateways veem os mesmos números. Sincroniza-se com os outros Barrels (PeerSync) para ficar igual a eles. |
+| **Cliente**              | Menu de texto (`src/client.py`): indexar um URL, pesquisar (10 resultados por página, várias páginas de cada vez), estatísticas e ligações para um URL. Usa a primeira das suas Gateways que responder e repete o pedido quando nenhuma responde.                                                          |
+
+## Diagrama completo
+
 Cada cor é um fluxo; a legenda está a seguir ao diagrama. As **caixas tracejadas são threads**: o que está dentro de uma corre nessa thread (ou nessas threads, se houver vários exemplares). Os retângulos de um processo **fora** de uma caixa tracejada são objetos partilhados por essas threads, protegidos por locks.
 
 ```mermaid
@@ -126,3 +176,8 @@ Legenda:
 | 🔴 Vermelho | Heartbeat e estatísticas | Os Barrels avisam a Gateway de que estão vivos; o cliente segue as estatísticas em tempo real, que a Gateway monta perguntando aos Barrels (são eles que guardam as pesquisas e os tempos) |
 | ⚪ Cinzento tracejado | Configuração | Todos leem o `googol.properties`, relido em runtime |
 | ▭ Caixa tracejada | Thread(s) | Uma thread, ou várias do mesmo tipo (`× WORKERS`, `× PUBLISHERS`, uma por chamada gRPC) |
+
+---
+
+<!-- navegação entre páginas -->
+[← Anterior: Instalação e execução](installation.md) · [Índice](index.md) · [Seguinte: Fluxos e algoritmos →](flows.md)

@@ -57,7 +57,7 @@ class RobotsCheck:
         self.user_agent = user_agent
         self.local_ttl = local_ttl
         self.lock = threading.Lock()
-        # ponytail: one entry per site, never evicted (rules are small); a size-limited cache for millions of sites
+        # shortcut: one entry per site, never evicted (rules are small); a size-limited cache for millions of sites
         self.rules = {}
         self.site_locks = {}
 
@@ -114,7 +114,7 @@ class RobotsCheck:
         """
         with self.lock:
             if site not in self.site_locks:
-                # ponytail: one lock per site, never evicted, like the rules
+                # shortcut: one lock per site, never evicted, like the rules
                 self.site_locks[site] = threading.Lock()
             return self.site_locks[site]
 

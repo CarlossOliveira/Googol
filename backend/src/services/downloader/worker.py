@@ -190,7 +190,7 @@ class Worker(Loop):
         if url == "":
             return  # the queue stayed empty for next_url_wait seconds: ask again
         try:
-            # ponytail: if the Gateway fails right now, the URL (already out of its queue) is skipped like a dead link
+            # shortcut: if the Gateway fails right now, the URL (already out of its queue) is skipped like a dead link
             if not self.robots.allowed(stub, url):
                 log.info("blocked by robots.txt", extra={"url": url})
                 return
@@ -211,6 +211,6 @@ class Worker(Loop):
         try:
             stub.AddUrls(googol_pb2.UrlList(urls=page["links"]), timeout=self.rpc_timeout)
         except Exception as e:
-            # ponytail: the links of this page are lost if its Gateway fails right now; retry AddUrls if that matters
+            # shortcut: the links of this page are lost if its Gateway fails right now; retry AddUrls if that matters
             log.warning("links lost", extra={"url": url, "error": repr(e)})
         self.outbox.submit(page, functools.partial(self._report_indexed, address, url))

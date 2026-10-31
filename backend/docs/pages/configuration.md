@@ -2,7 +2,7 @@
 
 Um só ficheiro, já com valores que funcionam numa máquina: não é preciso configurar nada para arrancar. Formato `chave=valor`, comentários com `#` ou `!`. É relido enquanto o sistema corre: acrescentar, tirar ou mudar uma instância de sítio passa a contar sem reiniciar nada. As definições do fim são lidas quando cada processo arranca.
 
-**Cada instância é identificada pela sua localização na rede, `host:port`**, e arranca com ela (ver a secção "Execução" do README). A configuração diz que Gateways e Barrels existem, e cada instância usa sempre todas as do tipo com que fala:
+**Cada instância é identificada pela sua localização na rede, `host:port`**, e arranca com ela (ver [Instalação e execução](installation.md)). A configuração diz que Gateways e Barrels existem, e cada instância usa sempre todas as do tipo com que fala:
 
 ```properties
 # Instâncias: todas as Gateways e todos os Barrels
@@ -78,3 +78,8 @@ Definições da recuperação de Barrels (lidas no arranque de cada processo):
 | `MAX_RETRIES`    | Falhas seguidas (no máximo uma contada por `ROUND_GAP`) ao fim das quais um Downloader expulsa um Barrel                    | `5`   |
 | `ROUND_GAP`      | Segundos: falhas de um Barrel mais juntas do que isto contam como uma (os workers de um Downloader falham juntos)           | `1`   |
 | `PROBE_INTERVAL` | Segundos entre as sondagens com que um Downloader vê se um Barrel expulso já voltou                                         | `30`  |
+
+---
+
+<!-- navegação entre páginas -->
+[← Anterior: Fluxos e algoritmos](flows.md) · [Índice](index.md) · [Seguinte: Contrato gRPC →](contract.md)

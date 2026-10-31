@@ -19,6 +19,7 @@ theme:
 
 nav:
   - Início: index.md
+  - Instalação e execução: installation.md
   - Visão geral: overview.md
   - Fluxos e algoritmos: flows.md
   - Configuração: configuration.md
@@ -26,6 +27,7 @@ nav:
   - Estrutura do código: code_structure.md
   - Arquitetura e dependências: architecture.md
   - Pontos de entrada: entry_points.md
+  - Limitações conhecidas: limitations.md
   - API: api/index.md
 
 markdown_extensions:

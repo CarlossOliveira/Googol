@@ -22,7 +22,7 @@ from stubs.proto import googol_pb2, googol_pb2_grpc
 log = logging.getLogger(__name__)
 #: Most pages fetched in one GetPages (and the most URLs a barrel accepts in one), when the caller does not say
 #: (``SYNC_BATCH``). Every barrel must use the same value.
-# ponytail: a page can have 20 000 words, so 10 pages stay well under the 4 MB gRPC limit; size the batches by bytes
+# shortcut: a page can have 20 000 words, so 10 pages stay well under the 4 MB gRPC limit; size the batches by bytes
 # if pages ever grow.
 BATCH = 10
 #: Seconds a peer may take to answer the first question of a round (``Fingerprints``), when the caller does not say

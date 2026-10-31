@@ -20,7 +20,7 @@ if (-not $python) {
         $repoRoot = $backend
     }
 
-    # ponytail: looks 3 levels below the repo root, deeper .venv folders are not found (use $env:PYTHON).
+    # shortcut: looks 3 levels below the repo root, deeper .venv folders are not found (use $env:PYTHON).
     $venvFolders = Get-ChildItem -Path $repoRoot -Directory -Filter ".venv" -Recurse -Depth 3 -Force -ErrorAction SilentlyContinue
     foreach ($venvFolder in $venvFolders) {
         $candidate = Join-Path $venvFolder.FullName $pythonInVenv

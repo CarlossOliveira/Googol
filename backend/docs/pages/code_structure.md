@@ -158,4 +158,9 @@ flowchart TB
     class GrpcStubs,BS4,ZODB ext
 ```
 
-Os atalhos deliberados estão assinalados no código com comentários `ponytail:`, que indicam o limite e quando vale a pena melhorar.
+Os atalhos deliberados estão assinalados no código com comentários `shortcut:`, que indicam o limite e quando vale a pena melhorar.
+
+---
+
+<!-- navegação entre páginas -->
+[← Anterior: Contrato gRPC](contract.md) · [Índice](index.md) · [Seguinte: Arquitetura e dependências →](architecture.md)

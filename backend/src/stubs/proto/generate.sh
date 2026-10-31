@@ -15,7 +15,7 @@ if [ -z "$python" ]; then
         repo_root=$backend
     fi
 
-    # ponytail: looks 3 levels below the repo root, deeper .venv folders are not found (use PYTHON).
+    # shortcut: looks 3 levels below the repo root, deeper .venv folders are not found (use PYTHON).
     python=$(find "$repo_root" -maxdepth 5 -path "*/.venv/bin/python" 2>/dev/null | head -n 1)
     if [ -z "$python" ]; then
         echo "No .venv with a Python found inside $repo_root. Create one or set PYTHON." >&2
