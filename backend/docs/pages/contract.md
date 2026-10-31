@@ -14,15 +14,21 @@ from google.protobuf import empty_pb2
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
 gateway = googol_pb2_grpc.GatewayStub(grpc.insecure_channel("localhost:9090"))
-gateway.IndexUrl(googol_pb2.UrlRequest(url="https://www.uc.pt")).is_new        # True; ALREADY_EXISTS se o URL já é conhecido
-gateway.Search(googol_pb2.SearchRequest(query="universidade", page=0)).results  # 10 resultados, mais ligações recebidas primeiro
-gateway.Search(googol_pb2.SearchRequest(query="universidade", page=0, page_count=5)).results  # as 5 primeiras páginas (até 50 resultados) numa só chamada
-gateway.Search(googol_pb2.SearchRequest(query="universidade", page=2, all=True)).results      # tudo a partir da página 2 (até MAX_SEARCH_PAGES páginas)
-gateway.Inlinks(googol_pb2.UrlRequest(url="https://www.uc.pt")).urls           # páginas que ligam para este URL
-gateway.Stats(empty_pb2.Empty())                                               # pesquisas mais comuns, Barrels e tempos
-for s in gateway.WatchStats(empty_pb2.Empty()):                                # estatísticas: agora e a cada mudança
+gateway.IndexUrl(googol_pb2.UrlRequest(url="https://www.uc.pt")).is_new  # True; ALREADY_EXISTS se o URL já é conhecido
+gateway.Search(
+    googol_pb2.SearchRequest(query="universidade", page=0)
+).results  # 10 resultados, mais ligações recebidas primeiro
+gateway.Search(
+    googol_pb2.SearchRequest(query="universidade", page=0, page_count=5)
+).results  # as 5 primeiras páginas (até 50 resultados) numa só chamada
+gateway.Search(
+    googol_pb2.SearchRequest(query="universidade", page=2, all=True)
+).results  # tudo a partir da página 2 (até MAX_SEARCH_PAGES páginas)
+gateway.Inlinks(googol_pb2.UrlRequest(url="https://www.uc.pt")).urls  # páginas que ligam para este URL
+gateway.Stats(empty_pb2.Empty())  # pesquisas mais comuns, Barrels e tempos
+for s in gateway.WatchStats(empty_pb2.Empty()):  # estatísticas: agora e a cada mudança
     print(s.indexed_pages)
-gateway.Health(empty_pb2.Empty())                                              # estado de saúde
+gateway.Health(empty_pb2.Empty())  # estado de saúde
 ```
 
 | Método                     | Devolve                                                                                                                                                                                                                                                           |
