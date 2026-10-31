@@ -165,6 +165,7 @@ message BarrelStats {
     string address = 1;
     int64 size = 2;
     double avg_ds = 3;  // average response time in deciseconds
+    bool in_sync = 4;  // false while it differs from the largest barrel, two checks in a row (CONSISTENCY_INTERVAL)
 }
 
 message QueryCount {

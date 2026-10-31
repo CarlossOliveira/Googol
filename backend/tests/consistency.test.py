@@ -81,5 +81,21 @@ class ConsistencyTest(unittest.TestCase):
         self.assertTrue(consistency.recovering(ask))
 
 
+class InSyncTest(unittest.TestCase):
+    """While recovering, only the barrels equal to the largest one are in sync."""
+
+    def test_the_largest_barrel_is_the_reference(self):
+        """The smaller barrel that differs is the one out of sync, whatever the order."""
+        consistency = Consistency(0)
+        consistency.recovering_now = True
+        synced = consistency.in_sync({"a:1": [1], "b:2": [2], "c:3": [2]}, {"a:1": 1, "b:2": 5, "c:3": 5})
+        self.assertEqual(synced, {"b:2", "c:3"})
+
+    def test_all_in_sync_when_not_recovering(self):
+        """A single difference (the grace period) marks nobody."""
+        consistency = Consistency(0)
+        self.assertEqual(consistency.in_sync({"a:1": [1], "b:2": [2]}, {"a:1": 1, "b:2": 5}), {"a:1", "b:2"})
+
+
 if __name__ == "__main__":
     unittest.main()

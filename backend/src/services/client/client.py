@@ -298,7 +298,7 @@ class Client:
             print()
 
     def _print_stats(self, s):
-        """Show one statistics message: indexed pages, average indexing time, active barrels, top 10 searches.
+        """Show one statistics message: indexed pages, average indexing time, a table of the barrels, top 10 searches.
 
         Args:
             s (googol_pb2.StatsResponse): The statistics.
@@ -306,11 +306,15 @@ class Client:
         print("\n--- %s ---" % time.strftime("%H:%M:%S"))
         print("Páginas indexadas:", s.indexed_pages)
         print("Tempo médio de indexação (do pedido até pesquisável): %.2f s" % s.avg_index_seconds)
-        print("Barrels ativos (tempo médio de resposta às pesquisas, em décimas de segundo):")
+        print("Barrels ativos:")
         if len(s.barrels) == 0:
             print("  nenhum")
+        else:
+            header = ("IP:porta", "Resposta média (ds)", "Páginas indexadas", "Sincronizado")
+            print("  %-21s  %-22s  %-17s  %s" % header)
         for b in s.barrels:
-            print("  %s: %d páginas, %.1f ds" % (b.address, b.size, b.avg_ds))
+            synced = "sim" if b.in_sync else "não"
+            print("  %-21s  %-22.1f  %-17d  %s" % (b.address, b.avg_ds, b.size, synced))
         print("Top 10 pesquisas:")
         if len(s.top_searches) == 0:
             print("  nenhuma")

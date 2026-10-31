@@ -66,3 +66,30 @@ class Consistency:
                 self.recovering_now = self.differed
                 self.differed = True
             return self.recovering_now
+
+    def in_sync(self, prints, sizes):
+        """Tell which barrels are in sync, by the last check: all of them unless the system is recovering.
+
+        While it is recovering, the reference is the largest barrel, and a barrel is in sync if it matches it.
+
+        Args:
+            prints (dict[str, list[int]]): The fingerprints of each barrel that answered the last check.
+            sizes (dict[str, int]): The number of pages of each barrel to judge.
+
+        Returns:
+            set[str]: The barrels of ``sizes`` that are in sync.
+        """
+        with self.lock:
+            recovering = self.recovering_now
+        if not recovering:
+            return set(sizes)
+        # ponytail: two barrels of the same size with different pages: the first one counts as the reference
+        reference = None
+        for address, size in sizes.items():
+            if address in prints and (reference is None or size > sizes[reference]):
+                reference = address
+        synced = set()
+        for address in sizes:
+            if reference is not None and prints.get(address) == prints[reference]:
+                synced.add(address)
+        return synced
