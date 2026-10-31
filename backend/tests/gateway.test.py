@@ -568,7 +568,7 @@ class FailoverTest(unittest.TestCase):
 
 
 class BalancingTest(unittest.TestCase):
-    """Searches are spread over the usable Barrels: the least busy first, ties by the lowest average answer time."""
+    """Searches are spread over the usable Barrels: the least busy first, ties by the lowest search processing time."""
 
     def test_new_barrels_each_get_a_search_first(self):
         """A Barrel that never answered has an average of 0, so the first searches visit every Barrel once."""
@@ -580,17 +580,25 @@ class BalancingTest(unittest.TestCase):
             search(gateway, "coimbra")
         self.assertEqual([len(a.searched), len(b.searched), len(c.searched)], [1, 1, 1])
 
-    def test_idle_tie_goes_to_the_faster_barrel(self):
-        """With nothing in progress the Barrel with the lowest average answer time gets the search."""
+    def test_idle_tie_goes_to_the_barrel_that_processes_faster(self):
+        """With nothing in progress the Barrel with the lowest processing time gets the search, once each has answered."""
         a = helpers.FakeBarrel(helpers.results(1))
         b = helpers.FakeBarrel(helpers.results(1))
+        a.seconds_per_search = 0.5
+        b.seconds_per_search = 0.05
         gateway = make_gateway({"a:1": a, "b:2": b})
-        gateway.barrels["a:1"].record(2.0)
-        gateway.barrels["b:2"].record(0.5)
-        for _ in range(4):
+        for _ in range(6):
             search(gateway, "coimbra")
-        self.assertEqual(len(a.searched), 0)
-        self.assertEqual(len(b.searched), 4)
+        self.assertEqual(len(a.searched), 1)  # the first search of a Barrel that never answered
+        self.assertEqual(len(b.searched), 5)
+
+    def test_the_time_used_is_the_one_the_barrel_reports_not_the_round_trip(self):
+        """The Gateway averages the processing time in the Barrel's answer, whatever the call itself took."""
+        barrel = helpers.FakeBarrel(helpers.results(1))
+        barrel.seconds_per_search = 0.7
+        gateway = make_gateway({"a:1": barrel})
+        search(gateway, "coimbra")
+        self.assertAlmostEqual(gateway.barrels["a:1"].average_ds(), 7.0)
 
     def test_busy_barrel_is_avoided(self):
         """A Barrel with calls still in progress only gets a search when the others are busier."""

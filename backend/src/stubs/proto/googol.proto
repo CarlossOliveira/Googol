@@ -146,6 +146,7 @@ message Result {
 
 message SearchResponse {
     repeated Result results = 1;
+    double seconds = 2;  // a barrel's answer: how long it took to process the search (its own clock, no network)
 }
 
 

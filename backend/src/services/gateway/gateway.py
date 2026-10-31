@@ -9,7 +9,7 @@ no answer is built on incomplete data (see Consistency). A barrel that is down d
 
 Barrels: never polled for liveness. Each one calls RegisterBarrel every few seconds; silent for 3 intervals means not
 used until its next heartbeat. Load balancing: each search goes to the barrel that is both listed and alive with the fewest
-calls in progress (ties go to the lowest average answer time, 0 until its first answer); one that does not answer is skipped until its next heartbeat.
+calls in progress (ties go to the lowest average search processing time, 0 until its first answer); one that does not answer is skipped until its next heartbeat.
 
 URL queue: one, in memory (lost if the Gateway restarts). Client URLs (IndexUrl) and links found by the workers
 (AddUrls) go to the back if this Gateway never accepted them before (Seen). Workers take them with NextUrl, which
@@ -257,9 +257,11 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         return queued
 
     def _by_load(self, addresses):
-        """Order barrels for the balancing: fewest calls in progress first, ties by the lowest average answer time.
+        """Order barrels for the balancing: fewest calls in progress first, ties by the lowest average search time.
 
-        A barrel that never answered has an average of 0, so it goes before the others until it has answered once.
+        The time is the one each barrel measured while processing its searches (it comes in the answer), not the
+        round trip, so a barrel is not favoured for being near the Gateway. A barrel that never answered has an
+        average of 0, so it goes before the others until it has answered once.
 
         Args:
             addresses (list[str]): The usable barrels.
@@ -361,8 +363,9 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         """Call a method on one usable barrel, the least busy first, skipping those that do not answer.
 
         The balancing is by load: the barrel with the fewest calls in progress goes first, ties by the lowest average
-        answer time (a slow barrel keeps calls in progress longer, so it gets fewer). A barrel that does not answer is stopped in
-        barrel_beats until its next heartbeat; its answer time is recorded otherwise.
+        search processing time (the time the barrel itself reports in its answer, not the round trip; a slow barrel
+        keeps calls in progress longer, so it gets fewer). A barrel that does not answer is stopped in barrel_beats
+        until its next heartbeat; the processing time of a search is recorded otherwise.
 
         Args:
             context (grpc.ServicerContext): The client's call, aborted if no barrel answers.
@@ -383,7 +386,6 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             info = self.barrels[address]
             with self.lock:
                 info.in_flight += 1
-            t = time.perf_counter()
             try:
                 result = getattr(info.stub, method)(request, timeout=self.barrel_timeout)
             except grpc.RpcError as e:
@@ -395,7 +397,8 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
                 with self.lock:
                     info.in_flight -= 1
             with self.lock:
-                info.record(time.perf_counter() - t)
+                if method == "Search":
+                    info.record(result.seconds)  # the barrel's own processing time, not the round trip
                 self._bump()
             return result
         context.abort(grpc.StatusCode.UNAVAILABLE, "no active barrels")

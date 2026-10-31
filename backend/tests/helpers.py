@@ -207,7 +207,7 @@ class FakeBarrel:
         results = self.results[request.offset :]
         if request.limit > 0:
             results = results[: request.limit]
-        return googol_pb2.SearchResponse(results=results)
+        return googol_pb2.SearchResponse(results=results, seconds=self.seconds_per_search)
 
     def Size(self, request, timeout=None):
         """Answer a size.

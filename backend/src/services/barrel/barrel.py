@@ -211,9 +211,10 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         results = []
         for r in self.index.search(list(request.terms), max(request.offset, 0), max(request.limit, 0)):
             results.append(googol_pb2.Result(**r))
+        seconds = time.perf_counter() - started
         if len(request.terms) > 0:
-            self.search_stats.record(" ".join(request.terms), time.perf_counter() - started)
-        return googol_pb2.SearchResponse(results=results)
+            self.search_stats.record(" ".join(request.terms), seconds)
+        return googol_pb2.SearchResponse(results=results, seconds=seconds)
 
     def SearchStats(self, request, context):
         """Return the statistics of the searches this barrel served.
