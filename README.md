@@ -40,7 +40,7 @@ flowchart LR
 | De → para                | Chamadas                                                          | Para quê                                                                                          |
 | ------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | Cliente → Gateway        | `IndexUrl`, `Search`, `Inlinks`, `WatchStats`             | As opções do menu; failover para a Gateway seguinte (também a meio do stream das estatísticas) |
-| Worker → Gateway         | `NextUrl` (bloqueia com a fila vazia), `GetRobots`, `PublishRobots`, `AddUrls`, `Indexed` | Ir buscar trabalho, ler o `robots.txt` do site à Gateway (e publicá-lo se o site é novo), devolver os links encontrados, reportar o tempo de indexação |
+| Worker → Gateway         | `NextUrl` (bloqueia com a fila vazia), `GetRobots`, `PublishRobots`, `AddUrls`, `Indexed` | Ir buscar trabalho, ler o `robots.txt` do site à Gateway (e publicá-lo se o site é novo), devolver os links encontrados, avisar que uma página ficou pesquisável |
 | Worker → Barrels         | `IndexPages` → ACK, depois `CommitPages` (várias páginas por chamada, a todos os Barrels ao mesmo tempo) | Reliable multicast: as páginas só ficam pesquisáveis com o ACK de todos                             |
 | Gateway → um Barrel      | `Search`, `Inlinks`, `Size`, `Known`                                 | Responder ao cliente: o Barrel menos ocupado primeiro, com failover para outro; `Known` diz quais dos URLs que o `Seen` esqueceu já estão indexados                                               |
 | Gateway → todos os Barrels | `Size`, `SearchStats`                                              | Montar as estatísticas: os Barrels guardam as pesquisas que serviram e o tempo que levaram; a Gateway pergunta a todos e soma                       |
@@ -129,7 +129,7 @@ flowchart LR
     PUB -->|"1. IndexPages → ACK de TODOS (em paralelo)"| BR
     PUB -->|"2. CommitPages"| BR
     BR -->|"clean_page, add_pending, commit"| IDX
-    PUB -->|"Indexed (callback, tempo de indexação)"| GW
+    PUB -->|"Indexed (callback, página pesquisável)"| GW
 
     %% laranja: pesquisa
     CL -->|"Search(query, página, nº de páginas)"| GW
@@ -280,7 +280,7 @@ sequenceDiagram
         B2-->>O: OK
     end
     O->>O: tira as páginas do buffer, acorda os workers
-    O->>G: Indexed(url) (tempo de indexação)
+    O->>G: Indexed(url) (acorda os WatchStats da Gateway)
 
     rect rgb(255, 235, 235)
     Note over O,B2: se um Barrel não dá ACK ou commit
@@ -559,7 +559,7 @@ gateway.Health(empty_pb2.Empty())                                              #
 | `IndexUrl(url)`           | `is_new` (sempre `true`); erro `INVALID_ARGUMENT` se o URL é inválido (só `http`/`https`) e `ALREADY_EXISTS` se já é conhecido                                                                                                                         |
 | `Search(query, page, page_count, all)` | `results`: lista de `{url, title, snippet}`, 10 por página, numa lista só: `page_count` páginas a partir de `page` (0 = só uma), ou todas a partir de `page` com `all`, até `MAX_SEARCH_PAGES`; uma lista mais curta que o pedido quer dizer que os resultados acabaram; páginas com todas as palavras, em qualquer ordem                                                                                                                                                    |
 | `Inlinks(url)`            | `urls`: lista de URLs que ligam para `url`                                                                                                                                                                                                                    |
-| `Stats()`                 | `{top_searches, barrels: [{address, size, avg_ds}], indexed_pages, avg_index_seconds}`: `top_searches` soma as contagens de todos os Barrels (a Gateway não conta pesquisas), `avg_ds` é o tempo médio de resposta às pesquisas que o próprio Barrel mediu (décimas de segundo), `avg_index_seconds` o tempo médio do pedido até a página ser pesquisável (esse sim é da Gateway: só os URLs da sua fila) |
+| `Stats()`                 | `{top_searches, barrels: [{address, size, avg_ds}], indexed_pages}`: `top_searches` soma as contagens de todos os Barrels (a Gateway não conta pesquisas), `avg_ds` é o tempo médio de resposta às pesquisas que o próprio Barrel mediu (décimas de segundo) |
 | `WatchStats()`            | *stream* de `Stats`: as atuais de imediato e depois uma mensagem **só quando mudam** (uma pesquisa, uma página que fica pesquisável, um Barrel que entra ou sai, mesmo se a mudança veio de outra Gateway: a Gateway volta a perguntar aos Barrels a cada `DISCONNECT_CHECK` s e só envia se a resposta mudou), até o cliente cancelar                                                            |
 | `Health()`                | `Struct` com `{healthy, barrels, queued}`                                                                                                                                                                                                                     |
 | `RegisterBarrel(address)` | registo e heartbeat de um Barrel (chamar a cada `HEARTBEAT_INTERVAL` s)                                                                                                                                                                                         |
@@ -567,7 +567,7 @@ gateway.Health(empty_pb2.Empty())                                              #
 | `GetRobots(url)`          | o `robots.txt` publicado para o site do URL (`known`, estado HTTP e texto); `known=false` se ninguém o publicou (ou expirou); a Gateway não o lê, quem aplica as regras é o worker; `INVALID_ARGUMENT` se o URL não é seguro |
 | `PublishRobots(site, status, text)` | um worker publica o `robots.txt` que descarregou (estado HTTP e texto), para todos os Downloaders; um `5xx` não se guarda; `INVALID_ARGUMENT` para um site que não é `esquema://host[:porta]`, um estado fora de 100..599 ou um texto com mais de 500 KiB |
 | `AddUrls(urls)`           | junta à fila os links encontrados que ainda não foram aceites (nem estão no `Seen` nem já indexados num Barrel)                                                                                                                                                                                                   |
-| `Indexed(url)`            | um worker avisa que a página desse URL já é pesquisável (para o tempo de indexação)                                                                                                                                                                         |
+| `Indexed(url)`            | um worker avisa que a página desse URL já é pesquisável (acorda os `WatchStats` da Gateway)                                                                                                                                                                         |
 
 ## API dos Index Storage Barrels (gRPC)
 
@@ -759,5 +759,4 @@ Os atalhos deliberados estão assinalados no código com comentários `ponytail:
 - Num Barrel, as escritas (`IndexPages`, `CommitPages`, PeerSync) correm uma de cada vez, mas as leituras (pesquisas, `Size`, PeerSync) têm ligações ZODB próprias e não esperam por elas. Uma pesquisa continua a ordenar todas as páginas encontradas (só devolve a página pedida), e `Size` e a contagem de ligações recebidas percorrem as árvores (O(n)).
 - Uma Gateway pode mandar uma pesquisa a um Barrel que ainda não convergiu (entre duas rondas do PeerSync). Só um Barrel que nunca completou a primeira ronda é poupado, porque ainda não envia heartbeats.
 - O PeerSync tem um custo de O(256) impressões por vizinho em cada ronda, e uma lista de URLs por grupo diferente; para um índice muito grande, uma caixa de saída por Barrel vizinho encurtaria o atraso.
-- O tempo de indexação é medido por cada Gateway, só para os URLs que entraram na sua fila.
 - Só as primeiras 20 000 palavras de uma página são pesquisáveis.

@@ -63,8 +63,8 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             connected (they block meanwhile, no spinning).
         max_url_length (int): Longest URL accepted, in characters (longer ones are refused as invalid).
         max_queue (int): Most URLs waiting in the queue; beyond that new ones are refused.
-        lock (threading.Lock): Guards barrels (and the times in each BarrelInfo), queued_at,
-            index_seconds, indexed and version. Never held while calling another process.
+        lock (threading.Lock): Guards barrels (and the times in each BarrelInfo) and version. Never held while
+            calling another process.
         changed (threading.Condition): On lock; notified each time the stats may have changed (WatchStats waits on it).
         version (int): Counts those changes.
         barrels (dict[str, BarrelInfo]): Every barrel that ever sent a heartbeat (or was listed at start).
@@ -73,9 +73,6 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         seen (Seen): The last URLs this Gateway accepted (a FIFO with a ceiling).
         robots (Robots): The robots.txt files the workers published, shared by every worker that asks GetRobots.
         urls (queue.Queue): URLs waiting for a worker, first come first served; holds at most max_queue.
-        queued_at (dict[str, float]): time.monotonic() each URL entered the queue, until its worker reports Indexed.
-        index_seconds (float): Total queue-to-searchable time of the URLs reported by Indexed.
-        indexed (int): How many URLs Indexed reported.
         stats_interval (float): Seconds between two statistics messages of one WatchStats call, and how long a barrel's
             size is reused (0: no limit, no reuse).
         reports (dict[str, tuple[tuple[int, googol_pb2.SearchStatsResponse], float]]): For each barrel, its last
@@ -148,10 +145,6 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         self.seen = Seen(max_seen)
         self.robots = Robots(robots_ttl)
         self.urls = queue.Queue(maxsize=max_queue)
-        # ponytail: a URL whose worker dies never reports Indexed and stays here; drop old entries if that grows
-        self.queued_at = {}
-        self.index_seconds = 0.0
-        self.indexed = 0
         self.reports = {}
 
     def _register(self, address):
@@ -209,8 +202,6 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             return False
         if len(self._without_indexed([url])) == 0:
             return False  # a barrel has it already: it stays in Seen, so the barrel is not asked again soon
-        with self.lock:
-            self.queued_at[url] = time.monotonic()
         try:
             self.urls.put_nowait(url)
         except queue.Full:
@@ -224,8 +215,6 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         Args:
             url (str): The URL, as _accept stored it.
         """
-        with self.lock:
-            self.queued_at.pop(url, None)
         self.seen.remove(url)
 
     def _accept_many(self, urls):
@@ -249,10 +238,6 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             if is_safe_url(url, self.max_url_length):
                 candidates.append(url)
         fresh = self._without_indexed(self.seen.add_many(candidates))
-        now = time.monotonic()
-        with self.lock:
-            for url in fresh:
-                self.queued_at[url] = now
         queued = 0
         for url in fresh:
             try:
@@ -498,13 +483,12 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         Returns:
             googol_pb2.StatsResponse: The 10 most common searches (the counts of all barrels added up); per usable
             barrel its size, the average time it took to answer a search (deciseconds, the processing time, as the
-            barrel measured it) and whether it is in sync (see Consistency.in_sync); the searchable pages (largest barrel); and the average time from a URL entering the
-            queue to its page being searchable.
+            barrel measured it) and whether it is in sync (see Consistency.in_sync); and the searchable pages
+            (largest barrel).
         """
         addresses = self._usable()
         with self.lock:
             alive = [(a, self.barrels[a]) for a in addresses]
-            avg_index = self.index_seconds / self.indexed if self.indexed else 0.0
         self.consistency.recovering(self._fingerprints)
         averages = {}
         sizes = {}
@@ -542,9 +526,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         top = []
         for _, query in ranked[:10]:
             top.append(query)
-        return googol_pb2.StatsResponse(
-            top_searches=top, barrels=barrels, indexed_pages=pages, avg_index_seconds=round(avg_index, 2)
-        )
+        return googol_pb2.StatsResponse(top_searches=top, barrels=barrels, indexed_pages=pages)
 
     def _report_of(self, address, info):
         """Return a barrel's size and search statistics, asking it unless it was asked less than stats_interval s ago.
@@ -767,18 +749,15 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         return empty_pb2.Empty()
 
     def Indexed(self, request, context):
-        """Count the indexing time of a URL whose page a worker just made searchable on every barrel of its pool.
+        """Wake the WatchStats calls: a worker just made a page searchable on every barrel of its pool.
 
         Args:
-            request (googol_pb2.UrlRequest): The URL (taken from this Gateway's queue).
+            request (googol_pb2.UrlRequest): The page's URL (taken from this Gateway's queue).
             context (grpc.ServicerContext): The call.
 
         Returns:
             google.protobuf.empty_pb2.Empty: Nothing.
         """
         with self.lock:
-            if request.url in self.queued_at:
-                self.index_seconds += time.monotonic() - self.queued_at.pop(request.url)
-                self.indexed += 1
-                self._bump()
+            self._bump()
         return empty_pb2.Empty()

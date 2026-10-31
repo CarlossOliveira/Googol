@@ -138,7 +138,6 @@ class QueueTest(unittest.TestCase):
         links = ["http://site.test/a", "http://site.test/b", "http://site.test/c", "http://site.test/d"]
         gateway.AddUrls(googol_pb2.UrlList(urls=links), CONTEXT)
         self.assertEqual(gateway.Health(empty_pb2.Empty(), CONTEXT)["queued"], 2)
-        self.assertEqual(len(gateway.queued_at), 2)
         self.assertEqual([next_url(gateway), next_url(gateway)], links[:2])
         gateway.AddUrls(googol_pb2.UrlList(urls=links), CONTEXT)
         self.assertEqual([next_url(gateway), next_url(gateway)], links[2:])
@@ -401,13 +400,6 @@ class AddUrlsTest(unittest.TestCase):
         self.add_urls(self.gateway, ["http://site.test/4", "http://site.test/0"])
         queued = [next_url(self.gateway) for _ in range(3)]
         self.assertEqual(queued, ["http://site.test/1", "http://site.test/2", "http://site.test/4"])
-
-    def test_indexing_time_still_counts_for_links(self):
-        """A link queued by AddUrls is timed from its entering the queue, like any other URL."""
-        self.add_urls(self.gateway, ["http://site.test/a"])
-        url = next_url(self.gateway)
-        self.gateway.Indexed(googol_pb2.UrlRequest(url=url), CONTEXT)
-        self.assertEqual(self.gateway.indexed, 1)
 
 
 class SearchTest(unittest.TestCase):
@@ -700,14 +692,21 @@ class StatsTest(unittest.TestCase):
         for barrel in self.stats().barrels:
             self.assertGreaterEqual(barrel.avg_ds, 0.0)
 
-    def test_indexing_time(self):
-        """The time from entering the queue to being searchable is averaged; unknown URLs are ignored."""
-        index_url(self.gateway, "http://site.test/a")
-        time.sleep(0.1)
-        self.gateway.Indexed(googol_pb2.UrlRequest(url="http://site.test/a"), CONTEXT)
-        self.gateway.Indexed(googol_pb2.UrlRequest(url="http://site.test/unknown"), CONTEXT)
-        self.assertGreaterEqual(self.stats().avg_index_seconds, 0.1)
-        self.assertEqual(self.gateway.indexed, 1)
+    def test_indexed_wakes_the_stream(self):
+        """Indexed wakes WatchStats at once, long before the next check of the Barrels."""
+        barrel = helpers.FakeBarrel(helpers.results(3))
+        gateway = make_gateway({"a:1": barrel}, disconnect_check=30)
+        stream = gateway.WatchStats(empty_pb2.Empty(), CONTEXT)
+        self.assertEqual(list(next(stream).top_searches), [])
+        barrel.counts = {"coimbra": 1}  # only the Barrel knows it: nothing but Indexed tells the Gateway
+        timer = threading.Timer(0.2, gateway.Indexed, args=(googol_pb2.UrlRequest(url="http://site.test/a"), CONTEXT))
+        timer.start()
+        started = time.monotonic()
+        second = next(stream)
+        timer.join()
+        stream.close()
+        self.assertEqual(list(second.top_searches), ["coimbra"])
+        self.assertLess(time.monotonic() - started, 5)
 
     def test_stats_are_pushed_when_they_change(self):
         """WatchStats sends the current stats at once, then one message when something changes (no polling)."""

@@ -8,8 +8,8 @@ Layer 3 (wiring). There is no orchestrator: src/downloader.py starts WORKERS of 
 3. downloads and parses it (web), and sends the links it found back to that Gateway (AddUrls);
 4. submits the page to the Outbox and goes on to the next URL. The Outbox's buffer and publisher threads deliver it
    with the reliable multicast: a page leaves the buffer only once EVERY barrel of the pool acked and committed it;
-   then the Gateway it came from is told (Indexed, a callback the worker gave with the page), for the indexing time
-   in its stats.
+   then the Gateway it came from is told (Indexed, a callback the worker gave with the page), so its live stats
+   update at once.
 
 When the barrels do not answer the Outbox keeps the pages and retries after growing pauses; once its buffer is
 full the worker stops taking URLs and sleeps until a page leaves it. A worker never dies on a URL: any exception is
@@ -153,7 +153,7 @@ class Worker(Loop):
         return True
 
     def _report_indexed(self, address, url):
-        """Tell the Gateway a URL came from that its page is searchable now (for its indexing time).
+        """Tell the Gateway a URL came from that its page is searchable now (wakes its live stats).
 
         The Outbox calls it from a publisher thread, once every barrel committed the page.
 

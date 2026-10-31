@@ -39,7 +39,7 @@ service Gateway {
     // that is not a plain http(s) origin, a status outside 100..599 or a body over the limit. 5xx are not kept.
     rpc PublishRobots (RobotsRequest) returns (google.protobuf.Empty);
     rpc AddUrls (UrlList) returns (google.protobuf.Empty);  // links found in a page; known or invalid ones are dropped
-    rpc Indexed (UrlRequest) returns (google.protobuf.Empty);  // a URL taken from this Gateway is now searchable (for the stats)
+    rpc Indexed (UrlRequest) returns (google.protobuf.Empty);  // a page is now searchable on every barrel: wakes the WatchStats calls
 }
 
 service Barrel {
@@ -183,7 +183,6 @@ message StatsResponse {
     repeated string top_searches = 1;
     repeated BarrelStats barrels = 2;  // avg_ds: the processing time of searches
     int64 indexed_pages = 3;  // searchable pages (the largest barrel)
-    double avg_index_seconds = 4;  // average time from a URL entering the queue to its page being searchable
 }
 
 

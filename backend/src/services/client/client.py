@@ -298,14 +298,13 @@ class Client:
             print()
 
     def _print_stats(self, s):
-        """Show one statistics message: indexed pages, average indexing time, a table of the barrels, top 10 searches.
+        """Show one statistics message: indexed pages, a table of the barrels, top 10 searches.
 
         Args:
             s (googol_pb2.StatsResponse): The statistics.
         """
         print("\n--- %s ---" % time.strftime("%H:%M:%S"))
         print("Páginas indexadas:", s.indexed_pages)
-        print("Tempo médio de indexação (do pedido até pesquisável): %.2f s" % s.avg_index_seconds)
         print("Barrels ativos:")
         if len(s.barrels) == 0:
             print("  nenhum")
