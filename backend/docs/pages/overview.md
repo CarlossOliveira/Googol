@@ -180,4 +180,4 @@ Legenda:
 ---
 
 <!-- navegação entre páginas -->
-[← Anterior: Instalação e execução](installation.md) · [Índice](index.md) · [Seguinte: Fluxos e algoritmos →](flows.md)
+[← Anterior: Instalação e execução](installation.md) · [Seguinte: Fluxos e algoritmos →](flows.md)

@@ -71,4 +71,4 @@ Entre Barrels (PeerSync, não são para os clientes):
 ---
 
 <!-- navegação entre páginas -->
-[← Anterior: Configuração](configuration.md) · [Índice](index.md) · [Seguinte: Estrutura do código →](code_structure.md)
+[← Anterior: Configuração](configuration.md) · [Seguinte: Estrutura do código →](code_structure.md)

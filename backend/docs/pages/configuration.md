@@ -82,4 +82,4 @@ Definições da recuperação de Barrels (lidas no arranque de cada processo):
 ---
 
 <!-- navegação entre páginas -->
-[← Anterior: Fluxos e algoritmos](flows.md) · [Índice](index.md) · [Seguinte: Contrato gRPC →](contract.md)
+[← Anterior: Fluxos e algoritmos](flows.md) · [Seguinte: Contrato gRPC →](contract.md)

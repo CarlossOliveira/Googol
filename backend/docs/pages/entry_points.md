@@ -14,4 +14,4 @@ configuração o identifica).
 ---
 
 <!-- navegação entre páginas -->
-[← Anterior: Arquitetura e dependências](architecture.md) · [Índice](index.md) · [Seguinte: Limitações conhecidas →](limitations.md)
+[← Anterior: Arquitetura e dependências](architecture.md) · [Seguinte: Limitações conhecidas →](limitations.md)

@@ -86,4 +86,4 @@ Configuração única no GitHub: **Settings → Pages → Build and deployment �
 ---
 
 <!-- navegação entre páginas -->
-[← Anterior: Início](index.md) · [Índice](index.md) · [Seguinte: Visão geral →](overview.md)
+[← Anterior: README](https://github.com/CarlossOliveira/Googol/blob/main/README.md) · [Seguinte: Visão geral →](overview.md)

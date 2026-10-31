@@ -61,4 +61,4 @@ O endereço compara-se como texto (`localhost:8001` e `127.0.0.1:8001` são dife
 ---
 
 <!-- navegação entre páginas -->
-[← Anterior: Visão geral](overview.md) · [Índice](index.md) · [Seguinte: Configuração →](configuration.md)
+[← Anterior: Visão geral](overview.md) · [Seguinte: Configuração →](configuration.md)

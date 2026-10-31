@@ -18,7 +18,6 @@ theme:
     - content.code.copy
 
 nav:
-  - Início: index.md
   - Instalação e execução: installation.md
   - Visão geral: overview.md
   - Fluxos e algoritmos: flows.md

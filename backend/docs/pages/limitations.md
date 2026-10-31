@@ -13,4 +13,4 @@
 ---
 
 <!-- navegação entre páginas -->
-[← Anterior: Pontos de entrada](entry_points.md) · [Índice](index.md)
+[← Anterior: Pontos de entrada](entry_points.md)

@@ -163,4 +163,4 @@ Os atalhos deliberados estão assinalados no código com comentários `shortcut:
 ---
 
 <!-- navegação entre páginas -->
-[← Anterior: Contrato gRPC](contract.md) · [Índice](index.md) · [Seguinte: Arquitetura e dependências →](architecture.md)
+[← Anterior: Contrato gRPC](contract.md) · [Seguinte: Arquitetura e dependências →](architecture.md)

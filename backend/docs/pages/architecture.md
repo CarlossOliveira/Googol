@@ -91,4 +91,4 @@ Atributos, métodos e heranças de todas as classes.
 ---
 
 <!-- navegação entre páginas -->
-[← Anterior: Estrutura do código](code_structure.md) · [Índice](index.md) · [Seguinte: Pontos de entrada →](entry_points.md)
+[← Anterior: Estrutura do código](code_structure.md) · [Seguinte: Pontos de entrada →](entry_points.md)
