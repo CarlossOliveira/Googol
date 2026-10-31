@@ -198,3 +198,4 @@ message FingerprintsResponse {
 message GroupRequest {
     int32 group = 1;
 }
+
