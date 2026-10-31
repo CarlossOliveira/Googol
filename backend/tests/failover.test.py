@@ -96,10 +96,11 @@ class FailoverTest(unittest.TestCase):
         """The page with most links from other pages comes first; ties are in URL order."""
         self.assertEqual(self.search("coimbra"), ["http://site.test/2", "http://site.test/1", "http://site.test/3"])
 
-    def test_exact_phrase(self):
-        """Several words are an exact phrase: in order and side by side."""
+    def test_every_word_in_any_order(self):
+        """Several words find the pages with all of them, in any order; a word no page has means no results."""
         self.assertEqual(len(self.search("universidade de coimbra")), 3)
-        self.assertEqual(self.search("coimbra universidade"), [])
+        self.assertEqual(len(self.search("coimbra universidade")), 3)
+        self.assertEqual(self.search("coimbra palavrainexistente"), [])
 
     def test_pages_linking_to_a_page(self):
         """Inlinks lists every known page that links to a URL."""

@@ -215,7 +215,7 @@ class Client:
         Raises:
             grpc.RpcError: No Gateway answered, or none has barrels (see GatewayClient.call).
         """
-        query = self._ask("Pesquisa (uma palavra, ou várias como expressão exata): ", "search")
+        query = self._ask("Pesquisa (páginas com todas as palavras, em qualquer ordem): ", "search")
         if not query:
             return
         fetched = {}

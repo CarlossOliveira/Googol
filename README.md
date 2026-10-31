@@ -134,7 +134,7 @@ flowchart LR
     CL -->|"Search(query, página, nº de páginas)"| GW
     GW -->|"menos chamadas em curso"| BI
     BI -->|"Search"| BR
-    BR -->|"interseção, frase exata, ordem por inlinks"| IDX
+    BR -->|"interseção, ordem por inlinks"| IDX
     GW -.->|"as páginas pedidas, 10 resultados cada"| CL
 
     %% roxo: auto-recuperação
@@ -185,7 +185,7 @@ Legenda:
 
 ### Pesquisa
 
-As palavras de uma página e de uma pesquisa são separadas da mesma forma (letras, dígitos e `_`, em minúsculas). Uma palavra devolve as páginas que a têm; várias são uma **expressão exata**: `carlos OLIVEIRA` só devolve páginas com `carlos` seguido de `oliveira`. O índice invertido dá as páginas com todas as palavras e cada uma é depois verificada no texto guardado (as primeiras 20 000 palavras da página). Os resultados vêm ordenados pelo número de ligações recebidas de outras páginas, 10 por página.
+As palavras de uma página e de uma pesquisa são separadas da mesma forma (letras, dígitos e `_`, em minúsculas). Uma pesquisa devolve as páginas que têm **todas** as palavras, em qualquer ordem e em qualquer sítio: `carlos OLIVEIRA` devolve páginas com `carlos` e `oliveira`, seguidas ou não. O índice invertido dá essas páginas pela interseção dos conjuntos de cada palavra (só contam as primeiras 20 000 palavras da página). Os resultados vêm ordenados pelo número de ligações recebidas de outras páginas, 10 por página.
 
 Para haver menos chamadas, um pedido `Search` pode trazer várias páginas de uma vez (`page_count`) ou todas a partir de uma (`all`), numa lista só e com um único RPC ao Barrel; a Gateway corta o pedido a `MAX_SEARCH_PAGES` páginas, para a resposta ficar longe dos 4 MB do gRPC. O cliente pede `SEARCH_FETCH_PAGES` páginas de cada vez e guarda-as em memória: as setas só voltam a chamar a Gateway quando chegam a uma página que não tem.
 
@@ -304,7 +304,7 @@ Limites e pausas (lidos no arranque de cada processo). Todas as definições est
 | `DISCONNECT_CHECK`   | Gateway             | Segundos entre as verificações de que o worker (`NextUrl`) ou o cliente (`WatchStats`) ainda está ligado                | `1`   |
 | `BARREL_WAIT_MAX`    | Downloader          | Maior pausa, em segundos, entre tentativas de entrega enquanto um Barrel não responde                                  | `30`  |
 | `GATEWAY_RETRY`      | Downloader          | Segundos que um worker espera depois de uma Gateway não responder (ou de um erro inesperado)                            | `1`   |
-| `MAX_WORDS`          | Downloader          | Palavras de uma página que se guardam (e onde uma expressão é encontrada); mantém a página abaixo dos 4 MB do gRPC      | `20000` |
+| `MAX_WORDS`          | Downloader          | Palavras de uma página que se guardam (e onde uma pesquisa as encontra); mantém a página abaixo dos 4 MB do gRPC      | `20000` |
 | `FETCH_RETRY_PAUSES` | Downloader          | Pausas, em segundos, entre as tentativas de um download com erro temporário do servidor (502/503/504); vazio = sem repetições | `1,2` |
 | `MAX_TITLE`          | Downloader          | Caracteres do título de uma página que se guardam                                                                        | `200` |
 | `MAX_SNIPPET`        | Downloader          | Caracteres da citação (snippet) de uma página que se guardam                                                             | `200` |
@@ -412,7 +412,7 @@ gateway.Health(empty_pb2.Empty())                                              #
 | Método                     | Devolve                                                                                                                                                                                                                                                           |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `IndexUrl(url)`           | `is_new` (sempre `true`); erro `INVALID_ARGUMENT` se o URL é inválido (só `http`/`https`) e `ALREADY_EXISTS` se já é conhecido                                                                                                                         |
-| `Search(query, page, page_count, all)` | `results`: lista de `{url, title, snippet}`, 10 por página, numa lista só: `page_count` páginas a partir de `page` (0 = só uma), ou todas a partir de `page` com `all`, até `MAX_SEARCH_PAGES`; uma lista mais curta que o pedido quer dizer que os resultados acabaram; uma palavra, ou várias como expressão exata                                                                                                                                                    |
+| `Search(query, page, page_count, all)` | `results`: lista de `{url, title, snippet}`, 10 por página, numa lista só: `page_count` páginas a partir de `page` (0 = só uma), ou todas a partir de `page` com `all`, até `MAX_SEARCH_PAGES`; uma lista mais curta que o pedido quer dizer que os resultados acabaram; páginas com todas as palavras, em qualquer ordem                                                                                                                                                    |
 | `Inlinks(url)`            | `urls`: lista de URLs que ligam para `url`                                                                                                                                                                                                                    |
 | `Stats()`                 | `{top_searches, barrels: [{address, size, avg_ds}], indexed_pages, avg_index_seconds}`: `avg_ds` é o tempo médio de resposta às pesquisas por Barrel (décimas de segundo), `avg_index_seconds` o tempo médio do pedido até a página ser pesquisável |
 | `WatchStats()`            | *stream* de `Stats`: as atuais de imediato e depois uma mensagem **só quando mudam** (uma pesquisa, uma página que fica pesquisável, um Barrel que entra ou sai), até o cliente cancelar                                                            |
@@ -428,7 +428,7 @@ gateway.Health(empty_pb2.Empty())                                              #
 
 | Método             | Descrição                                                                                                                                                                |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Search(terms, offset, limit)` | páginas confirmadas com a palavra, ou com as palavras como expressão exata, `{url, title, snippet}`, ordenadas por ligações recebidas (decrescente; empates por URL); só as `limit` a partir de `offset` (`limit` 0 = todas) |
+| `Search(terms, offset, limit)` | páginas confirmadas com todas as palavras, em qualquer ordem, `{url, title, snippet}`, ordenadas por ligações recebidas (decrescente; empates por URL); só as `limit` a partir de `offset` (`limit` 0 = todas) |
 | `Inlinks(url)`    | lista de URLs que ligam para `url`                                                                                                                                       |
 | `Size()`          | número de páginas confirmadas                                                                                                                                            |
 | `Known(urls)`     | os desses URLs que já estão confirmados (a Gateway não os volta a pôr na fila); uma página só pendente não conta; `INVALID_ARGUMENT` se pedir mais de `KNOWN_BATCH` de uma vez |
@@ -614,4 +614,4 @@ Os atalhos deliberados estão assinalados no código com comentários `ponytail:
 - Uma Gateway pode mandar uma pesquisa a um Barrel que ainda não convergiu (entre duas rondas do PeerSync). Só um Barrel que nunca completou a primeira ronda é poupado, porque ainda não envia heartbeats.
 - O PeerSync tem um custo de O(256) impressões por vizinho em cada ronda, e uma lista de URLs por grupo diferente; para um índice muito grande, uma caixa de saída por Barrel vizinho encurtaria o atraso.
 - O tempo de indexação é medido por cada Gateway, só para os URLs que entraram na sua fila.
-- Uma expressão só é encontrada nas primeiras 20 000 palavras de uma página.
+- Só as primeiras 20 000 palavras de uma página são pesquisáveis.

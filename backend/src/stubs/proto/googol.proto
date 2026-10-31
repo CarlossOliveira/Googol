@@ -84,7 +84,7 @@ message InlinksResponse {
     repeated string urls = 1;
 }
 
-// A crawled page; words = its lower-case words in order (repeats included, for phrase searches),
+// A crawled page; words = its lower-case words in order (repeats included),
 // links = outgoing http(s) links to OTHER pages.
 message Page {
     string url = 1;
@@ -128,8 +128,7 @@ message SearchRequest {
     bool all = 4;  // every page from page on (up to the Gateway's limit); page_count is ignored
 }
 
-// Terms are already lower-cased words, in query order. One term: pages with that word; several: pages with them as an
-// exact phrase (side by side, in order). Most inbound links first.
+// Terms are already lower-cased words. The pages with all of them, in any order. Most inbound links first.
 message BarrelSearchRequest {
     repeated string terms = 1;
     int32 offset = 2;  // results to skip (the best first)

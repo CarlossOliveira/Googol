@@ -18,7 +18,7 @@ class WordsTest(unittest.TestCase):
         self.assertEqual(words("Carlos-Oliveira, Portugal!"), ["carlos", "oliveira", "portugal"])
 
     def test_repeats_are_kept(self):
-        """Repeated words stay repeated (needed for exact phrase searches)."""
+        """Repeated words stay repeated."""
         self.assertEqual(words("a b a"), ["a", "b", "a"])
 
     def test_accents_digits_and_underscore(self):

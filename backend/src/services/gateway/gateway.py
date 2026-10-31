@@ -397,7 +397,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         return googol_pb2.IndexUrlResponse(is_new=True)
 
     def Search(self, request, context):
-        """Return one or more pages of results: one word, or several as an exact phrase; most inbound links first.
+        """Return one or more pages of results: the pages with every word of the query; most inbound links first.
 
         The query is split with words(), exactly like the pages were, and counted for the top searches. The pages
         asked for (``page_count`` from ``page``, or all of them from ``page`` on) come in one flat list, taken from a

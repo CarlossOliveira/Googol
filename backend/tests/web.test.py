@@ -47,7 +47,7 @@ class ParseTest(unittest.TestCase):
         self.assertNotIn("secret", page["snippet"])
 
     def test_words_keep_order_and_repeats(self):
-        """Words come in text order with repeats, which is what exact phrase searches need."""
+        """Words come in text order with repeats."""
         self.assertEqual(parse(PAGE_URL, "<p>a b a</p>")["words"], ["a", "b", "a"])
 
     def test_links_are_absolute_without_fragment_and_without_the_page_itself(self):

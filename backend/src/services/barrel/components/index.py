@@ -9,7 +9,7 @@ steps are safe to repeat.
 The ZODB root holds six OOBTrees:
 
 - pending: url -> (title, snippet, words, links): acked, waiting for its commit, not searchable.
-- docs: url -> the same tuple, for the searchable pages (words in order, kept whole for phrase searches).
+- docs: url -> the same tuple, for the searchable pages (words in order, kept whole to resend the page to a peer).
 - index: word -> OOTreeSet of the urls that have it (the inverted index).
 - inlinks: url -> OOTreeSet of the urls that link to it (the relevance of a result).
 - groups: group number -> OOTreeSet of the committed urls in it (``hash64(url) % GROUPS``).
@@ -256,12 +256,11 @@ class Index:
     def search(self, terms, offset=0, limit=0):
         """Find the pages of a search, most inbound links first.
 
-        The inverted index gives the pages with every term; with more than one term, each of those is then checked
-        for the terms side by side, in order (exact phrase). Only the pages asked for are returned, and only their
-        title and snippet are read.
+        The inverted index gives the pages with every term, in any order and anywhere in the page. Only the pages
+        asked for are returned, and only their title and snippet are read.
 
         Args:
-            terms (list[str]): Lower-case words, in query order (one term: pages with that word).
+            terms (list[str]): Lower-case words; a page must have all of them.
             offset (int): How many of the best pages to skip.
             limit (int): Most pages to return after the offset; 0 means all of them.
 
@@ -282,11 +281,8 @@ class Index:
                     found = intersection(found, index[term])
             if found is None:
                 return []
-            phrase = tuple(terms)
             ranked = []
             for url in found:
-                if len(phrase) > 1 and not self._has_phrase(docs[url][2], phrase):
-                    continue
                 ranked.append((-self._inlink_count(inlinks, url), url))  # most inlinks first, ties in URL order
             if limit > 0:
                 best = heapq.nsmallest(offset + limit, ranked)  # no need to sort what is not returned
@@ -299,24 +295,6 @@ class Index:
                 title, snippet, _, _ = docs[url]
                 results.append({"url": url, "title": title, "snippet": snippet})
             return results
-
-    def _has_phrase(self, words, phrase):
-        """Tell whether a phrase appears in a page's words with nothing in between.
-
-        Args:
-            words (tuple[str, ...]): The page's words, in order.
-            phrase (tuple[str, ...]): The words searched, in order.
-
-        Returns:
-            bool: True if phrase is a contiguous run of words.
-        """
-        size = len(phrase)
-        start = 0
-        while start + size <= len(words):
-            if words[start] == phrase[0] and words[start : start + size] == phrase:
-                return True
-            start += 1
-        return False
 
     def _inlink_count(self, inlinks, url):
         """Count the pages linking to a URL.

@@ -179,7 +179,7 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         """Search the committed pages.
 
         Args:
-            request (googol_pb2.BarrelSearchRequest): Lower-case terms in query order (several = exact phrase).
+            request (googol_pb2.BarrelSearchRequest): Lower-case terms (a page must have all of them).
             context (grpc.ServicerContext): The call.
 
         Returns:

@@ -115,21 +115,17 @@ class IndexTest(unittest.TestCase):
         add_page(self.index, "http://s.test/a", "x x x")
         self.assertEqual(urls(self.index.search(["x"])), ["http://s.test/a"])
 
-    def test_several_terms_must_all_be_in_the_page_as_a_phrase(self):
-        """Several terms are an exact phrase: side by side and in order."""
+    def test_several_terms_must_all_be_in_the_page_in_any_order(self):
+        """Several terms find the pages with all of them, in any order and with other words in between."""
         add_page(self.index, "http://s.test/a", "ola mundo cruel")
         add_page(self.index, "http://s.test/b", "ola cruel mundo")
         add_page(self.index, "http://s.test/c", "mundo ola")
-        self.assertEqual(urls(self.index.search(["ola", "mundo"])), ["http://s.test/a"])
-        self.assertEqual(urls(self.index.search(["mundo", "ola"])), ["http://s.test/c"])
-        self.assertEqual(urls(self.index.search(["ola", "mundo", "cruel"])), ["http://s.test/a"])
-        self.assertEqual(urls(self.index.search(["ola"])), ["http://s.test/a", "http://s.test/b", "http://s.test/c"])
-
-    def test_phrase_with_repeated_words(self):
-        """A phrase is found even when its words also appear elsewhere in the page."""
-        add_page(self.index, "http://s.test/a", "a a b a")
-        self.assertEqual(urls(self.index.search(["a", "b"])), ["http://s.test/a"])
-        self.assertEqual(urls(self.index.search(["b", "b"])), [])
+        add_page(self.index, "http://s.test/d", "ola apenas")
+        with_both = ["http://s.test/a", "http://s.test/b", "http://s.test/c"]
+        self.assertEqual(urls(self.index.search(["ola", "mundo"])), with_both)
+        self.assertEqual(urls(self.index.search(["mundo", "ola"])), with_both)
+        self.assertEqual(urls(self.index.search(["ola", "mundo", "cruel"])), ["http://s.test/a", "http://s.test/b"])
+        self.assertEqual(urls(self.index.search(["ola", "ausente"])), [])
 
     # --- ranking and inlinks ---
 
@@ -262,10 +258,10 @@ class IndexBatchAndReadTest(unittest.TestCase):
         self.assertEqual(urls(self.index.search(["common"], 10, 10)), [])
         self.assertEqual(urls(self.index.search(["common"], 3, 0)), everything[3:])
 
-    def test_phrase_search_can_be_paged_too(self):
-        """The limit applies after the phrase check."""
+    def test_search_with_several_terms_can_be_paged_too(self):
+        """The limit applies to the pages with every term."""
         self.index.add_pending_many(
-            [self.page("a", "ola mundo"), self.page("b", "mundo ola"), self.page("c", "ola mundo")]
+            [self.page("a", "ola mundo"), self.page("b", "ola apenas"), self.page("c", "mundo ola")]
         )
         self.index.commit_many(["http://s.test/" + name for name in "abc"])
         self.assertEqual(urls(self.index.search(["ola", "mundo"], 0, 1)), ["http://s.test/a"])

@@ -21,8 +21,8 @@ from services.common.url.is_safe_url import MAX_URL_LENGTH, is_safe_url
 MAX_TITLE = 200
 #: Most characters of a page's snippet that are kept.
 MAX_SNIPPET = 200
-# ponytail: phrases are only found in the first MAX_WORDS words of a page (keeps a Page far below gRPC's 4 MB);
-# a positional index instead of the whole text if long pages must be searchable to the end
+# ponytail: only the first MAX_WORDS words of a page are searchable (keeps a Page far below gRPC's 4 MB);
+# send the unique words instead of the whole text if long pages must be searchable to the end
 #: Most words of a page that are kept (and searchable).
 MAX_WORDS = 20000
 #: User-Agent sent to every site the workers download from.
@@ -155,7 +155,7 @@ def parse(url, html, max_words=MAX_WORDS, max_title=MAX_TITLE, max_snippet=MAX_S
         - title (str): The <title> as plain text (control characters removed), or the URL if it has none.
         - snippet (str): The first ``max_snippet`` characters of its text, as plain text (HTML is not escaped:
           whoever shows it in a Web page must).
-        - words (list[str]): Its words in order, repeats included (for phrase searches), at most ``max_words``.
+        - words (list[str]): Its words in order, repeats included, at most ``max_words``.
         - links (list[str]): Its http(s) links to other pages, sorted, without repeats.
     """
     soup = BeautifulSoup(html, "html.parser")
