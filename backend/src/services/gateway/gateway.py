@@ -6,7 +6,7 @@ served by src/gateway.py, which passes ``barrels``: a callable giving the barrel
 
 Barrels: never polled. Each one calls RegisterBarrel every few seconds; silent for 3 intervals means not used until
 its next heartbeat. Load balancing: each search goes to the barrel that is both listed and alive with the fewest
-calls in progress (ties go round-robin); one that does not answer is skipped until its next heartbeat.
+calls in progress (ties go to the lowest average answer time, 0 until its first answer); one that does not answer is skipped until its next heartbeat.
 
 URL queue: one, in memory (lost if the Gateway restarts). Client URLs (IndexUrl) and links found by the workers
 (AddUrls) go to the back if this Gateway never accepted them before (Seen). Workers take them with NextUrl, which
@@ -58,7 +58,6 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         changed (threading.Condition): On lock; notified each time the stats may have changed (WatchStats waits on it).
         version (int): Counts those changes.
         barrels (dict[str, BarrelInfo]): Every barrel that ever sent a heartbeat (or was listed at start).
-        turn (int): Counts the calls sent to barrels; the tie-break of the balancing rotates with it.
         assigned (Callable[[], list[str]]): The barrels this Gateway may search right now.
         barrel_beats (Registry): Which barrels sent a recent heartbeat.
         searches (collections.Counter): How many times each query was searched.
@@ -126,7 +125,6 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         self.changed = threading.Condition(self.lock)
         self.version = 0
         self.barrels = {}
-        self.turn = 0
         self.assigned = barrels
         self.barrel_beats = Registry(3 * heartbeat_interval)
         for address in barrels():
@@ -252,7 +250,9 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         return queued
 
     def _by_load(self, addresses):
-        """Order barrels for the balancing: fewest calls in progress first, ties in rotating order.
+        """Order barrels for the balancing: fewest calls in progress first, ties by the lowest average answer time.
+
+        A barrel that never answered has an average of 0, so it goes before the others until it has answered once.
 
         Args:
             addresses (list[str]): The usable barrels.
@@ -261,15 +261,13 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             list[str]: The same barrels, the one to try first at the front.
         """
         with self.lock:
-            start = self.turn
-            self.turn += 1
             ranked = []
-            for position in range(len(addresses)):
-                address = addresses[(start + position) % len(addresses)]
-                ranked.append((self.barrels[address].in_flight, position, address))
+            for position, address in enumerate(addresses):
+                info = self.barrels[address]
+                ranked.append((info.in_flight, info.average_ds(), position, address))
         ranked.sort()  # position is unique, so addresses are never compared
         ordered = []
-        for _, _, address in ranked:
+        for _, _, _, address in ranked:
             ordered.append(address)
         return ordered
 
@@ -333,8 +331,8 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
     def _call(self, context, method, request):
         """Call a method on one usable barrel, the least busy first, skipping those that do not answer.
 
-        The balancing is by load: the barrel with the fewest calls in progress goes first, ties round-robin (a slow
-        barrel keeps calls in progress longer, so it gets fewer). A barrel that does not answer is stopped in
+        The balancing is by load: the barrel with the fewest calls in progress goes first, ties by the lowest average
+        answer time (a slow barrel keeps calls in progress longer, so it gets fewer). A barrel that does not answer is stopped in
         barrel_beats until its next heartbeat; its answer time is recorded otherwise.
 
         Args:

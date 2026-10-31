@@ -574,17 +574,29 @@ class FailoverTest(unittest.TestCase):
 
 
 class BalancingTest(unittest.TestCase):
-    """Searches are spread over the usable Barrels: the least busy first, ties round-robin."""
+    """Searches are spread over the usable Barrels: the least busy first, ties by the lowest average answer time."""
 
-    def test_idle_barrels_share_the_searches_evenly(self):
-        """With nothing in progress the searches take turns, so each Barrel gets the same number."""
+    def test_new_barrels_each_get_a_search_first(self):
+        """A Barrel that never answered has an average of 0, so the first searches visit every Barrel once."""
         a = helpers.FakeBarrel(helpers.results(1))
         b = helpers.FakeBarrel(helpers.results(1))
         c = helpers.FakeBarrel(helpers.results(1))
         gateway = make_gateway({"a:1": a, "b:2": b, "c:3": c})
-        for _ in range(12):
+        for _ in range(3):
             search(gateway, "coimbra")
-        self.assertEqual([len(a.searched), len(b.searched), len(c.searched)], [4, 4, 4])
+        self.assertEqual([len(a.searched), len(b.searched), len(c.searched)], [1, 1, 1])
+
+    def test_idle_tie_goes_to_the_faster_barrel(self):
+        """With nothing in progress the Barrel with the lowest average answer time gets the search."""
+        a = helpers.FakeBarrel(helpers.results(1))
+        b = helpers.FakeBarrel(helpers.results(1))
+        gateway = make_gateway({"a:1": a, "b:2": b})
+        gateway.barrels["a:1"].record(2.0)
+        gateway.barrels["b:2"].record(0.5)
+        for _ in range(4):
+            search(gateway, "coimbra")
+        self.assertEqual(len(a.searched), 0)
+        self.assertEqual(len(b.searched), 4)
 
     def test_busy_barrel_is_avoided(self):
         """A Barrel with calls still in progress only gets a search when the others are busier."""
