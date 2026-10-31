@@ -5,6 +5,8 @@ import io
 import unittest
 from unittest import mock
 
+import grpc
+
 from services.client.client import Client
 from stubs.proto import googol_pb2
 
@@ -40,8 +42,14 @@ class FakeKeys:
 
         Returns:
             str: The key.
+
+        Raises:
+            KeyboardInterrupt: The next key is "ctrl+c", as KeyReader.read does when Ctrl+C is pressed.
         """
-        return self.presses.pop(0)
+        press = self.presses.pop(0)
+        if press == "ctrl+c":
+            raise KeyboardInterrupt
+        return press
 
 
 def no_gateways():
@@ -107,6 +115,47 @@ class MenuTest(unittest.TestCase):
         """Ctrl+D ends the menu."""
         client = make_client([""])
         self.assertIsNone(quietly(client._menu_choice))
+
+    def test_ctrl_c_at_the_menu_leaves(self):
+        """Ctrl+C at the menu ends run() cleanly, with no traceback."""
+        client = make_client(["right", "ctrl+c"])
+        quietly(client.run)
+
+    def test_ctrl_c_inside_an_option_goes_back_to_the_menu(self):
+        """Ctrl+C while an option runs comes back to the menu, which then still answers (here: 0 leaves)."""
+        client = make_client(["enter", "0"])
+        with mock.patch.object(client, "index_url", side_effect=KeyboardInterrupt):
+            quietly(client.run)
+        self.assertEqual(client.keys.presses, [])
+
+    def test_a_recovering_system_is_explained(self):
+        """The Gateway's 'system recovering' refusal is shown as a plain message, not as an error code."""
+
+        class Recovering(grpc.RpcError):
+            """A refusal like the one a Gateway sends while its Barrels catch up."""
+
+            def code(self):
+                """Return the status.
+
+                Returns:
+                    grpc.StatusCode: UNAVAILABLE.
+                """
+                return grpc.StatusCode.UNAVAILABLE
+
+            def details(self):
+                """Return the message.
+
+                Returns:
+                    str: What Gateway.RECOVERING says.
+                """
+                return "system recovering: the barrels are catching up with each other, try again in a moment"
+
+        client = make_client([])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            client._show_error(Recovering())
+        self.assertIn("recuperar", output.getvalue())
+        self.assertNotIn("UNAVAILABLE", output.getvalue())
 
     def test_without_a_terminal_a_line_is_read(self):
         """Input from a pipe lists the menu and reads a whole line."""

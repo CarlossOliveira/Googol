@@ -26,7 +26,7 @@ flowchart LR
     CFG[/"googol.properties<br/>Gateways e Barrels por host:port<br/>(relido em runtime)"/]
 
     C -- "gRPC: IndexUrl, Search,<br/>Inlinks, WatchStats" --> G
-    G -- "gRPC: Search, Inlinks, Size, Known<br/>(o Barrel menos ocupado, failover)" --> B
+    G -- "gRPC: Search, Inlinks, Size, Known<br/>(o Barrel menos ocupado, failover)<br/>SearchStats, Size (a todos, para as estatísticas)" --> B
     B -- "gRPC: RegisterBarrel<br/>(heartbeat)" --> G
     B -- "gRPC: Fingerprints, GroupUrls,<br/>GetPages (PeerSync)" --> B
     W -- "gRPC: NextUrl (bloqueante), AddUrls, Indexed,<br/>GetRobots e PublishRobots (robots.txt)" --> G
@@ -43,6 +43,7 @@ flowchart LR
 | Worker → Gateway         | `NextUrl` (bloqueia com a fila vazia), `GetRobots`, `PublishRobots`, `AddUrls`, `Indexed` | Ir buscar trabalho, ler o `robots.txt` do site à Gateway (e publicá-lo se o site é novo), devolver os links encontrados, reportar o tempo de indexação |
 | Worker → Barrels         | `IndexPages` → ACK, depois `CommitPages` (várias páginas por chamada, a todos os Barrels ao mesmo tempo) | Reliable multicast: as páginas só ficam pesquisáveis com o ACK de todos                             |
 | Gateway → um Barrel      | `Search`, `Inlinks`, `Size`, `Known`                                 | Responder ao cliente: o Barrel menos ocupado primeiro, com failover para outro; `Known` diz quais dos URLs que o `Seen` esqueceu já estão indexados                                               |
+| Gateway → todos os Barrels | `Size`, `SearchStats`                                              | Montar as estatísticas: os Barrels guardam as pesquisas que serviram e o tempo que levaram; a Gateway pergunta a todos e soma                       |
 | Barrel → Gateways        | `RegisterBarrel`                                                | Heartbeat (só depois do primeiro sync): sem ele durante 3 intervalos, o Barrel deixa de ser usado                               |
 | Worker → Web             | HTTP `GET`                                                      | Descarregar as páginas e, para um site novo, o seu `robots.txt`                                  |
 
@@ -52,7 +53,7 @@ Quatro tipos de processo, cada um com quantas instâncias se quiser: `src/gatewa
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Gateway**              | Porta de entrada dos clientes. Faz o **balanceamento de carga** das pesquisas: escolhe o Barrel com menos chamadas em curso (empates pelo menor tempo médio de resposta) e faz failover para outro se falhar. Tem a **fila única de URLs** dos Downloaders (em memória) e o registo dos últimos URLs aceites (`Seen`, um FIFO com teto `MAX_SEEN`); um URL que já esqueceu é perguntado a um Barrel (`Known`), para nenhum ser descarregado duas vezes.                                |
 | **Downloader**           | Um processo com `WORKERS` threads independentes, sem orquestrador. Cada worker pede um URL à Gateway, descarrega e analisa a página (BeautifulSoup), lê o `robots.txt` do site (primeiro a cache do Downloader, partilhada por todos os seus workers, depois a Gateway; se o site é novo, descarrega o `robots.txt` e publica-o na Gateway, que o guarda para todos os Downloaders), devolve à Gateway os links encontrados e põe a página no buffer da `Outbox`, que a entrega a todos os Barrels, em lotes e com threads próprias: o worker não espera pelos ACKs.            |
-| **Index Storage Barrel** | Uma réplica do índice invertido, num processo próprio, guardada num ficheiro ZODB: cada passo entra numa só transação, por isso um crash nunca deixa uma página a meio. Só responde às pesquisas com páginas confirmadas (com commit), ordenadas por ligações recebidas. Sincroniza-se com os outros Barrels (PeerSync) para ficar igual a eles. |
+| **Index Storage Barrel** | Uma réplica do índice invertido, num processo próprio, guardada num ficheiro ZODB: cada passo entra numa só transação, por isso um crash nunca deixa uma página a meio. Só responde às pesquisas com páginas confirmadas (com commit), ordenadas por ligações recebidas. **Guarda as estatísticas das pesquisas que serviu** (cada pesquisa e o tempo que levou) no mesmo ficheiro, por isso sobrevivem a um reinício e todas as Gateways veem os mesmos números. Sincroniza-se com os outros Barrels (PeerSync) para ficar igual a eles. |
 | **Cliente**              | Menu de texto (`src/client.py`): indexar um URL, pesquisar (10 resultados por página, várias páginas de cada vez), estatísticas e ligações para um URL. Usa a primeira das suas Gateways que responder e repete o pedido quando nenhuma responde.                                                          |
 
 ### Vista geral: partes, responsabilidades e fluxos
@@ -146,6 +147,7 @@ flowchart LR
     HBT -->|"RegisterBarrel (heartbeat)"| GW
     GW -->|"quem está vivo"| HB
     CL -->|"WatchStats (stream)"| GW
+    GW -->|"Size, SearchStats (as estatísticas de pesquisa vivem nos Barrels)"| BR
 
     %% cinzento: configuração
     CFG -.-> GW
@@ -158,8 +160,8 @@ flowchart LR
     linkStyle 13,14,15,16,17,18 stroke:#2ca02c,stroke-width:2px
     linkStyle 19,20,21,22,23 stroke:#ff7f0e,stroke-width:2px
     linkStyle 24,25,26 stroke:#9467bd,stroke-width:2px
-    linkStyle 27,28,29 stroke:#d62728,stroke-width:2px
-    linkStyle 30,31,32,33 stroke:#888888,stroke-width:1px,stroke-dasharray:4 3
+    linkStyle 27,28,29,30 stroke:#d62728,stroke-width:2px
+    linkStyle 31,32,33,34 stroke:#888888,stroke-width:1px,stroke-dasharray:4 3
 
     %% as threads: caixas tracejadas
     style T_CL fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
@@ -179,7 +181,7 @@ Legenda:
 | 🟢 Verde | Entrega com ACK de todos | O Worker põe a página no buffer da Outbox e continua a descarregar; as threads Publisher tiram lotes da Outbox e entregam-nos aos Barrels, em lote (`IndexPages` e depois `CommitPages`, todos os Barrels ao mesmo tempo) e avisam a Gateway de que ficou indexada |
 | 🟠 Laranja | Pesquisa | A Gateway escolhe o Barrel menos ocupado, que consulta o índice e devolve os resultados ordenados por ligações recebidas, uma ou várias páginas de uma só vez |
 | 🟣 Roxo | Auto-recuperação (PeerSync) | Cada Barrel compara-se com os outros e puxa as páginas que lhe faltam |
-| 🔴 Vermelho | Heartbeat e estatísticas | Os Barrels avisam a Gateway de que estão vivos; o cliente segue as estatísticas em tempo real |
+| 🔴 Vermelho | Heartbeat e estatísticas | Os Barrels avisam a Gateway de que estão vivos; o cliente segue as estatísticas em tempo real, que a Gateway monta perguntando aos Barrels (são eles que guardam as pesquisas e os tempos) |
 | ⚪ Cinzento tracejado | Configuração | Todos leem o `googol.properties`, relido em runtime |
 | ▭ Caixa tracejada | Thread(s) | Uma thread, ou várias do mesmo tipo (`× WORKERS`, `× PUBLISHERS`, uma por chamada gRPC) |
 
@@ -216,7 +218,7 @@ Um Barrel novo, reposto de um ficheiro antigo ou expulso por um Downloader não 
 2. O Barrel pede as 256 impressões do vizinho (`Fingerprints`) e só nos grupos diferentes pede os URLs (`GroupUrls`). Filtra os que lhe faltam e pede essas páginas, 10 de cada vez (`GetPages`). Cada página entra com `Index.add`, que também promove uma página que ficou só pendente (ACK dado, `Commit` nunca recebido).
 3. Como cada Barrel puxa dos outros o que lhe falta, todos convergem. O URL é a identidade da página e as páginas não mudam, por isso uma ronda pode ser repetida ou interrompida sem estragar nada. O que vem de outro Barrel é limpo como o que vem de um Downloader (URL seguro, texto sem caracteres de controlo, só links seguros).
 
-O heartbeat de um Barrel só começa depois da primeira ronda completa (um vizinho que não responde conta como saltado até à ronda seguinte), por isso a Gateway não lhe manda pesquisas enquanto ele está a pôr-se em dia.
+O heartbeat de um Barrel só começa depois da primeira ronda completa (um vizinho que não responde conta como saltado até à ronda seguinte), por isso a Gateway não lhe manda pesquisas enquanto ele está a pôr-se em dia. Depois disso, se um Barrel vivo volta a ficar atrás dos outros (um que foi expulso e regressou, por exemplo), a Gateway **recusa as pesquisas e as ligações** com *"o sistema está a recuperar"* até os Barrels ficarem iguais (ver "Failover e heartbeats").
 
 ### Entrada e saída de Barrels
 
@@ -231,10 +233,11 @@ O endereço compara-se como texto (`localhost:8001` e `127.0.0.1:8001` são dife
 ### Failover e heartbeats
 
 - **Barrels:** a Gateway reparte as pesquisas pelos Barrels de `BARRELS` com heartbeat recente (**balanceamento de carga**): escolhe o que tem menos chamadas em curso e os empates vão ao de menor tempo médio de resposta, que começa a 0 para cada Barrel novo receber logo uma pesquisa (um Barrel lento tem chamadas pendentes mais tempo, por isso recebe menos). Se falhar a ligação, retira o Barrel e repete o pedido no seguinte. Os Barrels enviam um *heartbeat* a todas as Gateways (chamam `RegisterBarrel`) a cada `HEARTBEAT_INTERVAL` segundos; sem heartbeat durante 3 intervalos deixam de ser usados, e um Barrel retirado ou reiniciado volta com o heartbeat seguinte.
+- **Sistema a recuperar:** a cada `CONSISTENCY_INTERVAL` s a Gateway compara as impressões digitais (`Fingerprints`) dos Barrels vivos. Uma diferença isolada é ignorada (os Barrels diferem por milissegundos sempre que uma página é confirmada); se duas verificações seguidas os encontram diferentes, `Search` e `Inlinks` respondem `UNAVAILABLE "system recovering"` até ficarem iguais. O cliente tenta as outras Gateways e repete (`GATEWAY_ROUNDS` voltas) e, se continuar assim, mostra "O sistema está a recuperar". As estatísticas continuam a funcionar, para se ver a recuperação.
 - **Gateways:** um worker que não consegue falar com uma Gateway espera 1 s e passa à seguinte das suas.
 - **Gateway:** `Health()` devolve `{healthy, barrels, queued}`.
 - **Threads da Gateway:** cada chamada recebida tem uma thread nova, que termina quando a chamada acaba: respondida, ou porque quem chamou se desligou (um `NextUrl` à espera repara nisso em até 1 s). Nenhuma thread fica parada entre chamadas. No máximo `GATEWAY_MAX_THREADS` ao mesmo tempo; acima disso a chamada é recusada logo (`RESOURCE_EXHAUSTED`) e o cliente ou o worker passa à Gateway seguinte. Cada worker à espera de um URL ocupa uma thread, por isso o limite deve ficar bem acima do número de workers.
-- **Cliente:** se uma Gateway não responde (ou não tem Barrels), passa à seguinte das suas; ao fim de `GATEWAY_ROUNDS` voltas, com pausas exponenciais (1 s, 2 s, 4 s… até `GATEWAY_PAUSE_MAX`), mostra o erro e volta ao menu.
+- **Cliente:** se uma Gateway não responde (ou não tem Barrels), passa à seguinte das suas; ao fim de `GATEWAY_ROUNDS` voltas, com pausas exponenciais (1 s, 2 s, 4 s… até `GATEWAY_PAUSE_MAX`), mostra o erro e volta ao menu. **Ctrl+C** no menu sai do cliente; dentro de uma opção (incluindo as estatísticas) volta ao menu.
 
 ## Requisitos
 
@@ -313,7 +316,10 @@ Limites e pausas (lidos no arranque de cada processo). Todas as definições est
 | `USER_AGENT`         | Downloader          | `User-Agent` enviado aos servidores Web (e o que as regras do `robots.txt` são lidas para)                               | `Mozilla/5.0 (...)` |
 | `ROBOTS_TTL`         | Gateway             | Segundos que a Gateway guarda o `robots.txt` de um site (publicado pelos Downloaders); passado o prazo, um worker descarrega-o e publica-o outra vez | `3600` |
 | `ROBOTS_LOCAL_TTL`   | Downloader          | Segundos que o Downloader (todos os seus workers partilham a cache) guarda as regras do `robots.txt` de um site antes de voltar a perguntar à Gateway (menor que `ROBOTS_TTL`) | `300` |
-| `STATS_INTERVAL`     | Gateway             | Segundos mínimos entre duas mensagens das estatísticas em tempo real (`WatchStats`) e durante quanto tempo se reaproveita o tamanho de um Barrel; 0 = sem limite | `1` |
+| `STATS_INTERVAL`     | Gateway             | Segundos mínimos entre duas mensagens das estatísticas em tempo real (`WatchStats`) e durante quanto tempo se reaproveitam o tamanho e as estatísticas de pesquisa de um Barrel; 0 = sem limite | `1` |
+| `CONSISTENCY_INTERVAL` | Gateway           | Segundos entre duas verificações de que os Barrels vivos têm as mesmas páginas; duas seguidas com diferenças recusam `Search` e `Inlinks` com "sistema a recuperar"; 0 = verifica em cada pedido | `2` |
+| `SEARCH_STATS_TOP`   | Barrel              | Quantas das pesquisas mais comuns um Barrel devolve em `SearchStats` (a Gateway soma as de todos e mostra as 10 primeiras) | `100` |
+| `SEARCH_STATS_FLUSH` | Barrel              | Segundos entre as gravações das estatísticas de pesquisa no ficheiro do Barrel (também gravam ao parar com Ctrl+C; só escreve se mudaram) | `10`  |
 | `PUBLISH_BATCH`      | Downloader          | Máximo de páginas por chamada de entrega aos Barrels (`IndexPages`/`CommitPages`)                                         | `10` |
 | `PUBLISH_BATCH_BYTES` | Downloader         | Máximo de bytes de páginas (aproximado) por chamada de entrega; abaixo dos 4 MB do gRPC. Uma página maior vai sozinha       | `2000000` |
 | `CALL_TIMEOUT`       | Cliente             | Segundos por chamada de um cliente a uma Gateway (uma pesquisa pode tentar vários Barrels)                              | `30`  |
@@ -414,8 +420,8 @@ gateway.Health(empty_pb2.Empty())                                              #
 | `IndexUrl(url)`           | `is_new` (sempre `true`); erro `INVALID_ARGUMENT` se o URL é inválido (só `http`/`https`) e `ALREADY_EXISTS` se já é conhecido                                                                                                                         |
 | `Search(query, page, page_count, all)` | `results`: lista de `{url, title, snippet}`, 10 por página, numa lista só: `page_count` páginas a partir de `page` (0 = só uma), ou todas a partir de `page` com `all`, até `MAX_SEARCH_PAGES`; uma lista mais curta que o pedido quer dizer que os resultados acabaram; páginas com todas as palavras, em qualquer ordem                                                                                                                                                    |
 | `Inlinks(url)`            | `urls`: lista de URLs que ligam para `url`                                                                                                                                                                                                                    |
-| `Stats()`                 | `{top_searches, barrels: [{address, size, avg_ds}], indexed_pages, avg_index_seconds}`: `avg_ds` é o tempo médio de resposta às pesquisas por Barrel (décimas de segundo), `avg_index_seconds` o tempo médio do pedido até a página ser pesquisável |
-| `WatchStats()`            | *stream* de `Stats`: as atuais de imediato e depois uma mensagem **só quando mudam** (uma pesquisa, uma página que fica pesquisável, um Barrel que entra ou sai), até o cliente cancelar                                                            |
+| `Stats()`                 | `{top_searches, barrels: [{address, size, avg_ds}], indexed_pages, avg_index_seconds}`: `top_searches` soma as contagens de todos os Barrels (a Gateway não conta pesquisas), `avg_ds` é o tempo médio de resposta às pesquisas que o próprio Barrel mediu (décimas de segundo), `avg_index_seconds` o tempo médio do pedido até a página ser pesquisável (esse sim é da Gateway: só os URLs da sua fila) |
+| `WatchStats()`            | *stream* de `Stats`: as atuais de imediato e depois uma mensagem **só quando mudam** (uma pesquisa, uma página que fica pesquisável, um Barrel que entra ou sai, mesmo se a mudança veio de outra Gateway: a Gateway volta a perguntar aos Barrels a cada `DISCONNECT_CHECK` s e só envia se a resposta mudou), até o cliente cancelar                                                            |
 | `Health()`                | `Struct` com `{healthy, barrels, queued}`                                                                                                                                                                                                                     |
 | `RegisterBarrel(address)` | registo e heartbeat de um Barrel (chamar a cada `HEARTBEAT_INTERVAL` s)                                                                                                                                                                                         |
 | `NextUrl()`               | o próximo URL da fila (para os workers); bloqueia até haver um, ou `""` ao fim de `NEXT_URL_WAIT` s                                                                                                                                                         |
@@ -431,6 +437,7 @@ gateway.Health(empty_pb2.Empty())                                              #
 | `Search(terms, offset, limit)` | páginas confirmadas com todas as palavras, em qualquer ordem, `{url, title, snippet}`, ordenadas por ligações recebidas (decrescente; empates por URL); só as `limit` a partir de `offset` (`limit` 0 = todas) |
 | `Inlinks(url)`    | lista de URLs que ligam para `url`                                                                                                                                       |
 | `Size()`          | número de páginas confirmadas                                                                                                                                            |
+| `SearchStats()`   | as pesquisas que este Barrel serviu: `top_queries` (`{query, count}`, as `SEARCH_STATS_TOP` mais comuns), `search_seconds` (tempo total) e `searches` (quantas); a Gateway usa-os nas estatísticas |
 | `Known(urls)`     | os desses URLs que já estão confirmados (a Gateway não os volta a pôr na fila); uma página só pendente não conta; `INVALID_ARGUMENT` se pedir mais de `KNOWN_BATCH` de uma vez |
 | `IndexPage(Page)` | passo 1: guarda a página como pendente; responder é o ACK (também para uma página que já tem)                                                                         |
 | `Commit(url)`     | passo 2: a página pendente fica pesquisável; `NOT_FOUND` se o Barrel nunca a recebeu                                                                                   |
@@ -606,7 +613,7 @@ Os atalhos deliberados estão assinalados no código com comentários `ponytail:
 
 ## Limitações conhecidas
 
-- **Um Barrel em baixo pára a indexação dos Downloaders** até ser expulso por eles, ao fim de `MAX_RETRIES` falhas (escolha deliberada: consistência antes de disponibilidade durante esse tempo; depois, consistência eventual com o PeerSync). As pesquisas continuam. Um Barrel atrasado só converge na ronda seguinte (até `SYNC_INTERVAL` s), e até lá uma pesquisa nele devolve menos resultados.
+- **Um Barrel em baixo pára a indexação dos Downloaders** até ser expulso por eles, ao fim de `MAX_RETRIES` falhas (escolha deliberada: consistência antes de disponibilidade durante esse tempo; depois, consistência eventual com o PeerSync). As pesquisas continuam. Um Barrel atrasado só converge na ronda seguinte (até `SYNC_INTERVAL` s); até lá as pesquisas e as ligações são recusadas com "sistema a recuperar" (o cliente repete sozinho e explica o que se passa), em vez de devolverem resultados incompletos. Um Barrel em baixo não conta como atrasado: as pesquisas continuam com os outros.
 - A fila de URLs tem um limite (`MAX_QUEUE`): com ela cheia perdem-se links, por isso o crawl pode ficar incompleto. Os URLs já aceites ficam num FIFO com teto (`MAX_SEEN`): um que a Gateway esqueceu e volta é perguntado a um Barrel (`Known`), por isso só um URL ainda sem commit (em trânsito) ou que falhou no descarregamento pode ser descarregado outra vez.
 - A fila de URLs e os URLs já aceites vivem só na memória da Gateway: perdem-se se ela reiniciar. Com várias Gateways, cada uma tem a sua fila.
 - Os URLs que um worker está a processar, e as páginas no buffer da `Outbox` ainda não entregues, perdem-se se o processo Downloader morrer (já saíram da fila e já estão marcados como aceites).

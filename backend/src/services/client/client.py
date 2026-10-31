@@ -26,6 +26,8 @@ OPTIONS = [
 MENU = "\nGoogol"
 for option_key, option_text in OPTIONS:
     MENU += "\n  %s - %s" % (option_key, option_text)
+#: How the Gateway's refusal starts while the Barrels are catching up with each other (see Gateway.RECOVERING).
+RECOVERING_PREFIX = "system recovering"
 #: ANSI codes that paint the options pink and go back to the normal colour (only in a terminal, never in a pipe).
 PINK = "\033[38;5;205m"
 RESET = "\033[0m"
@@ -79,12 +81,17 @@ class Client:
         self.lines = LineInput()
 
     def run(self):
-        """Show the menu until the user leaves (0 or end of input).
+        """Show the menu until the user leaves (0, end of input or Ctrl+C at the menu).
 
-        An error from a call is shown and the menu comes back: the client never stops on a failure.
+        An error from a call is shown and the menu comes back: the client never stops on a failure. Ctrl+C inside an
+        option goes back to the menu (the statistics already did).
         """
         while True:
-            choice = self._menu_choice()
+            try:
+                choice = self._menu_choice()
+            except KeyboardInterrupt:
+                print()
+                return
             if choice is None or choice == "0":
                 return
             try:
@@ -98,10 +105,24 @@ class Client:
                     self.inlinks()
                 else:
                     print("Opção inválida.")
+            except KeyboardInterrupt:
+                print()
             except grpc.RpcError as e:
-                print("Erro:", e.code().name, e.details())
+                self._show_error(e)
             except Exception as e:  # e.g. no Gateway in the config: report it and keep the menu
                 print("Erro:", e)
+
+    def _show_error(self, error):
+        """Show the error of a call; a Gateway that is waiting for its Barrels to catch up gets a plain explanation.
+
+        Args:
+            error (grpc.RpcError): The error, after GatewayClient gave up on every Gateway.
+        """
+        if error.code() == grpc.StatusCode.UNAVAILABLE and error.details().startswith(RECOVERING_PREFIX):
+            print("O sistema está a recuperar: os Barrels estão a sincronizar-se uns com os outros.")
+            print("As pesquisas voltam a funcionar daqui a pouco. Tenta outra vez.")
+        else:
+            print("Erro:", error.code().name, error.details())
 
     def _menu_choice(self):
         """Ask which menu option to run.

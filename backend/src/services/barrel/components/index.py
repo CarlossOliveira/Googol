@@ -6,7 +6,7 @@ Each step is one transaction, for one page or for a batch of them: either all of
 or none of it is. A URL is the page's identity (each URL is crawled once), so a page already there is ignored: both
 steps are safe to repeat.
 
-The ZODB root holds six OOBTrees:
+The ZODB root holds eight OOBTrees:
 
 - pending: url -> (title, snippet, words, links): acked, waiting for its commit, not searchable.
 - docs: url -> the same tuple, for the searchable pages (words in order, kept whole to resend the page to a peer).
@@ -14,9 +14,13 @@ The ZODB root holds six OOBTrees:
 - inlinks: url -> OOTreeSet of the urls that link to it (the relevance of a result).
 - groups: group number -> OOTreeSet of the committed urls in it (``hash64(url) % GROUPS``).
 - group_prints: group number -> fingerprint of the group, the XOR of the hashes of its urls.
+- search_counts: query -> how many times this barrel served it.
+- search_totals: "seconds" -> the total time of its searches, "searches" -> how many (the statistics of the barrel,
+  saved now and then by save_search_stats).
 
-The last two let two barrels find out what one lacks (PeerSync): equal fingerprints mean equal groups, so only the
-groups that differ are compared url by url. Both are updated in the same transaction as the commit that changes them.
+The groups and the fingerprints let two barrels find out what one lacks (PeerSync): equal fingerprints mean equal
+groups, so only the groups that differ are compared url by url. Both are updated in the same transaction as the commit
+that changes them.
 
 Writes go through one connection behind a lock. Reads (searches, PeerSync) each open their own read-only connection:
 ZODB gives it a consistent snapshot of the last commit, so a search never waits for a write nor sees half of one.
@@ -53,6 +57,8 @@ class Index:
         groups (BTrees.OOBTree.OOBTree): group number -> OOTreeSet of the committed urls in it (write connection).
         group_prints (BTrees.OOBTree.OOBTree): group number -> fingerprint (XOR of the 64-bit hashes of its urls)
             (write connection).
+        search_counts (BTrees.OOBTree.OOBTree): query -> how many times it was served (write connection).
+        search_totals (BTrees.OOBTree.OOBTree): "seconds" and "searches" of the searches served (write connection).
     """
 
     def __init__(self, path):
@@ -85,6 +91,11 @@ class Index:
             # a new file, or one made before the groups existed: group the pages it already has
             for url in self.docs:
                 self._register(url)
+        if "search_counts" not in root:  # a file made before the barrel kept its search statistics
+            root["search_counts"] = OOBTree()
+            root["search_totals"] = OOBTree()
+        self.search_counts = root["search_counts"]
+        self.search_totals = root["search_totals"]
         self.tm.commit()
 
     @contextmanager
@@ -392,6 +403,40 @@ class Index:
                         {"url": url, "title": title, "snippet": snippet, "words": list(words), "links": list(links)}
                     )
             return found
+
+    def load_search_stats(self):
+        """Read the search statistics saved by save_search_stats.
+
+        Returns:
+            tuple[dict[str, int], float, int]: The query counts, the total search time and the number of searches
+            (empty and zero in a new file).
+        """
+        with self._reader() as root:
+            counts = dict(root["search_counts"])
+            totals = root["search_totals"]
+            return counts, totals.get("seconds", 0.0), totals.get("searches", 0)
+
+    def save_search_stats(self, counts, seconds, searches):
+        """Save the search statistics, in one transaction (what was saved before is replaced).
+
+        Only the queries whose count changed are written.
+
+        Args:
+            counts (dict[str, int]): For each query, how many times it was served.
+            seconds (float): Total time of the searches.
+            searches (int): How many searches that is.
+        """
+        with self.lock:
+            try:
+                for query, count in counts.items():
+                    if self.search_counts.get(query) != count:
+                        self.search_counts[query] = count
+                self.search_totals["seconds"] = seconds
+                self.search_totals["searches"] = searches
+                self.tm.commit()
+            except BaseException:
+                self.tm.abort()
+                raise
 
     def close(self):
         """Close the database, after the write in progress (it holds the lock) has finished.

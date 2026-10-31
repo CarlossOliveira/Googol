@@ -20,7 +20,7 @@ flowchart LR
     WEB[("Web")]
 
     C -- "IndexUrl, Search, Inlinks, WatchStats" --> G
-    G -- "Search, Inlinks, Size, Known (um Barrel)" --> B
+    G -- "Search, Inlinks, Size, Known (um Barrel); SearchStats, Size (todos)" --> B
     B -- "RegisterBarrel (heartbeat)" --> G
     W -- "NextUrl (bloqueante), GetRobots, PublishRobots,<br/>AddUrls, Indexed" --> G
     W -- "1. IndexPages → ACK (todos)<br/>2. CommitPages (todos), em lote" --> B

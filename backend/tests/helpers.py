@@ -143,6 +143,10 @@ class FakeBarrel:
         requests (list[tuple[int, int]]): The (offset, limit) of each Search received.
         indexed (set[str]): The URLs Known says are committed.
         known_asked (list[list[str]]): The URLs of each Known received.
+        counts (dict[str, int]): For each query, how many Searches it answered (what a real Barrel keeps itself).
+        search_seconds (float): Total time of those Searches; each one counts ``seconds_per_search``.
+        seconds_per_search (float): The time each answered Search is said to have taken.
+        prints (list[int]): The fingerprints Fingerprints answers (equal lists on two fakes: the same pages).
     """
 
     def __init__(self, results=(), error=None, indexed=()):
@@ -159,6 +163,10 @@ class FakeBarrel:
         self.requests = []
         self.indexed = set(indexed)
         self.known_asked = []
+        self.counts = {}
+        self.search_seconds = 0.0
+        self.seconds_per_search = 0.002
+        self.prints = [0, 0, 0]
 
     def Known(self, request, timeout=None):
         """Answer which of some URLs are committed.
@@ -193,6 +201,9 @@ class FakeBarrel:
         self.requests.append((request.offset, request.limit))
         if self.error is not None:
             raise self.error
+        query = " ".join(request.terms)
+        self.counts[query] = self.counts.get(query, 0) + 1
+        self.search_seconds += self.seconds_per_search
         results = self.results[request.offset :]
         if request.limit > 0:
             results = results[: request.limit]
@@ -211,6 +222,39 @@ class FakeBarrel:
         if self.error is not None:
             raise self.error
         return googol_pb2.SizeResponse(size=len(self.results))
+
+    def Fingerprints(self, request, timeout=None):
+        """Answer the fingerprints of the groups of pages.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            timeout (float | None): Ignored.
+
+        Returns:
+            googol_pb2.FingerprintsResponse: ``prints``.
+        """
+        if self.error is not None:
+            raise self.error
+        return googol_pb2.FingerprintsResponse(groups=self.prints)
+
+    def SearchStats(self, request, timeout=None):
+        """Answer the statistics of the searches served.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            timeout (float | None): Ignored.
+
+        Returns:
+            googol_pb2.SearchStatsResponse: The queries and their counts, the total time and the number of searches.
+        """
+        if self.error is not None:
+            raise self.error
+        top = []
+        for query, count in self.counts.items():
+            top.append(googol_pb2.QueryCount(query=query, count=count))
+        return googol_pb2.SearchStatsResponse(
+            top_queries=top, search_seconds=self.search_seconds, searches=sum(self.counts.values())
+        )
 
     def Inlinks(self, request, timeout=None):
         """Answer the pages linking to a URL.
@@ -243,7 +287,9 @@ def results(count):
 
 
 #: The settings every Barrel reads at start that no test changes, added to every config written by write_config.
-BARREL_SETTINGS = "SYNC_BATCH=10\nKNOWN_BATCH=500\nMAX_TEXT=300\nMAX_URL_LENGTH=2048\n"
+BARREL_SETTINGS = (
+    "SYNC_BATCH=10\nKNOWN_BATCH=500\nMAX_TEXT=300\nMAX_URL_LENGTH=2048\nSEARCH_STATS_TOP=100\nSEARCH_STATS_FLUSH=60\n"
+)
 
 
 def write_config(path, text):

@@ -3,13 +3,15 @@
 import threading
 import time
 import unittest
+from functools import partial
 
 import grpc
 from google.protobuf import empty_pb2
 
 
 import helpers
-from services.gateway.gateway import Gateway
+from services.gateway.components.barrel_info import BarrelInfo
+from services.gateway.gateway import RECOVERING, Gateway
 from stubs.proto import googol_pb2
 
 CONTEXT = helpers.FakeContext()
@@ -662,6 +664,28 @@ class StatsTest(unittest.TestCase):
         self.assertEqual(sizes, {"a:1": 3, "b:2": 5})
         self.assertEqual(self.stats().indexed_pages, 5)
 
+    def test_searches_are_added_up_over_the_barrels(self):
+        """The top searches are the counts of every Barrel summed, and each Barrel shows the time it measured itself."""
+        a = self.gateway.barrels["a:1"].stub
+        b = self.gateway.barrels["b:2"].stub
+        a.counts = {"coimbra": 2, "porto": 1}
+        b.counts = {"porto": 4}
+        a.search_seconds = 0.2
+        b.search_seconds = 0.5
+        stats = self.stats()
+        self.assertEqual(list(stats.top_searches), ["porto", "coimbra"])
+        avg = {barrel.address: barrel.avg_ds for barrel in stats.barrels}
+        self.assertEqual(avg, {"a:1": round(0.2 / 3 * 10, 1), "b:2": round(0.5 / 4 * 10, 1)})
+
+    def test_the_gateway_keeps_no_search_counts(self):
+        """The numbers come from the Barrels: a Gateway that did not serve the search shows it just the same."""
+        search(self.gateway, "coimbra")
+        other = make_gateway(
+            {"a:1": self.gateway.barrels["a:1"].stub, "b:2": self.gateway.barrels["b:2"].stub},
+        )
+        stats = other.Stats(empty_pb2.Empty(), CONTEXT)
+        self.assertEqual(list(stats.top_searches), ["coimbra"])
+
     def test_dead_barrel_is_not_listed(self):
         """A Barrel that does not answer is not among the active ones."""
         self.gateway.barrels["a:1"].stub.error = helpers.FakeRpcError(UNAVAILABLE)
@@ -698,6 +722,133 @@ class StatsTest(unittest.TestCase):
         stream.close()
         self.assertEqual(list(second.top_searches), ["coimbra"])
         self.assertGreaterEqual(time.monotonic() - started, 0.15)
+
+    def test_a_search_served_for_another_gateway_reaches_the_stream(self):
+        """A change in the Barrels that no event of this Gateway announced is found by the next question to them."""
+        barrel = helpers.FakeBarrel(helpers.results(3))
+        gateway = make_gateway({"a:1": barrel}, disconnect_check=0.1)
+        stream = gateway.WatchStats(empty_pb2.Empty(), CONTEXT)
+        self.assertEqual(list(next(stream).top_searches), [])
+        barrel.counts = {"coimbra": 1}  # what another Gateway's search does to the Barrel
+        second = next(stream)
+        stream.close()
+        self.assertEqual(list(second.top_searches), ["coimbra"])
+
+    def test_a_barrel_added_while_watching_appears_in_the_stream(self):
+        """A Barrel that starts sending heartbeats while WatchStats runs is in the next message, with no new call."""
+        barrels = {"a:1": helpers.FakeBarrel(helpers.results(3))}
+        gateway = make_gateway(barrels, disconnect_check=0.1)
+        stream = gateway.WatchStats(empty_pb2.Empty(), CONTEXT)
+        self.assertEqual([b.address for b in next(stream).barrels], ["a:1"])
+
+        def add_barrel():
+            """Start a Barrel the way a runtime addition does: listed in the config, then its first heartbeat."""
+            barrels["b:2"] = helpers.FakeBarrel(helpers.results(5))
+            gateway.barrels["b:2"] = BarrelInfo(barrels["b:2"])  # the fake in place of the real stub, before the beat
+            gateway.RegisterBarrel(googol_pb2.RegisterBarrelRequest(address="b:2"), CONTEXT)
+
+        threading.Timer(0.2, add_barrel).start()
+        second = next(stream)
+        stream.close()
+        self.assertEqual([b.address for b in second.barrels], ["a:1", "b:2"])
+
+
+class RecoveringTest(unittest.TestCase):
+    """While a live Barrel lags behind the others, Search and Inlinks say the system is recovering."""
+
+    def setUp(self):
+        """A Gateway with two Barrels that hold the same pages, checking at every call."""
+        self.a = helpers.FakeBarrel(helpers.results(3))
+        self.b = helpers.FakeBarrel(helpers.results(3))
+        self.gateway = make_gateway({"a:1": self.a, "b:2": self.b})
+
+    def refused(self, call):
+        """Run a call and tell whether it was refused as recovering.
+
+        Args:
+            call (Callable[[], object]): The Gateway call.
+
+        Returns:
+            bool: True if it aborted with UNAVAILABLE and the recovering message.
+        """
+        try:
+            call()
+        except helpers.Aborted as error:
+            return error.code == UNAVAILABLE and error.details == RECOVERING
+        return False
+
+    def test_equal_barrels_search_normally(self):
+        """Barrels with the same fingerprints answer."""
+        self.assertEqual(len(search(self.gateway, "coimbra")), 3)
+
+    def test_a_lagging_barrel_stops_the_searches(self):
+        """The first difference is a grace period; the second one in a row refuses the search."""
+        self.b.prints = [0, 5, 0]
+        self.assertEqual(len(search(self.gateway, "coimbra")), 3)
+        self.assertTrue(self.refused(partial(search, self.gateway, "coimbra")))
+        self.assertTrue(self.refused(partial(search, self.gateway, "coimbra")))
+
+    def test_inlinks_are_refused_too(self):
+        """Inlinks read the Barrels as well, so they wait for the recovery too."""
+        self.b.prints = [0, 5, 0]
+        ask = googol_pb2.UrlRequest(url="http://site.test/a")
+        self.gateway.Inlinks(ask, CONTEXT)
+        self.assertTrue(self.refused(partial(self.gateway.Inlinks, ask, CONTEXT)))
+
+    def test_searches_resume_when_the_barrels_are_equal_again(self):
+        """Once the lagging Barrel has caught up, the next check clears the refusal."""
+        self.b.prints = [0, 5, 0]
+        search(self.gateway, "coimbra")
+        self.assertTrue(self.refused(partial(search, self.gateway, "coimbra")))
+        self.b.prints = [0, 0, 0]
+        self.assertEqual(len(search(self.gateway, "coimbra")), 3)
+
+    def test_a_single_difference_is_ignored(self):
+        """A difference that is gone at the next check (a commit in progress) never refuses a search."""
+        self.b.prints = [0, 5, 0]
+        search(self.gateway, "coimbra")
+        self.b.prints = [0, 0, 0]
+        search(self.gateway, "coimbra")
+        self.b.prints = [0, 7, 0]
+        self.assertEqual(len(search(self.gateway, "coimbra")), 3)
+
+    def test_a_barrel_that_is_down_does_not_count_as_lagging(self):
+        """A Barrel that does not answer is not compared: the searches go on with the others."""
+        self.b.error = helpers.FakeRpcError(UNAVAILABLE)
+        for _ in range(3):
+            self.assertEqual(len(search(self.gateway, "coimbra")), 3)
+
+    def test_the_check_is_not_repeated_within_the_interval(self):
+        """With CONSISTENCY_INTERVAL seconds between checks, a Gateway does not ask the Barrels at every search."""
+        asked = []
+        original = self.a.Fingerprints
+
+        def counting(request, timeout=None):
+            """Count the call, then answer.
+
+            Args:
+                request (google.protobuf.empty_pb2.Empty): Nothing.
+                timeout (float | None): Ignored.
+
+            Returns:
+                googol_pb2.FingerprintsResponse: The fake's fingerprints.
+            """
+            asked.append(1)
+            return original(request, timeout)
+
+        self.a.Fingerprints = counting
+        gateway = make_gateway({"a:1": self.a, "b:2": self.b}, consistency_interval=60)
+        for _ in range(5):
+            search(gateway, "coimbra")
+        self.assertEqual(len(asked), 1)
+
+    def test_stats_still_work_while_recovering(self):
+        """The statistics are not refused, so the recovery can be watched."""
+        self.b.prints = [0, 5, 0]
+        search(self.gateway, "coimbra")
+        self.assertTrue(self.refused(partial(search, self.gateway, "coimbra")))
+        stats = self.gateway.Stats(empty_pb2.Empty(), CONTEXT)
+        self.assertEqual(len(stats.barrels), 2)
 
 
 class CountingBarrel(helpers.FakeBarrel):
@@ -746,8 +897,8 @@ class StatsIntervalTest(unittest.TestCase):
         barrel = CountingBarrel(helpers.results(3))
         gateway = make_gateway({"a:1": barrel}, stats_interval=60)
         gateway.Stats(empty_pb2.Empty(), CONTEXT)
-        size, asked_at = gateway.sizes["a:1"]
-        gateway.sizes["a:1"] = (size, asked_at - 61)
+        size, asked_at = gateway.reports["a:1"]
+        gateway.reports["a:1"] = (size, asked_at - 61)
         gateway.Stats(empty_pb2.Empty(), CONTEXT)
         self.assertEqual(barrel.size_calls, 2)
 

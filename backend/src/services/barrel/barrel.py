@@ -28,6 +28,7 @@ from google.protobuf import empty_pb2
 from services.barrel.components.clean_page import clean_page
 from services.barrel.components.index import GROUPS, Index
 from services.barrel.components.peer_sync import PeerSync
+from services.barrel.components.search_stats import SearchStats
 from services.common.config.resources import Resources
 from services.common.rpc.stubs import Stubs
 from services.common.threads.loop import Loop
@@ -51,7 +52,11 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         known_batch (int): Most URLs in one Known call.
         max_text (int): Most characters stored of a page's title and snippet.
         max_url_length (int): Longest URL accepted, in characters.
+        stats_top (int): Most queries SearchStats reports (the most common ones).
         index (Index): The index.
+        search_stats (SearchStats): The searches this barrel served, in memory; saved to the index every
+            SEARCH_STATS_FLUSH seconds and when the barrel stops.
+        saved_searches (int): How many searches the last saved snapshot had (nothing is written when it did not change).
         gateways (Stubs): One GatewayStub per Gateway.
         peer_sync (PeerSync): Fetches the pages this barrel lacks from the other barrels.
         ready (threading.Event): Set once the first sync round has completed; heartbeats are only sent after that.
@@ -66,7 +71,7 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
             address (str): This barrel's host:port.
             path (str): Its ZODB file.
             config (Config): The configuration (BARREL_TIMEOUT, HEARTBEAT_INTERVAL, SYNC_INTERVAL, SYNC_BATCH,
-                KNOWN_BATCH, MAX_TEXT, MAX_URL_LENGTH, GATEWAYS and BARRELS).
+                KNOWN_BATCH, MAX_TEXT, MAX_URL_LENGTH, SEARCH_STATS_TOP, SEARCH_STATS_FLUSH, GATEWAYS and BARRELS).
         """
         self.address = address
         self.resources = Resources(config)
@@ -76,12 +81,17 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         self.known_batch = int(config.get("KNOWN_BATCH"))
         self.max_text = int(config.get("MAX_TEXT"))
         self.max_url_length = int(config.get("MAX_URL_LENGTH"))
+        self.stats_top = int(config.get("SEARCH_STATS_TOP"))
         self.index = Index(path)
+        counts, seconds, searches = self.index.load_search_stats()
+        self.search_stats = SearchStats(counts, seconds, searches)
+        self.saved_searches = searches
         self.gateways = Stubs(googol_pb2_grpc.GatewayStub)
         self.peer_sync = PeerSync(self.index, self._peers, self.timeout, self.batch, self.max_text, self.max_url_length)
         self.ready = threading.Event()
         self.listed = True
         Periodic("heartbeat", float(config.get("HEARTBEAT_INTERVAL")), self._heartbeat).start()
+        Periodic("save-stats", float(config.get("SEARCH_STATS_FLUSH")), self.save_search_stats).start()
         Loop("sync", self._sync_step).start()
 
     def _peers(self):
@@ -184,12 +194,48 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
 
         Returns:
             googol_pb2.SearchResponse: The pages found, most inbound links first: from ``request.offset``, at most
-            ``request.limit`` of them (all of them if the limit is 0).
+            ``request.limit`` of them (all of them if the limit is 0). The search and its time go into the barrel's
+            statistics.
         """
+        started = time.perf_counter()
         results = []
         for r in self.index.search(list(request.terms), max(request.offset, 0), max(request.limit, 0)):
             results.append(googol_pb2.Result(**r))
+        if len(request.terms) > 0:
+            self.search_stats.record(" ".join(request.terms), time.perf_counter() - started)
         return googol_pb2.SearchResponse(results=results)
+
+    def SearchStats(self, request, context):
+        """Return the statistics of the searches this barrel served.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            context (grpc.ServicerContext): The call.
+
+        Returns:
+            googol_pb2.SearchStatsResponse: Its ``SEARCH_STATS_TOP`` most common queries with their counts, the total
+            time of its searches and how many there were.
+        """
+        top = []
+        for query, count in self.search_stats.top(self.stats_top):
+            top.append(googol_pb2.QueryCount(query=query, count=count))
+        seconds, searches = self.search_stats.totals()
+        return googol_pb2.SearchStatsResponse(top_queries=top, search_seconds=seconds, searches=searches)
+
+    def save_search_stats(self):
+        """Save the search statistics to the index, unless they have not changed since the last save.
+
+        Never raises (it runs in a periodic thread, where an exception would end it): a failure is logged and the
+        next call tries again.
+        """
+        counts, seconds, searches = self.search_stats.snapshot()
+        if searches == self.saved_searches:
+            return
+        try:
+            self.index.save_search_stats(counts, seconds, searches)
+            self.saved_searches = searches
+        except Exception:
+            log.exception("could not save the search statistics")
 
     def Inlinks(self, request, context):
         """Return the committed pages that link to a URL.

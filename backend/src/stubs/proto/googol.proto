@@ -47,6 +47,9 @@ service Barrel {
     rpc Search (BarrelSearchRequest) returns (SearchResponse);  // committed pages only
     rpc Inlinks (UrlRequest) returns (InlinksResponse);
     rpc Size (google.protobuf.Empty) returns (SizeResponse);
+    // The searches this barrel served (the most common ones, with their counts) and the time they took. It is the
+    // barrel that keeps these statistics, so every Gateway sees the same numbers.
+    rpc SearchStats (google.protobuf.Empty) returns (SearchStatsResponse);
     // Which of these URLs are committed here (so already indexed): the Gateway skips them. INVALID_ARGUMENT if more
     // URLs than a batch.
     rpc Known (UrlList) returns (UrlList);
@@ -162,6 +165,17 @@ message BarrelStats {
     string address = 1;
     int64 size = 2;
     double avg_ds = 3;  // average response time in deciseconds
+}
+
+message QueryCount {
+    string query = 1;  // the words of a search, lower case, joined by a space
+    int64 count = 2;  // how many times this barrel served it
+}
+
+message SearchStatsResponse {
+    repeated QueryCount top_queries = 1;  // the most common queries of this barrel, most common first
+    double search_seconds = 2;  // total time the barrel spent answering searches
+    int64 searches = 3;  // how many searches that is
 }
 
 message StatsResponse {

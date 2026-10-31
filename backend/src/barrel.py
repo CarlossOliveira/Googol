@@ -47,5 +47,6 @@ if __name__ == "__main__":
         log.info("stopping")
         # IndexPage/Commit in progress get BARREL_TIMEOUT seconds to finish; only then is the index closed
         server.stop(float(config.get("BARREL_TIMEOUT"))).wait()
+        barrel.save_search_stats()
         barrel.index.close()
         log.info("stopped")
