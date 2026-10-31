@@ -19,9 +19,13 @@ theme:
 
 nav:
   - Início: index.md
+  - Visão geral: overview.md
+  - Fluxos e algoritmos: flows.md
+  - Configuração: configuration.md
+  - Contrato gRPC: contract.md
+  - Estrutura do código: code_structure.md
   - Arquitetura e dependências: architecture.md
   - Pontos de entrada: entry_points.md
-  - Contrato gRPC: contract.md
   - API: api/index.md
 
 markdown_extensions:

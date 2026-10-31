@@ -3,13 +3,18 @@
 Motor de pesquisa de páginas Web (Sistemas Distribuídos 2026/27, Meta 1): crawler, índice invertido e pesquisa
 ordenada pelo número de ligações recebidas, com comunicação por gRPC, redundância e failover.
 
-Esta documentação é **gerada automaticamente** a cada push para `main`:
+Instalação e execução estão no README do repositório. Esta documentação explica o resto, por esta ordem:
 
-- a [API](api/index.md) vem das docstrings do código (padrão Google), módulo a módulo;
-- os [diagramas](architecture.md) de dependências e de classes vêm do próprio código (`docs/deps.py` e `pyreverse`);
-- o [contrato gRPC](contract.md) é o `googol.proto` tal como está.
+- a [visão geral](overview.md): as partes do sistema, o que cada uma faz e como falam entre si;
+- os [fluxos e algoritmos](flows.md): pesquisa, fila de URLs, reliable multicast, sincronização entre Barrels, failover, e a ordem dos pedidos de cada fluxo;
+- a [configuração](configuration.md): todas as definições do `googol.properties`;
+- o [contrato gRPC](contract.md): a API da Gateway e dos Barrels, e o `googol.proto` tal como está;
+- a [estrutura do código](code_structure.md): as pastas, as camadas de abstração e quem depende de quem.
 
-Instalação, execução e configuração estão no README do repositório.
+Estas páginas são escritas à mão. As seguintes são **geradas automaticamente** a cada push para `main`:
+
+- a [arquitetura e dependências](architecture.md): os diagramas de dependências e de classes vêm do próprio código (`docs/deps.py` e `pyreverse`);
+- os [pontos de entrada](entry_points.md) e a [API](api/index.md) vêm das docstrings do código (padrão Google), módulo a módulo.
 
 ## Componentes
 

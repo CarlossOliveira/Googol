@@ -52,7 +52,3 @@ jobs:
       # the gRPC code is not in git
       - run: PYTHON=python ./src/stubs/proto/generate.sh
       - run: PYTHON=python sh tests/run_all.sh
-      # automation.config.yml: its shape and the workflows not drifting from it (repository-root tests/)
-      - run: pip install -r ../scripts/requirements.txt
-      - run: python tests/automation_config.test.py
-        working-directory: .

@@ -1,15 +1,7 @@
+# MacOS
 DS_Store
 MACOSX/
 
-
+# Gitignore files
 *.gitignore.*
 !/.gitignore
-
-
-.env.*
-!.env.*.example
-
-.env
-!.env.example
-
-logs/

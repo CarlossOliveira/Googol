@@ -1,11 +1,19 @@
+# Python Virtual Environments
 .venv/
 venv/
 
+# Python Bytecode and Cache
+__pycache__/
 *.pyc
 *.pyo
-__pycache__/
+*.pyd
+*.pyc
+*.pyo
+*.pyd
 
-# the Barrels' index files (BARREL_DATA in googol.properties)
+# Ruff cache directory
+.ruff_cache/
+
+# Default Googol data and logs directories
 data/
-
-
+logs/

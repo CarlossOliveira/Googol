@@ -22,10 +22,15 @@ flowchart LR
     C -- "IndexUrl, Search, Inlinks, WatchStats" --> G
     G -- "Search, Inlinks, Size, Known (um Barrel); SearchStats, Size (todos)" --> B
     B -- "RegisterBarrel (heartbeat)" --> G
+    B -- "PeerSync: Fingerprints, GroupUrls, GetPages (entre Barrels)" --> B
     W -- "NextUrl (bloqueante), GetRobots, PublishRobots,<br/>AddUrls, Indexed" --> G
     W -- "1. IndexPages → ACK (todos)<br/>2. CommitPages (todos), em lote" --> B
     W -- "HTTP GET (páginas e robots.txt)" --> WEB
 ```
+
+Todos os canais gRPC religam a um processo em baixo a cada `RECONNECT_BACKOFF` segundos, por isso um Barrel ou uma
+Gateway que voltou é alcançado logo. O diagrama completo e o detalhe de cada fluxo estão em [Visão geral](overview.md) e
+[Fluxos e algoritmos](flows.md).
 
 O código está em camadas, de baixo para cima: **camada 1** (`services/common`, genérico, não sabe o que é um URL ou um
 Barrel), **camada 2** (`services/<serviço>/components`, as peças de negócio) e **camada 3** (`Gateway`, `Worker`,
