@@ -28,6 +28,7 @@ import grpc
 from google.protobuf import empty_pb2, json_format, struct_pb2
 
 from services.common.heartbeat.registry import Registry
+from services.common.rpc.stubs import RECONNECT_BACKOFF, channel_options
 from services.common.text.words import words
 from services.common.url.is_safe_url import MAX_URL_LENGTH, is_safe_url
 from services.common.url.site_of import site_of
@@ -63,6 +64,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             connected (they block meanwhile, no spinning).
         max_url_length (int): Longest URL accepted, in characters (longer ones are refused as invalid).
         max_queue (int): Most URLs waiting in the queue; beyond that new ones are refused.
+        reconnect_backoff (float): Seconds between two tries to reconnect to a barrel that is down.
         lock (threading.Lock): Guards barrels (and the times in each BarrelInfo) and version. Never held while
             calling another process.
         changed (threading.Condition): On lock; notified each time the stats may have changed (WatchStats waits on it).
@@ -97,6 +99,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         max_seen=0,
         known_batch=500,
         consistency_interval=0,
+        reconnect_backoff=RECONNECT_BACKOFF,
     ):
         """Start with an empty queue; the barrels listed now get one grace period before their first heartbeat.
 
@@ -121,7 +124,10 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             known_batch (int): Most URLs in one Known call to a barrel (the barrel refuses more).
             consistency_interval (float): Seconds between two checks that the barrels hold the same pages (0: every
                 Search and Inlinks checks).
+            reconnect_backoff (float): Seconds between two tries to reconnect to a barrel that is down, so one that
+                came back is reached at once.
         """
+        self.reconnect_backoff = reconnect_backoff
         self.barrel_timeout = barrel_timeout
         self.next_url_wait = next_url_wait
         self.page_size = page_size
@@ -155,7 +161,8 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         """
         with self.lock:
             if address not in self.barrels:
-                stub = googol_pb2_grpc.BarrelStub(grpc.insecure_channel(address))
+                channel = grpc.insecure_channel(address, options=channel_options(self.reconnect_backoff))
+                stub = googol_pb2_grpc.BarrelStub(channel)
                 self.barrels[address] = BarrelInfo(stub)
         self.barrel_beats.beat(address)
 

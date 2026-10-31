@@ -66,6 +66,7 @@ if __name__ == "__main__":
         int(config.get("MAX_SEEN")),
         int(config.get("KNOWN_BATCH")),
         float(config.get("CONSISTENCY_INTERVAL")),
+        float(config.get("RECONNECT_BACKOFF")),
     )
     limit = int(config.get("GATEWAY_MAX_THREADS"))
     server = grpc.server(ThreadPerTask(limit), maximum_concurrent_rpcs=limit)

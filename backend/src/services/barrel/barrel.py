@@ -71,7 +71,7 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
             address (str): This barrel's host:port.
             path (str): Its ZODB file.
             config (Config): The configuration (BARREL_TIMEOUT, HEARTBEAT_INTERVAL, SYNC_INTERVAL, SYNC_BATCH,
-                KNOWN_BATCH, MAX_TEXT, MAX_URL_LENGTH, SEARCH_STATS_TOP, SEARCH_STATS_FLUSH, GATEWAYS and BARRELS).
+                SYNC_PROBE_TIMEOUT, RECONNECT_BACKOFF, KNOWN_BATCH, MAX_TEXT, MAX_URL_LENGTH, SEARCH_STATS_TOP, SEARCH_STATS_FLUSH, GATEWAYS and BARRELS).
         """
         self.address = address
         self.resources = Resources(config)
@@ -86,8 +86,18 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         counts, seconds, searches = self.index.load_search_stats()
         self.search_stats = SearchStats(counts, seconds, searches)
         self.saved_searches = searches
-        self.gateways = Stubs(googol_pb2_grpc.GatewayStub)
-        self.peer_sync = PeerSync(self.index, self._peers, self.timeout, self.batch, self.max_text, self.max_url_length)
+        reconnect_backoff = float(config.get("RECONNECT_BACKOFF"))
+        self.gateways = Stubs(googol_pb2_grpc.GatewayStub, reconnect_backoff)
+        self.peer_sync = PeerSync(
+            self.index,
+            self._peers,
+            self.timeout,
+            self.batch,
+            self.max_text,
+            self.max_url_length,
+            float(config.get("SYNC_PROBE_TIMEOUT")),
+            reconnect_backoff,
+        )
         self.ready = threading.Event()
         self.listed = True
         Periodic("heartbeat", float(config.get("HEARTBEAT_INTERVAL")), self._heartbeat).start()

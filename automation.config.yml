@@ -22,7 +22,7 @@ workflows:
       lint: { enabled: true }
       tests: { enabled: true }
   docs:
-    enabled: true
+    enabled: false
     jobs:
-      build: { enabled: false }
-      deploy: { enabled: false }
+      build: { enabled: true }
+      deploy: { enabled: true }

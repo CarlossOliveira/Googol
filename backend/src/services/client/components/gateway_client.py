@@ -8,7 +8,7 @@ import time
 
 import grpc
 
-from services.common.rpc.stubs import Stubs
+from services.common.rpc.stubs import RECONNECT_BACKOFF, Stubs
 from stubs.proto import googol_pb2_grpc
 
 #: gRPC codes after which the next Gateway is tried: no answer, "no active barrels", or at its GATEWAY_MAX_THREADS.
@@ -26,7 +26,7 @@ class GatewayClient:
         stubs (Stubs): One GatewayStub per Gateway.
     """
 
-    def __init__(self, gateways, timeout, rounds=3, pause_max=10):
+    def __init__(self, gateways, timeout, rounds=3, pause_max=10, reconnect_backoff=RECONNECT_BACKOFF):
         """Call the Gateways gateways() gives at each call.
 
         Args:
@@ -34,12 +34,13 @@ class GatewayClient:
             timeout (float): Seconds per call.
             rounds (int): Times every Gateway is tried before giving up.
             pause_max (float): Seconds: the longest pause between rounds (it doubles from 1 s up to this).
+            reconnect_backoff (float): Seconds between two tries to reconnect to a Gateway that is down.
         """
         self.gateways = gateways
         self.timeout = timeout
         self.rounds = rounds
         self.pause_max = pause_max
-        self.stubs = Stubs(googol_pb2_grpc.GatewayStub)
+        self.stubs = Stubs(googol_pb2_grpc.GatewayStub, reconnect_backoff)
 
     def call(self, method, request):
         """Call a method on the first Gateway that answers.

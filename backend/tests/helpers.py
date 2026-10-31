@@ -288,7 +288,8 @@ def results(count):
 
 #: The settings every Barrel reads at start that no test changes, added to every config written by write_config.
 BARREL_SETTINGS = (
-    "SYNC_BATCH=10\nKNOWN_BATCH=500\nMAX_TEXT=300\nMAX_URL_LENGTH=2048\nSEARCH_STATS_TOP=100\nSEARCH_STATS_FLUSH=60\n"
+    "SYNC_BATCH=10\nSYNC_PROBE_TIMEOUT=2\nRECONNECT_BACKOFF=1\nKNOWN_BATCH=500\nMAX_TEXT=300\nMAX_URL_LENGTH=2048\n"
+    "SEARCH_STATS_TOP=100\nSEARCH_STATS_FLUSH=60\n"
 )
 
 

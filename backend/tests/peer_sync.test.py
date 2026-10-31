@@ -54,6 +54,7 @@ class FakePeer:
         pages (list[googol_pb2.Page]): What GetPages answers.
         fail_group_urls (bool): If True, GroupUrls fails with UNAVAILABLE.
         asked (list[list[str]]): The URLs of each GetPages received.
+        fingerprint_timeouts (list[float | None]): The timeout of each Fingerprints received.
     """
 
     def __init__(self, groups, urls=(), pages=(), fail_group_urls=False):
@@ -70,17 +71,19 @@ class FakePeer:
         self.pages = list(pages)
         self.fail_group_urls = fail_group_urls
         self.asked = []
+        self.fingerprint_timeouts = []
 
     def Fingerprints(self, request, timeout=None):
-        """Answer the scripted fingerprints.
+        """Record the timeout and answer the scripted fingerprints.
 
         Args:
             request (google.protobuf.empty_pb2.Empty): Nothing.
-            timeout (float | None): Ignored.
+            timeout (float | None): Recorded.
 
         Returns:
             googol_pb2.FingerprintsResponse: groups.
         """
+        self.fingerprint_timeouts.append(timeout)
         return googol_pb2.FingerprintsResponse(groups=self.groups)
 
     def GroupUrls(self, request, timeout=None):
@@ -220,6 +223,14 @@ class PeerSyncTest(unittest.TestCase):
         sync = PeerSync(self.barrel_b.index, lambda: ["localhost:1"], 1)
         self.assertTrue(sync.run())
         self.assertEqual(self.barrel_b.index.size(), 0)
+
+    def test_first_question_gets_the_short_probe_timeout(self):
+        """Fingerprints is asked with the probe timeout, not the full one: a peer that is down costs little."""
+        peer = FakePeer([0] * GROUPS)
+        sync = PeerSync(self.barrel_b.index, lambda: ["x:1"], 7, probe_timeout=2)
+        sync.stubs = helpers.FakeStubs({"x:1": peer})
+        self.assertTrue(sync.run())
+        self.assertEqual(peer.fingerprint_timeouts, [2])
 
     def test_no_peers_is_a_complete_round(self):
         """A lone barrel has nobody to sync with, and that counts as done."""

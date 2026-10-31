@@ -68,6 +68,7 @@ if __name__ == "__main__":
         float(config.get("BARREL_WAIT_MAX")),
         int(config.get("PUBLISH_BATCH")),
         int(config.get("PUBLISH_BATCH_BYTES")),
+        float(config.get("RECONNECT_BACKOFF")),
     )
     outbox.start()
     retry_pauses = []
@@ -102,6 +103,7 @@ if __name__ == "__main__":
             int(config.get("MAX_URL_LENGTH")),
             float(config.get("ROBOTS_LOCAL_TTL")),
             robots,
+            float(config.get("RECONNECT_BACKOFF")),
         )
         worker.start()
         workers.append(worker)

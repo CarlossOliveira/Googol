@@ -23,7 +23,7 @@ import time
 
 from google.protobuf import empty_pb2
 
-from services.common.rpc.stubs import Stubs
+from services.common.rpc.stubs import RECONNECT_BACKOFF, Stubs
 from services.common.threads.loop import Loop
 from services.common.url.is_safe_url import MAX_URL_LENGTH
 from services.downloader.components.robots_check import ROBOTS_LOCAL_TTL, RobotsCheck
@@ -86,6 +86,7 @@ class Worker(Loop):
         max_url_length=MAX_URL_LENGTH,
         robots_local_ttl=ROBOTS_LOCAL_TTL,
         robots=None,
+        reconnect_backoff=RECONNECT_BACKOFF,
     ):
         """Create the thread; start() runs it.
 
@@ -108,10 +109,11 @@ class Worker(Loop):
                 (only used when ``robots`` is None).
             robots (RobotsCheck | None): The robots.txt rules, shared with the other workers of the Downloader, so a
                 site costs one Gateway call for all of them. None: the worker makes its own.
+            reconnect_backoff (float): Seconds between two tries to reconnect to a Gateway that is down.
         """
         super().__init__(name, self.step)
         self.gateways = gateways
-        self.gateway_stubs = Stubs(googol_pb2_grpc.GatewayStub)
+        self.gateway_stubs = Stubs(googol_pb2_grpc.GatewayStub, reconnect_backoff)
         self.outbox = outbox
         self.fetch_timeout = fetch_timeout
         self.rpc_timeout = rpc_timeout

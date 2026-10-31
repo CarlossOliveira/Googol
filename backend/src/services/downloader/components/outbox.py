@@ -24,7 +24,7 @@ from collections import deque
 from google.protobuf import empty_pb2
 
 from services.common.flow.backoff import Backoff
-from services.common.rpc.stubs import Stubs
+from services.common.rpc.stubs import RECONNECT_BACKOFF, Stubs
 from services.common.threads.loop import Loop
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
@@ -93,6 +93,7 @@ class Outbox:
         barrel_wait_max=BARREL_WAIT_MAX,
         batch_size=BATCH_SIZE,
         batch_bytes=BATCH_BYTES,
+        reconnect_backoff=RECONNECT_BACKOFF,
     ):
         """Deliver to the barrels addresses() gives at each delivery, none of them expelled; publishers start with start().
 
@@ -107,13 +108,14 @@ class Outbox:
             barrel_wait_max (float): Seconds: longest pause between delivery tries while some barrel does not answer.
             batch_size (int): Most pages sent to the barrels in one call.
             batch_bytes (int): Most bytes of pages (roughly) sent in one call.
+            reconnect_backoff (float): Seconds between two tries to reconnect to a barrel that is down.
         """
         self.addresses = addresses
         self.timeout = timeout
         self.max_retries = max_retries
         self.probe_interval = probe_interval
         self.round_gap = round_gap
-        self.stubs = Stubs(googol_pb2_grpc.BarrelStub)
+        self.stubs = Stubs(googol_pb2_grpc.BarrelStub, reconnect_backoff)
         self.lock = threading.Lock()
         self.failures = {}
         self.last_failure = {}

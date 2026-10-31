@@ -10,6 +10,7 @@ import grpc
 from google.protobuf import empty_pb2
 
 from services.client.components.gateway_client import GatewayClient
+from services.common.rpc.stubs import RECONNECT_BACKOFF
 from services.common.terminal.key_reader import ESCAPE_WAIT, KeyReader
 from services.common.terminal.line_input import LineInput
 from stubs.proto import googol_pb2
@@ -57,6 +58,7 @@ class Client:
         pause_max=10,
         escape_wait=ESCAPE_WAIT,
         fetch_pages=1,
+        reconnect_backoff=RECONNECT_BACKOFF,
     ):
         """Use the Gateways gateways() gives at each call.
 
@@ -70,8 +72,9 @@ class Client:
             escape_wait (float): Seconds the terminal keys wait after ESC for the rest of an arrow sequence (only
                 used when ``keys`` is None).
             fetch_pages (int): Pages asked for in each Search call (the SEARCH_FETCH_PAGES setting).
+            reconnect_backoff (float): Seconds between two tries to reconnect to a Gateway that is down.
         """
-        self.gateway = GatewayClient(gateways, timeout, rounds, pause_max)
+        self.gateway = GatewayClient(gateways, timeout, rounds, pause_max, reconnect_backoff)
         self.page_size = page_size
         self.fetch_pages = fetch_pages
         if keys is None:

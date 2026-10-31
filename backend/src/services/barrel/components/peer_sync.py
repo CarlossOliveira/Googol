@@ -14,7 +14,7 @@ from google.protobuf import empty_pb2
 
 from services.barrel.components.clean_page import MAX_TEXT, clean_page
 from services.barrel.components.index import GROUPS
-from services.common.rpc.stubs import Stubs
+from services.common.rpc.stubs import RECONNECT_BACKOFF, Stubs
 from services.common.url.is_safe_url import MAX_URL_LENGTH, is_safe_url
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
@@ -25,6 +25,9 @@ log = logging.getLogger(__name__)
 # ponytail: a page can have 20 000 words, so 10 pages stay well under the 4 MB gRPC limit; size the batches by bytes
 # if pages ever grow.
 BATCH = 10
+#: Seconds a peer may take to answer the first question of a round (``Fingerprints``), when the caller does not say
+#: (``SYNC_PROBE_TIMEOUT``). A peer that is down or unreachable costs this much, not the whole ``timeout``.
+PROBE_TIMEOUT = 2
 
 
 class PeerSync:
@@ -34,13 +37,25 @@ class PeerSync:
         index (Index): The index being completed.
         peers (Callable[[], list[str]]): The other barrels right now (host:port), re-read at every round.
         timeout (float): Seconds a peer may take to answer a call.
+        probe_timeout (float): Seconds a peer may take to answer the first call of a round, Fingerprints (the others
+            get ``timeout``): a peer that is down costs this much and no more.
         batch (int): Most pages fetched in one GetPages.
         max_text (int): Most characters kept of a page's title and snippet.
         max_url_length (int): Longest URL accepted, in characters.
         stubs (Stubs): One BarrelStub per peer.
     """
 
-    def __init__(self, index, peers, timeout, batch=BATCH, max_text=MAX_TEXT, max_url_length=MAX_URL_LENGTH):
+    def __init__(
+        self,
+        index,
+        peers,
+        timeout,
+        batch=BATCH,
+        max_text=MAX_TEXT,
+        max_url_length=MAX_URL_LENGTH,
+        probe_timeout=PROBE_TIMEOUT,
+        reconnect_backoff=RECONNECT_BACKOFF,
+    ):
         """Start with nothing synced; run() does a round.
 
         Args:
@@ -50,14 +65,17 @@ class PeerSync:
             batch (int): Most pages fetched in one GetPages.
             max_text (int): Most characters kept of a page's title and snippet.
             max_url_length (int): Longest URL accepted, in characters.
+            probe_timeout (float): Seconds a peer may take to answer the first call of a round (Fingerprints).
+            reconnect_backoff (float): Seconds between two tries to reconnect to a peer that is down.
         """
         self.index = index
         self.peers = peers
         self.timeout = timeout
+        self.probe_timeout = probe_timeout
         self.batch = batch
         self.max_text = max_text
         self.max_url_length = max_url_length
-        self.stubs = Stubs(googol_pb2_grpc.BarrelStub)
+        self.stubs = Stubs(googol_pb2_grpc.BarrelStub, reconnect_backoff)
 
     def run(self):
         """Do one round: sync with every peer.
@@ -89,7 +107,7 @@ class PeerSync:
         """
         stub = self.stubs.get(address)
         try:
-            theirs = list(stub.Fingerprints(empty_pb2.Empty(), timeout=self.timeout).groups)
+            theirs = list(stub.Fingerprints(empty_pb2.Empty(), timeout=self.probe_timeout).groups)
         except Exception as e:  # down, or not a barrel that knows PeerSync: skipped until the next round
             log.info("sync: peer not reachable", extra={"barrel": address, "error": repr(e)})
             return True
