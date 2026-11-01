@@ -2,6 +2,15 @@
 DS_Store
 MACOSX/
 
+# Python Bytecode and Cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.pyc
+*.pyo
+*.pyd
+
 # Gitignore files
 *.gitignore.*
 !/.gitignore
