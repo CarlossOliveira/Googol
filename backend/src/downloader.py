@@ -69,6 +69,7 @@ if __name__ == "__main__":
         int(config.get("PUBLISH_BATCH")),
         int(config.get("PUBLISH_BATCH_BYTES")),
         float(config.get("RECONNECT_BACKOFF")),
+        int(config.get("MIN_BARRELS")),
     )
     outbox.start()
     retry_pauses = []

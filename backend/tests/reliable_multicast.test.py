@@ -32,7 +32,7 @@ class ReliableMulticastTest(unittest.TestCase):
         self.barrel_a, self.server_a, self.a = self.start("a")
         self.barrel_b, self.server_b, self.b = self.start("b")
         self.pool = [self.a, self.b]
-        self.outbox = Outbox(self.current_pool, 3, 1000, 30)  # never expels: these tests are about the pool
+        self.outbox = Outbox(self.current_pool, 3, 1000, 30, min_barrels=1)  # never expels: these tests are about the pool
 
     def start(self, name):
         """Start a Barrel and remember it for tearDown.

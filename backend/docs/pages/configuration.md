@@ -57,7 +57,7 @@ Limites e pausas (lidos no arranque de cada processo). Todas as definições est
 | `ROBOTS_TTL`         | Gateway             | Segundos que a Gateway guarda o `robots.txt` de um site (publicado pelos Downloaders); passado o prazo, um worker descarrega-o e publica-o outra vez | `3600` |
 | `ROBOTS_LOCAL_TTL`   | Downloader          | Segundos que o Downloader (todos os seus workers partilham a cache) guarda as regras do `robots.txt` de um site antes de voltar a perguntar à Gateway (menor que `ROBOTS_TTL`) | `300` |
 | `STATS_INTERVAL`     | Gateway             | Segundos mínimos entre duas mensagens das estatísticas em tempo real (`WatchStats`) e durante quanto tempo se reaproveitam o tamanho e as estatísticas de pesquisa de um Barrel; 0 = sem limite | `1` |
-| `CONSISTENCY_INTERVAL` | Gateway           | Segundos entre duas verificações de que os Barrels vivos têm as mesmas páginas; duas seguidas com diferenças recusam `Search` e `Inlinks` com "sistema a recuperar"; 0 = verifica em cada pedido | `2` |
+| `CONSISTENCY_INTERVAL` | Gateway           | Segundos entre duas verificações de que os Barrels vivos têm as mesmas páginas; duas seguidas com diferenças tiram o Barrel atrasado das pesquisas (só se nenhum está sincronizado é que `Search` e `Inlinks` são recusados com "sistema a recuperar"); 0 = verifica em cada pedido | `2` |
 | `SEARCH_STATS_TOP`   | Barrel              | Quantas das pesquisas mais comuns um Barrel devolve em `SearchStats` (a Gateway soma as de todos e mostra as 10 primeiras) | `100` |
 | `SEARCH_STATS_FLUSH` | Barrel              | Segundos entre as gravações das estatísticas de pesquisa no ficheiro do Barrel (também gravam ao parar com Ctrl+C; só escreve se mudaram) | `10`  |
 | `PUBLISH_BATCH`      | Downloader          | Máximo de páginas por chamada de entrega aos Barrels (`IndexPages`/`CommitPages`)                                         | `10` |
@@ -75,6 +75,7 @@ Definições da recuperação de Barrels (lidas no arranque de cada processo):
 | `SYNC_BATCH`     | Páginas que um Barrel pede a outro de cada vez (e que responde de cada vez); todos os Barrels têm de usar o mesmo valor    | `10`  |
 | `SYNC_PROBE_TIMEOUT` | Segundos que um Barrel espera pela primeira pergunta de uma ronda (`Fingerprints`): um vizinho em baixo custa isto, não o `BARREL_TIMEOUT` | `2`   |
 | `RECONNECT_BACKOFF` | Segundos entre tentativas de religar a um processo em baixo (todos os tipos). Sem isto o gRPC espera cada vez mais, até 120 s | `1`   |
+| `MIN_BARRELS`    | Menos Barrels do que isto (contando só os não expulsos) e o Downloader não entrega: guarda as páginas e repete, nunca faz unicast | `2`   |
 | `MAX_RETRIES`    | Falhas seguidas (no máximo uma contada por `ROUND_GAP`) ao fim das quais um Downloader expulsa um Barrel                    | `5`   |
 | `ROUND_GAP`      | Segundos: falhas de um Barrel mais juntas do que isto contam como uma (os workers de um Downloader falham juntos)           | `1`   |
 | `PROBE_INTERVAL` | Segundos entre as sondagens com que um Downloader vê se um Barrel expulso já voltou                                         | `30`  |

@@ -27,6 +27,8 @@ OPTIONS = [
 MENU = "\nGoogol"
 for option_key, option_text in OPTIONS:
     MENU += "\n  %s - %s" % (option_key, option_text)
+#: The "Sincronizado" column of the statistics, by ``BarrelStats.state``.
+STATE_TEXT = {"synced": "sim", "syncing": "a sincronizar (sem pesquisas)", "down": "em baixo (ignorado)"}
 #: How the Gateway's refusal starts while the Barrels are catching up with each other (see Gateway.RECOVERING).
 RECOVERING_PREFIX = "system recovering"
 #: ANSI codes that paint the options pink and go back to the normal colour (only in a terminal, never in a pipe).
@@ -308,14 +310,14 @@ class Client:
         """
         print("\n--- %s ---" % time.strftime("%H:%M:%S"))
         print("Páginas indexadas:", s.indexed_pages)
-        print("Barrels ativos:")
+        print("Barrels:")
         if len(s.barrels) == 0:
             print("  nenhum")
         else:
             header = ("IP:porta", "Resposta média (ds)", "Páginas indexadas", "Sincronizado")
             print("  %-21s  %-22s  %-17s  %s" % header)
         for b in s.barrels:
-            synced = "sim" if b.in_sync else "não"
+            synced = STATE_TEXT.get(b.state, b.state)
             print("  %-21s  %-22.1f  %-17d  %s" % (b.address, b.avg_ds, b.size, synced))
         print("Top 10 pesquisas:")
         if len(s.top_searches) == 0:

@@ -43,6 +43,8 @@ PUBLISHERS = 2
 BARREL_WAIT_MAX = 30
 #: Most pages sent to the barrels in one call, when the caller does not say (``PUBLISH_BATCH``).
 BATCH_SIZE = 10
+#: Fewest barrels a delivery needs, when the caller does not say (``MIN_BARRELS``): below it nothing is sent.
+MIN_BARRELS = 2
 #: Most bytes of pages (roughly) sent in one call, when the caller does not say (``PUBLISH_BATCH_BYTES``): a call over
 #: gRPC's 4 MB fails. A page bigger than this goes alone.
 BATCH_BYTES = 2_000_000
@@ -70,6 +72,8 @@ class Outbox:
         publishers (int): Threads that deliver the buffered pages.
         batch_size (int): Most pages sent to the barrels in one call.
         batch_bytes (int): Most bytes of pages (roughly) sent in one call.
+        min_barrels (int): Fewest barrels a delivery needs; with fewer the pages stay in the buffer and the delivery is
+            retried (a multicast to one barrel would be a unicast).
         waiting (collections.deque): The pages waiting for a publisher, each a ``(page, on_delivered, size)`` tuple, oldest
             first.
         buffered (int): Pages in the buffer: waiting, or in a publisher's hands until delivered.
@@ -94,6 +98,7 @@ class Outbox:
         batch_size=BATCH_SIZE,
         batch_bytes=BATCH_BYTES,
         reconnect_backoff=RECONNECT_BACKOFF,
+        min_barrels=MIN_BARRELS,
     ):
         """Deliver to the barrels addresses() gives at each delivery, none of them expelled; publishers start with start().
 
@@ -109,6 +114,7 @@ class Outbox:
             batch_size (int): Most pages sent to the barrels in one call.
             batch_bytes (int): Most bytes of pages (roughly) sent in one call.
             reconnect_backoff (float): Seconds between two tries to reconnect to a barrel that is down.
+            min_barrels (int): Fewest barrels a delivery needs (never a unicast); fewer means retry.
         """
         self.addresses = addresses
         self.timeout = timeout
@@ -124,6 +130,7 @@ class Outbox:
         self.publishers = publishers
         self.batch_size = batch_size
         self.batch_bytes = batch_bytes
+        self.min_barrels = min_barrels
         self.waiting = deque()
         self.buffered = 0
         self.work = threading.Condition(self.lock)
@@ -284,12 +291,12 @@ class Outbox:
 
         Returns:
             bool: True once both steps reached every barrel (the pages are searchable on all of them). False if a
-            barrel did not ack or commit, or no barrel is left: the state is inconsistent and nothing new is
+            barrel did not ack or commit, or fewer than ``min_barrels`` are left: the state is inconsistent and nothing new is
             searchable until a later call succeeds.
         """
         addresses = self._active()
-        if not addresses:
-            return False  # no barrel at all (or all expelled): nowhere to keep the pages
+        if len(addresses) < self.min_barrels:
+            return False  # too few barrels (or too many expelled): never a unicast, the caller retries
         messages = []
         urls = []
         for page in pages:

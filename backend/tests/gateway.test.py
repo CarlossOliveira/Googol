@@ -686,10 +686,11 @@ class StatsTest(unittest.TestCase):
         stats = other.Stats(empty_pb2.Empty(), CONTEXT)
         self.assertEqual(list(stats.top_searches), ["coimbra"])
 
-    def test_dead_barrel_is_not_listed(self):
-        """A Barrel that does not answer is not among the active ones."""
+    def test_dead_barrel_is_listed_as_down(self):
+        """A Barrel that does not answer is listed as down, and only the others have a size."""
         self.gateway.barrels["a:1"].stub.error = helpers.FakeRpcError(UNAVAILABLE)
-        self.assertEqual([b.address for b in self.stats().barrels], ["b:2"])
+        states = {b.address: b.state for b in self.stats().barrels}
+        self.assertEqual(states, {"b:2": "synced", "a:1": "down"})
 
     def test_answer_times_are_recorded_per_barrel(self):
         """Every answered search is counted for the Barrel that answered, to average its time."""
@@ -761,7 +762,7 @@ class StatsTest(unittest.TestCase):
 
 
 class RecoveringTest(unittest.TestCase):
-    """While a live Barrel lags behind the others, Search and Inlinks say the system is recovering."""
+    """While a live Barrel lags behind the others, Search and Inlinks skip it."""
 
     def setUp(self):
         """A Gateway with two Barrels that hold the same pages, checking at every call."""
@@ -788,41 +789,44 @@ class RecoveringTest(unittest.TestCase):
         """Barrels with the same fingerprints answer."""
         self.assertEqual(len(search(self.gateway, "coimbra")), 3)
 
-    def test_a_lagging_barrel_stops_the_searches(self):
-        """The first difference is a grace period; the second one in a row refuses the search."""
+    def test_a_lagging_barrel_is_skipped_by_the_searches(self):
+        """From the second check on the lagging Barrel gets no searches, but the Barrel in sync keeps answering."""
         self.b.prints = [0, 5, 0]
-        self.assertEqual(len(search(self.gateway, "coimbra")), 3)
-        self.assertTrue(self.refused(partial(search, self.gateway, "coimbra")))
+        search(self.gateway, "coimbra")  # the grace period: the first difference is tolerated
+        search(self.gateway, "coimbra")
+        self.b.searched.clear()
+        for _ in range(4):
+            self.assertEqual(len(search(self.gateway, "coimbra")), 3)
+        self.assertEqual(self.b.searched, [])
+
+    def test_the_search_is_refused_when_no_barrel_is_in_sync(self):
+        """With no Barrel to take as the reference (none answered Fingerprints) the search waits for the recovery."""
+        self.gateway.consistency.recovering_now = True
+        self.gateway.consistency.checked_at = float("inf")
         self.assertTrue(self.refused(partial(search, self.gateway, "coimbra")))
 
     def test_stats_tell_which_barrel_is_in_sync(self):
         """The statistics mark the differing Barrel only from the second check on, until it catches up."""
 
-        def in_sync():
-            """Return the in_sync column of the statistics, by Barrel."""
-            return {b.address: b.in_sync for b in self.gateway._stats().barrels}
+        def states():
+            """Return the state column of the statistics, by Barrel."""
+            return {b.address: b.state for b in self.gateway._stats().barrels}
 
-        self.assertEqual(in_sync(), {"a:1": True, "b:2": True})
+        self.assertEqual(states(), {"a:1": "synced", "b:2": "synced"})
         self.b.prints = [0, 5, 0]
-        self.assertEqual(in_sync(), {"a:1": True, "b:2": True})
-        self.assertEqual(in_sync(), {"a:1": True, "b:2": False})
+        self.assertEqual(states(), {"a:1": "synced", "b:2": "synced"})
+        self.assertEqual(states(), {"a:1": "synced", "b:2": "syncing"})
         self.b.prints = self.a.prints
-        self.assertEqual(in_sync(), {"a:1": True, "b:2": True})
-
-    def test_inlinks_are_refused_too(self):
-        """Inlinks read the Barrels as well, so they wait for the recovery too."""
-        self.b.prints = [0, 5, 0]
-        ask = googol_pb2.UrlRequest(url="http://site.test/a")
-        self.gateway.Inlinks(ask, CONTEXT)
-        self.assertTrue(self.refused(partial(self.gateway.Inlinks, ask, CONTEXT)))
+        self.assertEqual(states(), {"a:1": "synced", "b:2": "synced"})
 
     def test_searches_resume_when_the_barrels_are_equal_again(self):
         """Once the lagging Barrel has caught up, the next check clears the refusal."""
         self.b.prints = [0, 5, 0]
         search(self.gateway, "coimbra")
-        self.assertTrue(self.refused(partial(search, self.gateway, "coimbra")))
         self.b.prints = [0, 0, 0]
+        search(self.gateway, "coimbra")
         self.assertEqual(len(search(self.gateway, "coimbra")), 3)
+        self.assertGreater(len(self.b.searched), 0)
 
     def test_a_single_difference_is_ignored(self):
         """A difference that is gone at the next check (a commit in progress) never refuses a search."""
@@ -867,7 +871,6 @@ class RecoveringTest(unittest.TestCase):
         """The statistics are not refused, so the recovery can be watched."""
         self.b.prints = [0, 5, 0]
         search(self.gateway, "coimbra")
-        self.assertTrue(self.refused(partial(search, self.gateway, "coimbra")))
         stats = self.gateway.Stats(empty_pb2.Empty(), CONTEXT)
         self.assertEqual(len(stats.barrels), 2)
 

@@ -69,7 +69,7 @@ class OutboxTest(unittest.TestCase):
         self.a = RecordingBarrel("a", self.events)
         self.b = RecordingBarrel("b", self.events)
         self.addresses = ["a:1", "b:2"]
-        self.outbox = Outbox(self.pool, 1, 5, 30)
+        self.outbox = Outbox(self.pool, 1, 5, 30, min_barrels=1)
         self.outbox.stubs = helpers.FakeStubs({"a:1": self.a, "b:2": self.b})
 
     def pool(self):
@@ -215,7 +215,7 @@ class ExpulsionTest(unittest.TestCase):
         Returns:
             Outbox: The outbox, with the flaky barrels in place of the real stubs.
         """
-        outbox = Outbox(lambda: ["a:1", "b:2"], 1, max_retries, probe_interval, round_gap)
+        outbox = Outbox(lambda: ["a:1", "b:2"], 1, max_retries, probe_interval, round_gap, min_barrels=1)
         outbox.stubs = helpers.FakeStubs({"a:1": self.a, "b:2": self.b})
         return outbox
 
@@ -309,7 +309,7 @@ class BufferTest(unittest.TestCase):
     def setUp(self):
         """One flaky barrel, and a Outbox with a buffer of 2 pages and one publisher (not started yet)."""
         self.barrel = FlakyBarrel()
-        self.outbox = Outbox(self.pool, 1, 1000, 30, 0, buffer_size=2, publishers=1, barrel_wait_max=1)
+        self.outbox = Outbox(self.pool, 1, 1000, 30, 0, buffer_size=2, publishers=1, barrel_wait_max=1, min_barrels=1)
         self.outbox.stubs = helpers.FakeStubs({"a:1": self.barrel})
         self.addCleanup(self.stop)
 
@@ -385,7 +385,7 @@ class BufferTest(unittest.TestCase):
     def test_no_barrels_means_the_page_stays_buffered(self):
         """With zero barrels nothing is delivered and nothing is lost: the page waits for one to come back."""
         pool = []
-        outbox = Outbox(lambda: pool, 1, 5, 30, 0, buffer_size=2, publishers=1, barrel_wait_max=1)
+        outbox = Outbox(lambda: pool, 1, 5, 30, 0, buffer_size=2, publishers=1, barrel_wait_max=1, min_barrels=1)
         outbox.stubs = helpers.FakeStubs({"a:1": self.barrel})
         outbox.start()
         done = threading.Event()
@@ -431,7 +431,7 @@ class ParallelTest(unittest.TestCase):
         """Two barrels that take 0.3 s to ack make a delivery last about 0.3 s, not 0.6 s."""
         a = SlowBarrel(0.3)
         b = SlowBarrel(0.3)
-        outbox = Outbox(lambda: ["a:1", "b:2"], 5, 1000, 30)
+        outbox = Outbox(lambda: ["a:1", "b:2"], 5, 1000, 30, min_barrels=1)
         outbox.stubs = helpers.FakeStubs({"a:1": a, "b:2": b})
         started = time.monotonic()
         self.assertTrue(outbox.deliver(helpers.PAGE))
@@ -444,7 +444,7 @@ class ParallelTest(unittest.TestCase):
         a = FlakyBarrel()
         b = FlakyBarrel()
         b.down = True
-        outbox = Outbox(lambda: ["a:1", "b:2"], 1, 1000, 30)
+        outbox = Outbox(lambda: ["a:1", "b:2"], 1, 1000, 30, min_barrels=1)
         outbox.stubs = helpers.FakeStubs({"a:1": a, "b:2": b})
         self.assertFalse(outbox.deliver(helpers.PAGE))
         self.assertEqual(a.calls, ["IndexPages"])
@@ -453,7 +453,7 @@ class ParallelTest(unittest.TestCase):
         """deliver_many sends all the pages in one IndexPages and one CommitPages to each barrel."""
         events = []
         barrel = RecordingBarrel("a", events)
-        outbox = Outbox(lambda: ["a:1"], 1, 1000, 30)
+        outbox = Outbox(lambda: ["a:1"], 1, 1000, 30, min_barrels=1)
         outbox.stubs = helpers.FakeStubs({"a:1": barrel})
         pages = [dict(helpers.PAGE, url="http://site.test/%d" % number) for number in range(3)]
         self.assertTrue(outbox.deliver_many(pages))
@@ -490,7 +490,7 @@ class BatchTest(unittest.TestCase):
                 sizes.append(len(request.pages))
                 super().IndexPages(request, timeout)
 
-        outbox = Outbox(lambda: ["a:1"], 1, 1000, 30, 0, 100, 1, 1, batch_size, batch_bytes)
+        outbox = Outbox(lambda: ["a:1"], 1, 1000, 30, 0, 100, 1, 1, batch_size, batch_bytes, min_barrels=1)
         outbox.stubs = helpers.FakeStubs({"a:1": CountingBarrel()})
         done = threading.Event()
         for number in range(count - 1):
@@ -517,6 +517,18 @@ class BatchTest(unittest.TestCase):
 
 def done_nothing():
     """Do nothing: the callback of a page whose delivery is not what the test is about."""
+
+
+class MinimumBarrelsTest(unittest.TestCase):
+    """A delivery is never a unicast: with fewer than two barrels it fails and is retried."""
+
+    def test_one_barrel_is_not_enough_by_default(self):
+        """With one barrel the default Outbox sends nothing, so the pages stay for the next try."""
+        events = []
+        outbox = Outbox(lambda: ["a:1"], 1, 1000, 30)
+        outbox.stubs = helpers.FakeStubs({"a:1": RecordingBarrel("a", events)})
+        self.assertFalse(outbox.deliver(helpers.PAGE))
+        self.assertEqual(events, [])
 
 
 if __name__ == "__main__":

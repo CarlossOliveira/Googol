@@ -116,7 +116,7 @@ class RecoveryTest(unittest.TestCase):
     def test_barrel_dies_is_expelled_comes_back_and_catches_up(self):
         """Indexing goes on without B, B returns to the pool when it answers, and ends with every page."""
         # round_gap 0: every failure counts, the test delivers back to back
-        outbox = Outbox(lambda: [self.addresses["a"], self.addresses["b"]], 1, 2, 0, 0)
+        outbox = Outbox(lambda: [self.addresses["a"], self.addresses["b"]], 1, 2, 0, 0, min_barrels=1)
         self.assertTrue(outbox.deliver(page(1)))
         self.kill("b")
         self.assertFalse(outbox.deliver(page(2)))  # B does not answer: failure 1 of 2

@@ -47,7 +47,7 @@ class FailoverTest(unittest.TestCase):
         self.barrel_a, self.server_a, self.a = self.start("a")
         self.barrel_b, self.server_b, self.b = self.start("b")
         self.pool = [self.a, self.b]
-        self.outbox = Outbox(self.current_pool, 3, 1000, 30)  # never expels: these tests are about the pool
+        self.outbox = Outbox(self.current_pool, 3, 1000, 30, min_barrels=1)  # never expels: these tests are about the pool
         for number, links in ((1, [2]), (2, []), (3, [2])):
             self.assertTrue(self.outbox.deliver(page(number, links)))
         self.gateway = Gateway(self.current_pool, 60, 3, 0.05)
@@ -130,13 +130,13 @@ class FailoverTest(unittest.TestCase):
         for _ in range(10):
             self.assertIn("http://site.test/4", self.search("coimbra"))
 
-    def test_stats_list_only_the_active_barrels(self):
-        """Statistics show each active Barrel with its size, and drop the one that stops answering."""
+    def test_stats_show_a_barrel_that_stops_answering_as_down(self):
+        """Statistics show each active Barrel with its size, and the one that stops answering as down."""
         stats = self.gateway.Stats(empty_pb2.Empty(), CONTEXT)
         self.assertEqual({b.address: b.size for b in stats.barrels}, {self.a: 3, self.b: 3})
         self.server_b.stop(0).wait()
         stats = self.gateway.Stats(empty_pb2.Empty(), CONTEXT)
-        self.assertEqual([b.address for b in stats.barrels], [self.a])
+        self.assertEqual({b.address: b.state for b in stats.barrels}, {self.a: "synced", self.b: "down"})
 
 
 if __name__ == "__main__":

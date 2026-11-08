@@ -4,8 +4,9 @@ Layer 3 (wiring): only connects the pieces (Registry, BarrelInfo, Seen, the queu
 served by src/gateway.py, which passes ``barrels``: a callable giving the barrels this Gateway searches right now
 (every one in BARRELS), re-read at every search.
 
-Recovering: Search and Inlinks are refused (UNAVAILABLE, RECOVERING) while a live barrel lags behind the others, so
-no answer is built on incomplete data (see Consistency). A barrel that is down does not count as lagging.
+Recovering: while a live barrel lags behind the others, Search and Inlinks skip it and go on with the barrels that
+are in sync, so no answer is built on incomplete data; they are refused (UNAVAILABLE, RECOVERING) only when no barrel
+is in sync (see Consistency). A barrel that is down does not count as lagging.
 
 Barrels: never polled for liveness. Each one calls RegisterBarrel every few seconds; silent for 3 intervals means not
 used until its next heartbeat. Load balancing: each search goes to the barrel that is both listed and alive with the fewest
@@ -44,6 +45,13 @@ log = logging.getLogger(__name__)
 DOWN = (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED)
 
 #: What a refused Search or Inlinks says while a live barrel lags behind the others (the client explains it).
+#: ``BarrelStats.state``: the barrel holds the same pages as the largest one and answers searches.
+SYNCED = "synced"
+#: ``BarrelStats.state``: the barrel answers but lags behind; searches skip it until it catches up.
+SYNCING = "syncing"
+#: ``BarrelStats.state``: the barrel is listed but does not answer; searches go on without it.
+DOWN_STATE = "down"
+#: What a search is refused with while no barrel is in sync.
 RECOVERING = "system recovering: the barrels are catching up with each other, try again in a moment"
 
 
@@ -57,7 +65,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         max_search_pages (int): Most pages one Search answers (a request for more, or for all, is cut to this).
         known_batch (int): Most URLs asked of a barrel in one Known call.
         consistency (Consistency): Whether the live barrels hold the same pages; if they do not (twice in a row),
-            Search and Inlinks are refused with RECOVERING until they do.
+            Search and Inlinks skip the lagging ones, and are refused with RECOVERING only if none is in sync.
         prints (dict[str, list[int]]): The fingerprints of each barrel that answered the last check.
         max_query_length (int): Longest search query accepted, in characters (longer ones are refused, not cut).
         disconnect_check (float): Seconds between the checks of NextUrl and WatchStats that their caller is still
@@ -359,6 +367,34 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             self.prints = found
         return list(found.values())
 
+    def _synced(self, addresses):
+        """Keep only the barrels that are in sync, for a search made while the system is recovering.
+
+        A barrel that lags is left out (its answer would be incomplete) but the others go on answering; a barrel that
+        is down is not in the comparison at all.
+
+        Args:
+            addresses (list[str]): The usable barrels.
+
+        Returns:
+            list[str]: Those of them that hold the same pages as the largest barrel (see Consistency.in_sync).
+        """
+        sizes = {}
+        for address in addresses:
+            try:
+                sizes[address] = self._report_of(address, self.barrels[address])[0]
+            except grpc.RpcError as e:
+                if e.code() in DOWN:
+                    self.barrel_beats.stop(address)
+        with self.lock:
+            prints = self.prints
+        synced = self.consistency.in_sync(prints, sizes)
+        kept = []
+        for address in addresses:
+            if address in synced:
+                kept.append(address)
+        return kept
+
     def _call(self, context, method, request):
         """Call a method on one usable barrel, the least busy first, skipping those that do not answer.
 
@@ -376,12 +412,15 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             google.protobuf.message.Message: The barrel's answer.
 
         Raises:
-            grpc.RpcError: Through context.abort: UNAVAILABLE RECOVERING while a live barrel lags behind the others
+            grpc.RpcError: Through context.abort: UNAVAILABLE RECOVERING while no barrel is in sync
                 (see Consistency), UNAVAILABLE "no active barrels", or the error a barrel answered.
         """
-        if self.consistency.recovering(self._fingerprints):
-            context.abort(grpc.StatusCode.UNAVAILABLE, RECOVERING)
+        recovering = self.consistency.recovering(self._fingerprints)
         addresses = self._usable()
+        if recovering:
+            addresses = self._synced(addresses)
+            if not addresses:
+                context.abort(grpc.StatusCode.UNAVAILABLE, RECOVERING)
         for address in self._by_load(addresses):
             info = self.barrels[address]
             with self.lock:
@@ -493,7 +532,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         Returns:
             googol_pb2.StatsResponse: The 10 most common searches (the counts of all barrels added up); per usable
             barrel its size, the average time it took to answer a search (deciseconds, the processing time, as the
-            barrel measured it) and whether it is in sync (see Consistency.in_sync); and the searchable pages
+            barrel measured it) and its state (synced, syncing or down; see Consistency.in_sync); and the searchable pages
             (largest barrel).
         """
         addresses = self._usable()
@@ -524,9 +563,13 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         synced = self.consistency.in_sync(prints, sizes)
         barrels = []
         for address, size in sizes.items():
-            barrels.append(
-                googol_pb2.BarrelStats(address=address, size=size, avg_ds=averages[address], in_sync=address in synced)
-            )
+            state = SYNCING
+            if address in synced:
+                state = SYNCED
+            barrels.append(googol_pb2.BarrelStats(address=address, size=size, avg_ds=averages[address], state=state))
+        for address in self.assigned():
+            if address not in sizes:
+                barrels.append(googol_pb2.BarrelStats(address=address, size=0, avg_ds=0.0, state=DOWN_STATE))
         # shortcut: each barrel reports only its SEARCH_STATS_TOP most common queries, so a query that is never in
         # the top of any one barrel but is common over all of them can be missed; raise SEARCH_STATS_TOP if it matters
         ranked = []

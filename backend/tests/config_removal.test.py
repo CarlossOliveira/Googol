@@ -138,7 +138,7 @@ class ConfigRemovalTest(unittest.TestCase):
 
     def test_downloader_stops_writing_to_a_barrel_removed_from_the_config(self):
         """Pages go to both Barrels; after B leaves the config they only go to A, though B still runs."""
-        outbox = Outbox(lambda: self.resources.every("barrels"), 2, 5, 30)
+        outbox = Outbox(lambda: self.resources.every("barrels"), 2, 5, 30, min_barrels=1)
         self.assertTrue(outbox.deliver(helpers.PAGE))
         self.assertEqual(self.barrels["b"].calls["IndexPages"], 1)
         self.remove_b()
