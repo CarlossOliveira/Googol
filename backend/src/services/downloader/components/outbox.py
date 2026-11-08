@@ -43,7 +43,7 @@ PUBLISHERS = 2
 BARREL_WAIT_MAX = 30
 #: Most pages sent to the barrels in one call, when the caller does not say (``PUBLISH_BATCH``).
 BATCH_SIZE = 10
-#: Fewest barrels a delivery needs, when the caller does not say (``MIN_BARRELS``): below it nothing is sent.
+#: Fewest barrels the pool must list, when the caller does not say (``MIN_BARRELS``): below it nothing is sent.
 MIN_BARRELS = 2
 #: Most bytes of pages (roughly) sent in one call, when the caller does not say (``PUBLISH_BATCH_BYTES``): a call over
 #: gRPC's 4 MB fails. A page bigger than this goes alone.
@@ -72,8 +72,9 @@ class Outbox:
         publishers (int): Threads that deliver the buffered pages.
         batch_size (int): Most pages sent to the barrels in one call.
         batch_bytes (int): Most bytes of pages (roughly) sent in one call.
-        min_barrels (int): Fewest barrels a delivery needs; with fewer the pages stay in the buffer and the delivery is
-            retried (a multicast to one barrel would be a unicast).
+        min_barrels (int): Fewest barrels the pool must LIST (expelled or down ones count); with fewer the pages stay
+            in the buffer and the delivery is retried. Once enough are listed, a delivery goes to the ones not expelled,
+            even if only one is left (the pages are then searchable on the live barrels only).
         waiting (collections.deque): The pages waiting for a publisher, each a ``(page, on_delivered, size)`` tuple, oldest
             first.
         buffered (int): Pages in the buffer: waiting, or in a publisher's hands until delivered.
@@ -114,7 +115,7 @@ class Outbox:
             batch_size (int): Most pages sent to the barrels in one call.
             batch_bytes (int): Most bytes of pages (roughly) sent in one call.
             reconnect_backoff (float): Seconds between two tries to reconnect to a barrel that is down.
-            min_barrels (int): Fewest barrels a delivery needs (never a unicast); fewer means retry.
+            min_barrels (int): Fewest barrels the pool must list (never a unicast by configuration); fewer means retry.
         """
         self.addresses = addresses
         self.timeout = timeout
@@ -291,12 +292,15 @@ class Outbox:
 
         Returns:
             bool: True once both steps reached every barrel (the pages are searchable on all of them). False if a
-            barrel did not ack or commit, or fewer than ``min_barrels`` are left: the state is inconsistent and nothing new is
+            barrel did not ack or commit, fewer than ``min_barrels`` barrels are listed, or all are expelled: the state is inconsistent and nothing new is
             searchable until a later call succeeds.
         """
-        addresses = self._active()
-        if len(addresses) < self.min_barrels:
-            return False  # too few barrels (or too many expelled): never a unicast, the caller retries
+        listed = self.addresses()
+        if len(listed) < self.min_barrels:
+            return False  # fewer replicas configured than the minimum: never a unicast, the caller retries
+        addresses = self._active(listed)
+        if not addresses:
+            return False  # every listed barrel is expelled: nowhere to keep the pages
         messages = []
         urls = []
         for page in pages:
@@ -363,15 +367,18 @@ class Outbox:
         except Exception as e:  # unreachable OR answered with an error
             errors[address] = e
 
-    def _active(self):
+    def _active(self, listed):
         """Return the barrels of the pool that take part in a delivery now.
 
+        Args:
+            listed (list[str]): The barrels of the pool right now (host:port).
+
         Returns:
-            list[str]: The pool (re-read) without the expelled barrels. An expelled barrel that is due for a probe is
+            list[str]: The pool without the expelled barrels. An expelled barrel that is due for a probe is
             probed first and stays in the list if it answered.
         """
         active = []
-        for address in self.addresses():
+        for address in listed:
             if self._is_active(address):
                 active.append(address)
         return active

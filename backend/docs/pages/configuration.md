@@ -75,7 +75,7 @@ Definições da recuperação de Barrels (lidas no arranque de cada processo):
 | `SYNC_BATCH`     | Páginas que um Barrel pede a outro de cada vez (e que responde de cada vez); todos os Barrels têm de usar o mesmo valor    | `10`  |
 | `SYNC_PROBE_TIMEOUT` | Segundos que um Barrel espera pela primeira pergunta de uma ronda (`Fingerprints`): um vizinho em baixo custa isto, não o `BARREL_TIMEOUT` | `2`   |
 | `RECONNECT_BACKOFF` | Segundos entre tentativas de religar a um processo em baixo (todos os tipos). Sem isto o gRPC espera cada vez mais, até 120 s | `1`   |
-| `MIN_BARRELS`    | Menos Barrels do que isto (contando só os não expulsos) e o Downloader não entrega: guarda as páginas e repete, nunca faz unicast | `2`   |
+| `MIN_BARRELS`    | Menos Barrels listados em `BARRELS` do que isto e o Downloader não entrega: guarda as páginas e repete. Com os suficientes listados, entrega aos não expulsos, mesmo que seja só um | `2`   |
 | `MAX_RETRIES`    | Falhas seguidas (no máximo uma contada por `ROUND_GAP`) ao fim das quais um Downloader expulsa um Barrel                    | `5`   |
 | `ROUND_GAP`      | Segundos: falhas de um Barrel mais juntas do que isto contam como uma (os workers de um Downloader falham juntos)           | `1`   |
 | `PROBE_INTERVAL` | Segundos entre as sondagens com que um Downloader vê se um Barrel expulso já voltou                                         | `30`  |

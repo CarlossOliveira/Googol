@@ -530,6 +530,15 @@ class MinimumBarrelsTest(unittest.TestCase):
         self.assertFalse(outbox.deliver(helpers.PAGE))
         self.assertEqual(events, [])
 
+    def test_a_listed_barrel_that_is_expelled_does_not_stop_the_delivery(self):
+        """With two barrels listed and one expelled, the pages go to the live one only."""
+        events = []
+        outbox = Outbox(lambda: ["a:1", "b:2"], 1, 1000, 30)
+        outbox.stubs = helpers.FakeStubs({"a:1": RecordingBarrel("a", events), "b:2": RecordingBarrel("b", events)})
+        outbox.expelled["b:2"] = float("inf")
+        self.assertTrue(outbox.deliver(helpers.PAGE))
+        self.assertEqual(sorted(set(name for _, name in events)), ["a"])
+
 
 if __name__ == "__main__":
     unittest.main()
