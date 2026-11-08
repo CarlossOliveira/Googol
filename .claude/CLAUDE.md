@@ -30,7 +30,7 @@ Exceção deliberada ao princípio 2 (decisão do autor): **consistência antes 
 app/services/backend/                (o resto do repo: deployment/docker/ (compose e Makefile; o Dockerfile está em backend/), app/services/frontend/, app/tooling/scripts/ (leitor do automation.config.yml), .githooks/, .github/, automation.config.yml; as linhas abaixo são relativas a esta pasta)
   googol.properties            configuração de tudo, versionada e já funcional (relida em runtime, ver "Configuração")
   data/                        índices ZODB dos Barrels (criada em execução, no .gitignore)
-  scripts/setup.sh             `sh app/services/backend/scripts/setup.sh`: cria o .venv, instala `requirements.txt` e `app/tooling/scripts/requirements.txt`, gera o código gRPC e liga os git hooks (idempotente; sem .git salta os hooks)
+  scripts/setup.sh                       `sh app/services/backend/scripts/setup.sh`: cria o .venv, instala `requirements.txt` e `app/tooling/scripts/requirements.txt`, gera o código gRPC e liga os git hooks (idempotente; sem .git salta os hooks)
   mkdocs.yml                   site da documentação (MkDocs + Material + mkdocstrings), ver "Documentação"
   docs/                        build.sh, deps.py, api_pages.py, requirements.txt e as páginas à mão (pages/); _build, _diagrams e pages/api são gerados
   resources/src/gateway.py               python resources/src/gateway.py host:port: uma Gateway (servidor gRPC com ThreadPerTask: uma thread por chamada, até GATEWAY_MAX_THREADS)
