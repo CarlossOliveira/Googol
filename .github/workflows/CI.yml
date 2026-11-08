@@ -16,9 +16,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - run: pip install -r scripts/requirements.txt
+      - run: pip install -r app/tooling/scripts/requirements.txt
       - id: read
-        run: python scripts/automation_config.py github CI >> "$GITHUB_OUTPUT"
+        run: python app/tooling/scripts/automation_config.py github CI >> "$GITHUB_OUTPUT"
 
   lint:
     needs: config
@@ -30,19 +30,19 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install ruff
-      # errors: syntax, undefined names, unused imports (rules in backend/ruff.toml)
-      - run: ruff check backend
+      # errors: syntax, undefined names, unused imports (rules in app/services/backend/ruff.toml)
+      - run: ruff check app/services/backend
       # style
-      - run: ruff format --check backend
+      - run: ruff format --check app/services/backend
 
-  # Unit and requirement tests (backend/tests/*.test.py), always run: a failing test fails the build.
+  # Unit and requirement tests (app/services/backend/tests/*.test.py), always run: a failing test fails the build.
   tests:
     needs: config
     if: needs.config.outputs.enabled == 'true' && fromJSON(needs.config.outputs.jobs).tests
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: backend
+        working-directory: app/services/backend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -50,5 +50,5 @@ jobs:
           python-version: "3.14"
       - run: pip install -r requirements.txt
       # the gRPC code is not in git
-      - run: PYTHON=python ./src/stubs/proto/generate.sh
+      - run: PYTHON=python ./resources/src/stubs/proto/generate.sh
       - run: PYTHON=python sh tests/run_all.sh

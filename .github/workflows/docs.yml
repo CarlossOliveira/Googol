@@ -1,6 +1,6 @@
 name: Docs
 
-# CD of the documentation: on every push to main, build the MkDocs site from the docstrings (backend/docs/build.sh:
+# CD of the documentation: on every push to main, build the MkDocs site from the docstrings (app/services/backend/docs/build.sh:
 # API pages, dependency and class diagrams) and publish it to GitHub Pages.
 # One-time setup in the repository: Settings > Pages > Build and deployment > Source: "GitHub Actions".
 
@@ -30,9 +30,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - run: pip install -r scripts/requirements.txt
+      - run: pip install -r app/tooling/scripts/requirements.txt
       - id: read
-        run: python scripts/automation_config.py github docs >> "$GITHUB_OUTPUT"
+        run: python app/tooling/scripts/automation_config.py github docs >> "$GITHUB_OUTPUT"
 
   build:
     needs: config
@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: backend
+        working-directory: app/services/backend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: backend/docs/_build/site
+          path: app/services/backend/docs/_build/site
 
   deploy:
     needs: [config, build]

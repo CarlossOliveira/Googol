@@ -3,7 +3,7 @@
 # Usage: regenerate-stubs.sh <old> <new>   (the two revisions to compare)
 # Run straight from the git hooks (post-commit, post-merge, post-rewrite). The switch (hooks.regenerateStubs.enabled)
 # and the paths (hooks.regenerateStubs.config) come from automation.config.yml; SKIP_GITHOOKS=1 skips it once.
-# Reading automation.config.yml needs PyYAML: the first time it is missing, this installs scripts/requirements.txt.
+# Reading automation.config.yml needs PyYAML: the first time it is missing, this installs app/tooling/scripts/requirements.txt.
 # An invalid automation.config.yml (or a failed install) aborts here; a git hook after the fact never undoes the git
 # command that triggered it.
 cd "$(git rev-parse --show-toplevel)" || exit 0
@@ -15,7 +15,7 @@ fi
 # The interpreter that reads automation.config.yml: PYTHON, else the project's venv, else the one on the PATH.
 python=$PYTHON
 if [ -z "$python" ]; then
-    for candidate in backend/.venv/bin/python backend/.venv/Scripts/python.exe; do
+    for candidate in app/services/backend/.venv/bin/python app/services/backend/.venv/Scripts/python.exe; do
         if [ -x "$candidate" ]; then
             python=$candidate
             break
@@ -32,16 +32,16 @@ fi
 
 # PyYAML reads automation.config.yml. Missing: install it (and whatever else scripts/ needs) with that interpreter.
 if ! "$python" -c "import yaml" >/dev/null 2>&1; then
-    echo "githook: PyYAML missing, installing scripts/requirements.txt with $python"
-    if ! "$python" -m pip install --quiet --disable-pip-version-check -r scripts/requirements.txt; then
+    echo "githook: PyYAML missing, installing app/tooling/scripts/requirements.txt with $python"
+    if ! "$python" -m pip install --quiet --disable-pip-version-check -r app/tooling/scripts/requirements.txt; then
         # A Python from Homebrew (macOS) or a distro refuses a global pip install (PEP 668): use the project's venv.
-        echo "githook: install failed. Create backend/.venv (see the README) and run: backend/.venv/bin/python -m pip install -r scripts/requirements.txt, or set PYTHON" >&2
+        echo "githook: install failed. Create app/services/backend/.venv (see the README) and run: app/services/backend/.venv/bin/python -m pip install -r app/tooling/scripts/requirements.txt, or set PYTHON" >&2
         exit 1
     fi
 fi
 
 get() {
-    "$python" scripts/automation_config.py get "hooks.regenerateStubs.$1"
+    "$python" app/tooling/scripts/automation_config.py get "hooks.regenerateStubs.$1"
 }
 enabled=$(get enabled) || exit 1
 if [ "$enabled" != "true" ]; then

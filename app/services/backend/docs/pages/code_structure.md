@@ -1,0 +1,167 @@
+# Estrutura do código
+
+```text
+app/services/backend/   (dentro de app/services/; ver o README para o resto do repo)
+├── googol.properties                      # configuração (relida em runtime)
+├── mkdocs.yml                             # site da documentação (MkDocs)
+├── docs/                                  # build.sh, deps.py, api_pages.py e as páginas (pages/)
+├── docs/entrega/                          # enunciado, checklist e relatório (PDF)
+├── requirements.txt
+├── scripts/setup.sh                       # instalação: venv, dependências, código gRPC e git hooks
+├── tests/                                 # *.test.py (unittest) e run_all.sh
+├── data/                                  # índices dos Barrels (criada em execução, fora do git)
+└── resources/src/
+    ├── gateway.py                        # arranque de uma Gateway
+    ├── downloader.py                     # arranque de um Downloader (WORKERS threads)
+    ├── barrel.py                         # arranque de um Barrel: python resources/src/barrel.py host:port
+    ├── client.py                         # arranque do cliente (menu de texto)
+    ├── services/
+    │   ├── common/                        # camada 1: componentes genéricos
+    │   │   ├── config/                    #   Config (lê o .properties e relê-o quando muda), Resources (as Gateways e Barrels listados)
+    │   │   ├── flow/                      #   Backoff
+    │   │   ├── rpc/                       #   Stubs (um stub gRPC por endereço) e channel_options (a pausa fixa de reconexão, `RECONNECT_BACKOFF`)
+    │   │   ├── terminal/                  #   KeyReader (lê uma tecla, setas incluídas), LineInput (lê uma linha; ↑/↓ voltam às linhas anteriores)
+    │   │   ├── text/                      #   words (como se separa um texto em palavras), hash64 (hash de 64 bits igual em todas as máquinas)
+    │   │   ├── threads/                   #   Loop, Periodic, ThreadPerTask
+    │   │   └── heartbeat/                 #   Pulse, Registry
+    │   ├── gateway/
+    │   │   ├── gateway.py                 # camada 3: Gateway (gRPC)
+    │   │   └── components/                # camada 2: BarrelInfo (carga e tempos de cada Barrel), Seen (últimos URLs aceites, FIFO com teto), Robots (regras do `robots.txt` publicadas pelos Downloaders)
+    │   ├── downloader/
+    │   │   ├── worker.py                  # camada 3: Worker (uma thread)
+    │   │   └── components/                # camada 2: Outbox (buffer de páginas, threads Publisher que o esvaziam, reliable multicast, expulsão e readmissão de Barrels), RobotsCheck (a cache de regras partilhada pelos workers; pergunta à Gateway e publica o `robots.txt`), web (fetch/parse)
+    │   ├── barrel/
+    │   │   ├── barrel.py                  # camada 3: Barrel (gRPC)
+    │   │   └── components/                # camada 2: Index (ZODB), PeerSync (sincronização entre Barrels), clean_page
+    │   └── client/
+    │       ├── client.py                  # camada 3: Client (o menu)
+    │       └── components/                # camada 2: GatewayClient (failover e retry entre Gateways)
+    └── stubs/proto/                       # googol.proto, generate.sh e o código gerado (fora do git)
+```
+
+## Camadas de abstração
+
+O código está organizado em camadas, de baixo para cima: **componentes genéricos** (camada 1, em `common/`, não sabem o que é um URL ou um Barrel) → **peças de negócio** de cada serviço (camada 2, em `components/`) → **acoplamento** (camada 3, `Gateway`, `Worker`, `Barrel` e `Client`, que só ligam as peças e guardam a política). Uma peça só conhece as de camadas inferiores.
+
+Setas cheias = "usa" (import ou herança); setas a tracejado = ligação em execução, sem import (a camada de baixo recebe-a por argumento).
+
+```mermaid
+flowchart TB
+    gatewaypy["gateway.py<br/>arranque"]
+    downloaderpy["downloader.py<br/>arranque"]
+    barrelpy["barrel.py<br/>arranque"]
+    clientpy["client.py<br/>arranque"]
+
+    subgraph L3["CAMADA 3 · acoplamento e política"]
+        Gateway["Gateway<br/>gateway/gateway.py"]
+        Worker["Worker<br/>downloader/worker.py"]
+        Barrel["Barrel<br/>barrel/barrel.py"]
+        Client["Client<br/>client/client.py"]
+    end
+
+    subgraph L2["CAMADA 2 · peças de negócio (components/)"]
+        BarrelInfo["BarrelInfo"]
+        Seen["Seen"]
+        Outbox["Outbox"]
+        Web["web.py<br/>fetch · parse"]
+        Robots["Robots"]
+        RobotsCheck["RobotsCheck"]
+        Index["Index"]
+        PeerSync["PeerSync"]
+        CleanPage["clean_page"]
+        GatewayClient["GatewayClient"]
+    end
+
+    subgraph L1["CAMADA 1 · componentes genéricos (common/)"]
+        Config["Config"]
+        Resources["Resources"]
+        Stubs["Stubs"]
+        Words["words"]
+        Registry["Registry"]
+        Pulse["Pulse"]
+        Periodic["Periodic"]
+        ThreadPerTask["ThreadPerTask"]
+        Loop["Loop"]
+        Backoff["Backoff"]
+        Hash64["hash64"]
+    end
+
+    subgraph EXT["Bibliotecas externas"]
+        GrpcStubs["BarrelStub, GatewayStub<br/>gRPC gerado"]
+        BS4["BeautifulSoup"]
+        ZODB["ZODB"]
+    end
+
+    gatewaypy --> Gateway
+    gatewaypy --> Config
+    downloaderpy --> Worker
+    downloaderpy --> Outbox
+    downloaderpy --> RobotsCheck
+    downloaderpy --> Config
+    barrelpy --> Barrel
+    barrelpy --> Config
+    clientpy --> Client
+    clientpy --> Config
+    Client --> GatewayClient
+    GatewayClient --> Stubs
+    Gateway --> Words
+    Web --> Words
+
+    Gateway --> Registry
+    Gateway --> BarrelInfo
+    Gateway --> Seen
+    Gateway --> Stubs
+    Gateway --> GrpcStubs
+
+    Worker -->|herda| Loop
+    Worker --> Stubs
+    Worker --> Web
+    Worker --> RobotsCheck
+    Worker --> Outbox
+    RobotsCheck --> Web
+    Outbox --> Stubs
+    Outbox --> Backoff
+    Outbox --> Loop
+    Gateway --> Robots
+    Web --> BS4
+
+    Barrel --> Index
+    Barrel --> PeerSync
+    Barrel --> CleanPage
+    Barrel --> Periodic
+    Barrel --> Loop
+    Barrel --> Stubs
+    PeerSync --> Index
+    PeerSync --> CleanPage
+    PeerSync --> Stubs
+    Index --> Hash64
+    Index --> ZODB
+
+    Registry --> Pulse
+    Resources --> Config
+    gatewaypy --> Resources
+    gatewaypy --> ThreadPerTask
+    downloaderpy --> Resources
+    clientpy --> Resources
+    Barrel --> Resources
+    Periodic -->|herda| Loop
+    Stubs -. "classe do stub" .-> GrpcStubs
+    Outbox -. "barrels(): lista atual" .-> Config
+    Worker -. "gateways(): lista atual" .-> Config
+
+    classDef l3 fill:#fde2e4,stroke:#c0392b,color:#222
+    classDef l2 fill:#fff3cd,stroke:#b8860b,color:#222
+    classDef l1 fill:#d4edda,stroke:#2e7d32,color:#222
+    classDef ext fill:#e8e8e8,stroke:#777,color:#222
+    class Gateway,Worker,Barrel,Client l3
+    class BarrelInfo,Seen,Outbox,Web,Robots,RobotsCheck,Index,PeerSync,CleanPage,GatewayClient l2
+    class Config,Resources,Stubs,Words,Registry,Pulse,Periodic,ThreadPerTask,Loop,Backoff,Hash64 l1
+    class GrpcStubs,BS4,ZODB ext
+```
+
+Os atalhos deliberados estão assinalados no código com comentários `shortcut:`, que indicam o limite e quando vale a pena melhorar.
+
+---
+
+<!-- navegação entre páginas -->
+[← Anterior: Contrato gRPC](contract.md) · [Seguinte: Arquitetura e dependências →](architecture.md)

@@ -1,6 +1,6 @@
 # The one place that turns git hooks and CI workflows on and off.
 # Everything is { enabled, config }: `enabled` is the switch, `config` the parameters of that item.
-# Read only by scripts/automation_config.py, which checks the shape (every key is required, unknown keys are errors,
+# Read only by app/tooling/scripts/automation_config.py, which checks the shape (every key is required, unknown keys are errors,
 # `enabled` must be a real true/false: `yes`/`no` are rejected). An invalid file aborts the hook and fails the CI.
 # Do not switch anything off anywhere else (no `if: false` in a workflow, no commented-out hook).
 
@@ -9,9 +9,9 @@ hooks:
   regenerateStubs:
     enabled: true
     config:
-      proto: backend/src/stubs/proto/googol.proto
-      generateSh: backend/src/stubs/proto/generate.sh
-      generatePs1: backend/src/stubs/proto/generate.ps1
+      proto: app/services/backend/resources/src/stubs/proto/googol.proto
+      generateSh: app/services/backend/resources/src/stubs/proto/generate.sh
+      generatePs1: app/services/backend/resources/src/stubs/proto/generate.ps1
 
 # One entry per file in .github/workflows/ (the key is the file name without the extension).
 # Turning a job off also skips the jobs that depend on it through `needs`.

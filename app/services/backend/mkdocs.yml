@@ -1,0 +1,67 @@
+# MkDocs site of the Googol documentation: built by docs/build.sh (from app/services/backend/) and published to GitHub Pages by
+# .github/workflows/docs.yml. The pages are in docs/pages; the API pages and the diagrams are generated at build time.
+site_name: Googol
+site_description: Motor de pesquisa de páginas Web distribuído (Sistemas Distribuídos 2026/27)
+site_url: https://carlossoliveira.github.io/Googol/
+repo_url: https://github.com/CarlossOliveira/Googol
+edit_uri: ""
+docs_dir: docs/pages
+site_dir: docs/_build/site
+
+theme:
+  name: material
+  language: pt
+  features:
+    - navigation.sections
+    - navigation.top
+    - search.highlight
+    - content.code.copy
+
+nav:
+  - Instalação e execução: installation.md
+  - Visão geral: overview.md
+  - Fluxos e algoritmos: flows.md
+  - Configuração: configuration.md
+  - Contrato gRPC: contract.md
+  - Estrutura do código: code_structure.md
+  - Arquitetura e dependências: architecture.md
+  - Pontos de entrada: entry_points.md
+  - Limitações conhecidas: limitations.md
+  - API: api/index.md
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.snippets:
+      # the generated diagrams and the .proto are pulled into the pages with --8<--
+      base_path: [docs/_diagrams, resources/src/stubs/proto]
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [resources/src]
+          options:
+            docstring_style: google
+            docstring_options:
+              returns_named_value: false  # "Returns: bool: ..." is a type and a description, not a name
+              returns_multiple_items: false  # one returned value, its description may wrap over several lines
+            members_order: source
+            filters: []  # private members too: everything is documented
+            show_source: true
+            show_root_heading: true
+            show_root_full_path: true
+            show_signature_annotations: false
+            show_if_no_docstring: true
+            merge_init_into_class: false
+            heading_level: 2
