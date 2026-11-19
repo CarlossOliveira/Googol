@@ -14,6 +14,5 @@ __pycache__/
 # Ruff cache directory
 .ruff_cache/
 
-# Default Googol data and logs directories
+# Default Googol data directory (the barrel indexes and the logs)
 data/
-logs/

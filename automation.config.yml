@@ -9,9 +9,9 @@ hooks:
   regenerateStubs:
     enabled: true
     config:
-      proto: app/services/backend/resources/src/stubs/proto/googol.proto
-      generateSh: app/services/backend/resources/src/stubs/proto/generate.sh
-      generatePs1: app/services/backend/resources/src/stubs/proto/generate.ps1
+      proto: app/services/backend/src/stubs/proto/googol.proto
+      generateSh: app/services/backend/src/stubs/proto/generate.sh
+      generatePs1: app/services/backend/src/stubs/proto/generate.ps1
 
 # One entry per file in .github/workflows/ (the key is the file name without the extension).
 # Turning a job off also skips the jobs that depend on it through `needs`.

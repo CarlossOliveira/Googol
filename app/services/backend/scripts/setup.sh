@@ -4,7 +4,7 @@
 # Safe to run again: it only fills in what is missing.
 #   1. creates app/services/backend/.venv (Python 3.14 is what the project is written for)
 #   2. installs app/services/backend/requirements.txt and app/tooling/scripts/requirements.txt (PyYAML, read by the git hooks) in it
-#   3. generates the gRPC code from app/services/backend/resources/src/stubs/proto/googol.proto
+#   3. generates the gRPC code from app/services/backend/src/stubs/proto/googol.proto
 #   4. points git at .githooks (skipped when this is not a git clone, e.g. the delivered ZIP)
 backend=$(cd "$(dirname "$0")/.." && pwd)
 root=$(cd "$backend/../../.." && pwd)
@@ -64,10 +64,10 @@ fi
 echo "setup: generating the gRPC code"
 case "$(uname -s)" in
     MINGW* | MSYS* | CYGWIN*)
-        powershell.exe -NoProfile -ExecutionPolicy Bypass -File resources/src/stubs/proto/generate.ps1
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File src/stubs/proto/generate.ps1
         ;;
     *)
-        PYTHON=$venv_python sh resources/src/stubs/proto/generate.sh
+        PYTHON=$venv_python sh src/stubs/proto/generate.sh
         ;;
 esac
 if [ $? -ne 0 ]; then

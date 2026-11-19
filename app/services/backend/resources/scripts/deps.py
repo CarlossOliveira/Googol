@@ -1,12 +1,12 @@
-"""deps: the import graph of the backend as a Mermaid flowchart, grouped by layer (run by build.sh).
+"""deps: the import graph of the backend as a Mermaid flowchart, grouped by layer (run by build_docs.sh).
 
 Reads the imports of every module under src/ (except the generated stubs) and draws one arrow per import, with full
 module names (src/barrel.py and services/barrel/barrel.py are different modules), the layers as boxes and the
 third-party libraries the backend depends on.
 
-Usage, from backend/::
+Usage, from app/services/backend/::
 
-    python docs/deps.py src docs/_diagrams/dependencies.mmd
+    python resources/scripts/deps.py src docs/_diagrams/dependencies.mmd
 """
 
 import ast

@@ -3,7 +3,7 @@
 # Usage, from anywhere:  sh app/services/backend/tests/run_all.sh        (PYTHON=... picks the interpreter, default app/services/backend/.venv)
 cd "$(dirname "$0")/.." || exit 1
 python="${PYTHON:-.venv/bin/python}"
-export PYTHONPATH=resources/src  # the tests import from resources/src/ (run one alone with: PYTHONPATH=resources/src python tests/<name>.test.py)
+export PYTHONPATH=src  # the tests import from src/ (run one alone with: PYTHONPATH=src python tests/<name>.test.py)
 failed=0
 for test in tests/*.test.py; do
     echo "== $test"

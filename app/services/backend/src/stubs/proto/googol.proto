@@ -50,6 +50,7 @@ service Barrel {
     // The searches this barrel served (the most common ones, with their counts) and the time they took. It is the
     // barrel that keeps these statistics, so every Gateway sees the same numbers.
     rpc SearchStats (google.protobuf.Empty) returns (SearchStatsResponse);
+    rpc WatchReport (google.protobuf.Empty) returns (stream BarrelReport);  // pushes the size and search statistics now and at every change; the Gateways subscribe
     // Which of these URLs are committed here (so already indexed): the Gateway skips them. INVALID_ARGUMENT if more
     // URLs than a batch.
     rpc Known (UrlList) returns (UrlList);
@@ -178,6 +179,11 @@ message SearchStatsResponse {
     repeated QueryCount top_queries = 1;  // the most common queries of this barrel, most common first
     double search_seconds = 2;  // total time the barrel spent answering searches
     int64 searches = 3;  // how many searches that is
+}
+
+message BarrelReport {
+    int64 size = 1;  // searchable pages
+    SearchStatsResponse stats = 2;
 }
 
 message StatsResponse {

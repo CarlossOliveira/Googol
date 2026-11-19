@@ -2,7 +2,7 @@
 # Regenerates googol_pb2.py and googol_pb2_grpc.py next to googol.proto (src/ is the import root).
 # Works from any folder: it finds backend/ from this script's location.
 # PYTHON picks the interpreter; otherwise the first .venv found inside the repo is used.
-backend=$(cd "$(dirname "$0")/../../../.." && pwd)
+backend=$(cd "$(dirname "$0")/../../.." && pwd)
 
 python=$PYTHON
 if [ -z "$python" ]; then
@@ -24,4 +24,4 @@ if [ -z "$python" ]; then
 fi
 
 cd "$backend" || exit 1
-"$python" -m grpc_tools.protoc -Iresources/src --python_out=resources/src --grpc_python_out=resources/src resources/src/stubs/proto/googol.proto
+"$python" -m grpc_tools.protoc -Isrc --python_out=src --grpc_python_out=src src/stubs/proto/googol.proto

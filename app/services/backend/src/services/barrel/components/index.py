@@ -45,6 +45,7 @@ class Index:
     """The index of one barrel. Thread-safe: writes one at a time on one connection, reads on connections of their own.
 
     Attributes:
+        on_change (Callable[[], None] | None): Told when pages become searchable (the size changed).
         lock (threading.Lock): Every write (add_pending, commit, add, close) holds it, so they run one at a time.
             Reads do not take it.
         db (ZODB.DB): The database in the barrel's file.
@@ -61,12 +62,15 @@ class Index:
         search_totals (BTrees.OOBTree.OOBTree): "seconds" and "searches" of the searches served (write connection).
     """
 
-    def __init__(self, path):
+    def __init__(self, path, on_change=None):
         """Open (or create) the barrel's file and pack it.
 
         Args:
             path (str): The ZODB file, e.g. data/barrel-localhost-9101.fs.
+            on_change (Callable[[], None] | None): Called, with the write lock held, after each transaction that made
+                pages searchable (commit_many, add). It must be quick and never call the Index.
         """
+        self.on_change = on_change
         self.lock = threading.Lock()
         self.db = ZODB.DB(ZODB.FileStorage.FileStorage(path))
         self.db.pack()  # drop the old object versions every commit leaves behind, or the file only grows
@@ -197,6 +201,7 @@ class Index:
             except Exception:
                 self.tm.abort()  # undo the half-made changes, in memory too
                 raise
+            self._changed()
             return True
 
     def add(self, url, title, snippet, words, links):
@@ -225,7 +230,13 @@ class Index:
             except Exception:
                 self.tm.abort()
                 raise
+            self._changed()
             return True
+
+    def _changed(self):
+        """Tell on_change (if any) that pages became searchable."""
+        if self.on_change is not None:
+            self.on_change()
 
     def _store(self, url, doc):
         """Make a page searchable: docs, index, inlinks and its group. Call with lock held, inside a transaction.

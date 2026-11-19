@@ -1,6 +1,6 @@
 """Entry point of a Gateway: the gRPC entry point for clients and the URL queue of the Downloaders.
 
-Run from backend/:  python resources/src/gateway.py host:port   (config comes from backend/googol.properties)
+Run from backend/:  python src/gateway.py host:port   (config comes from backend/resources/googol.properties)
 host:port is where the others reach it (it listens on that port on every interface). It searches every Barrel in
 the config.
 
@@ -24,7 +24,7 @@ from services.gateway.gateway import Gateway
 from stubs.proto import googol_pb2_grpc
 
 #: The configuration, re-read when googol.properties changes.
-config = Config(Path(__file__).parent.parent.parent / "googol.properties")
+config = Config(Path(__file__).parent.parent / "resources" / "googol.properties")
 #: The instances listed in config.
 resources = Resources(config)
 
@@ -40,11 +40,11 @@ def barrels():
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        print("usage: python resources/src/gateway.py host:port")
+        print("usage: python src/gateway.py host:port")
         sys.exit(1)
     me = sys.argv[1]
     start_logging(
-        Path(__file__).parent.parent.parent / config.get("LOG_DIR"),
+        Path(__file__).parent.parent / config.get("LOG_DIR"),
         "gateway",
         me,
         int(config.get("LOG_MAX_BYTES")),
@@ -61,7 +61,6 @@ if __name__ == "__main__":
         int(config.get("MAX_URL_LENGTH")),
         int(config.get("MAX_QUEUE")),
         float(config.get("ROBOTS_TTL")),
-        float(config.get("STATS_INTERVAL")),
         int(config.get("MAX_SEARCH_PAGES")),
         int(config.get("MAX_SEEN")),
         int(config.get("KNOWN_BATCH")),

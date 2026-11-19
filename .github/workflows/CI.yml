@@ -31,9 +31,9 @@ jobs:
           python-version: "3.14"
       - run: pip install ruff
       # errors: syntax, undefined names, unused imports (rules in app/services/backend/ruff.toml)
-      - run: ruff check app/services/backend
+      - run: ruff check --config app/services/backend/ruff.toml app/services/backend app/tooling
       # style
-      - run: ruff format --check app/services/backend
+      - run: ruff format --check --config app/services/backend/ruff.toml app/services/backend app/tooling
 
   # Unit and requirement tests (app/services/backend/tests/*.test.py), always run: a failing test fails the build.
   tests:
@@ -50,5 +50,5 @@ jobs:
           python-version: "3.14"
       - run: pip install -r requirements.txt
       # the gRPC code is not in git
-      - run: PYTHON=python ./resources/src/stubs/proto/generate.sh
+      - run: PYTHON=python ./src/stubs/proto/generate.sh
       - run: PYTHON=python sh tests/run_all.sh

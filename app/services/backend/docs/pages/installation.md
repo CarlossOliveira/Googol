@@ -19,7 +19,7 @@ Ou, passo a passo:
 cd app/services/backend
 python -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-./src/stubs/proto/generate.sh      # gera o código gRPC a partir de resources/src/stubs/proto/googol.proto
+./src/stubs/proto/generate.sh      # gera o código gRPC a partir de src/stubs/proto/googol.proto
 git config core.hooksPath .githooks   # (uma vez) volta a gerar o código gRPC sozinho depois de um pull ou commit que mude o .proto
 ```
 
@@ -32,26 +32,26 @@ Os hooks de `.githooks/` e os workflows de `.github/workflows/` ligam-se e desli
 A partir de `app/services/backend/`, cada comando no seu terminal (a ordem não importa):
 
 ```bash
-.venv/bin/python resources/src/barrel.py localhost:9101
+.venv/bin/python src/barrel.py localhost:9101
 ```
 
 ```bash
-.venv/bin/python resources/src/barrel.py localhost:9102
+.venv/bin/python src/barrel.py localhost:9102
 ```
 
 ```bash
-.venv/bin/python resources/src/gateway.py localhost:9090
+.venv/bin/python src/gateway.py localhost:9090
 ```
 
 ```bash
-.venv/bin/python resources/src/downloader.py localhost:9301
+.venv/bin/python src/downloader.py localhost:9301
 ```
 
 ```bash
-.venv/bin/python resources/src/client.py
+.venv/bin/python src/client.py
 ```
 
-O `host:port` de cada processo é a sua localização na rede e a forma como a configuração o identifica. Gateways e Barrels ficam à escuta nessa porta em todas as interfaces e têm de estar em `GATEWAYS`/`BARRELS`. Os Downloaders não ficam à escuta: o endereço só os identifica (no nome do ficheiro de logs). O cliente arranca sem argumentos e usa todas as Gateways. O índice de cada Barrel fica em `app/services/backend/data/` (fora do git) e é recuperado quando o Barrel volta a arrancar. Podem correr vários `resources/src/downloader.py`, em várias máquinas: partilham a fila da Gateway.
+O `host:port` de cada processo é a sua localização na rede e a forma como a configuração o identifica. Gateways e Barrels ficam à escuta nessa porta em todas as interfaces e têm de estar em `GATEWAYS`/`BARRELS`. Os Downloaders não ficam à escuta: o endereço só os identifica (no nome do ficheiro de logs). O cliente arranca sem argumentos e usa todas as Gateways. O índice de cada Barrel fica em `app/services/backend/data/` (fora do git) e é recuperado quando o Barrel volta a arrancar. Podem correr vários `src/downloader.py`, em várias máquinas: partilham a fila da Gateway.
 
 ## Gerar esta documentação
 
@@ -67,7 +67,7 @@ Para a gerar localmente (a partir de `app/services/backend/`, com o venv do proj
 ```
 
 ```bash
-./docs/build.sh
+sh resources/scripts/build_docs.sh
 ```
 
 O site fica em `app/services/backend/docs/_build/site/index.html`. Para a ver com pesquisa e navegação a funcionar, servi-lo com `.venv/bin/python -m http.server -d docs/_build/site`.
@@ -75,9 +75,9 @@ O site fica em `app/services/backend/docs/_build/site/index.html`. Para a ver co
 | Ficheiro                       | O que é                                                                                   |
 | ------------------------------ | ------------------------------------------------------------------------------------------ |
 | `app/services/backend/mkdocs.yml`         | Configuração do MkDocs (tema Material, mkdocstrings com docstrings Google, Mermaid)      |
-| `app/services/backend/docs/build.sh`      | Gera o código gRPC, as páginas da API, os diagramas e o site (`mkdocs build --strict`) |
-| `app/services/backend/docs/deps.py`       | O grafo de `import`s entre módulos, agrupado por camada (Mermaid)                       |
-| `app/services/backend/docs/api_pages.py`  | Uma página por módulo, mais o índice da API                                             |
+| `app/services/backend/resources/scripts/build_docs.sh`       | Gera o código gRPC, as páginas da API, os diagramas e o site (`mkdocs build --strict`) |
+| `app/services/backend/resources/scripts/deps.py`             | O grafo de `import`s entre módulos, agrupado por camada (Mermaid)                       |
+| `app/services/backend/resources/scripts/api_pages.py`        | Uma página por módulo, mais o índice da API                                             |
 | `app/services/backend/docs/pages/`        | As páginas escritas à mão (início, instalação, visão geral, fluxos, configuração, contrato, estrutura, arquitetura, pontos de entrada, limitações)           |
 | `.github/workflows/docs.yml` | O CD: gera o site e publica-o no GitHub Pages                                              |
 

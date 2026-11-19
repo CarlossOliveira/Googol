@@ -113,6 +113,21 @@ class BarrelStatsTest(unittest.TestCase):
         self.assertEqual([(q.query, q.count) for q in reply.top_queries], [("coimbra", 2)])
         self.assertEqual(reply.searches, 2)
 
+    def test_watch_report_pushes_a_search_and_a_new_page(self):
+        """WatchReport sends the report now, then one message after a search and one after a page is committed."""
+        stream = self.stub.WatchReport(empty_pb2.Empty(), timeout=10)
+        first = next(stream)
+        self.assertEqual((first.size, first.stats.searches), (1, 0))
+        self.search("coimbra")
+        second = next(stream)
+        self.assertEqual((second.size, second.stats.searches), (1, 1))
+        page = googol_pb2.Page(url="http://site.test/b", title="t", snippet="s", words=["porto"])
+        self.stub.IndexPage(page, timeout=5)
+        self.stub.Commit(googol_pb2.UrlRequest(url="http://site.test/b"), timeout=5)
+        third = next(stream)
+        stream.cancel()
+        self.assertEqual(third.size, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

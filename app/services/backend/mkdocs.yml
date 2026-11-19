@@ -1,4 +1,4 @@
-# MkDocs site of the Googol documentation: built by docs/build.sh (from app/services/backend/) and published to GitHub Pages by
+# MkDocs site of the Googol documentation: built by app/services/backend/resources/scripts/build_docs.sh and published to GitHub Pages by
 # .github/workflows/docs.yml. The pages are in docs/pages; the API pages and the diagrams are generated at build time.
 site_name: Googol
 site_description: Motor de pesquisa de páginas Web distribuído (Sistemas Distribuídos 2026/27)
@@ -37,7 +37,7 @@ markdown_extensions:
   - pymdownx.highlight
   - pymdownx.snippets:
       # the generated diagrams and the .proto are pulled into the pages with --8<--
-      base_path: [docs/_diagrams, resources/src/stubs/proto]
+      base_path: [docs/_diagrams, src/stubs/proto]
       check_paths: true
   - pymdownx.superfences:
       custom_fences:
@@ -50,7 +50,7 @@ plugins:
   - mkdocstrings:
       handlers:
         python:
-          paths: [resources/src]
+          paths: [src]
           options:
             docstring_style: google
             docstring_options:

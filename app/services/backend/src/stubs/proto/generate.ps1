@@ -1,7 +1,7 @@
 # Regenerates googol_pb2.py and googol_pb2_grpc.py next to googol.proto (src/ is the import root).
 # Works from any folder: it finds backend/ from this script's location.
 # $env:PYTHON picks the interpreter; otherwise the first .venv found inside the repo is used.
-$backend = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../../.."))
+$backend = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../.."))
 
 $python = $env:PYTHON
 if (-not $python) {
@@ -36,5 +36,5 @@ if (-not $python) {
 }
 
 Set-Location $backend
-& $python -m grpc_tools.protoc -Iresources/src --python_out=resources/src --grpc_python_out=resources/src resources/src/stubs/proto/googol.proto
+& $python -m grpc_tools.protoc -Isrc --python_out=src --grpc_python_out=src src/stubs/proto/googol.proto
 exit $LASTEXITCODE

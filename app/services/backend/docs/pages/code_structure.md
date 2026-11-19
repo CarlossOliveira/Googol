@@ -2,18 +2,20 @@
 
 ```text
 app/services/backend/   (dentro de app/services/; ver o README para o resto do repo)
-├── googol.properties                      # configuração (relida em runtime)
+├── resources/
+│   ├── googol.properties                  # configuração (relida em runtime)
+│   └── scripts/                           # build_docs.sh, deps.py, api_pages.py: geram a documentação (o CI chama-os)
+├── scripts/setup.sh                       # instalação à mão: venv, dependências, código gRPC e git hooks
 ├── mkdocs.yml                             # site da documentação (MkDocs)
-├── docs/                                  # build.sh, deps.py, api_pages.py e as páginas (pages/)
+├── docs/                                  # as páginas (pages/); as ferramentas que as geram estão em resources/scripts/
 ├── docs/entrega/                          # enunciado, checklist e relatório (PDF)
 ├── requirements.txt
-├── scripts/setup.sh                       # instalação: venv, dependências, código gRPC e git hooks
 ├── tests/                                 # *.test.py (unittest) e run_all.sh
-├── data/                                  # índices dos Barrels (criada em execução, fora do git)
-└── resources/src/
+├── data/                                  # índices dos Barrels e logs em data/logs (criada em execução, fora do git)
+└── src/
     ├── gateway.py                        # arranque de uma Gateway
     ├── downloader.py                     # arranque de um Downloader (WORKERS threads)
-    ├── barrel.py                         # arranque de um Barrel: python resources/src/barrel.py host:port
+    ├── barrel.py                         # arranque de um Barrel: python src/barrel.py host:port
     ├── client.py                         # arranque do cliente (menu de texto)
     ├── services/
     │   ├── common/                        # camada 1: componentes genéricos

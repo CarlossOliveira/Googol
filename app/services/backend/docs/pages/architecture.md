@@ -7,14 +7,14 @@ pelo seu `host:port` no `googol.properties`.
 
 ```mermaid
 flowchart LR
-    C["Cliente<br/>resources/src/client.py"]
-    subgraph GW["Gateways (resources/src/gateway.py)"]
+    C["Cliente<br/>src/client.py"]
+    subgraph GW["Gateways (src/gateway.py)"]
         G["Gateway<br/>fila única de URLs + Seen (FIFO com teto)<br/>cache de robots.txt<br/>uma thread por chamada"]
     end
-    subgraph DL["Downloaders (resources/src/downloader.py)"]
+    subgraph DL["Downloaders (src/downloader.py)"]
         W["Workers + Outbox + RobotsCheck<br/>buffer de páginas e entrega,<br/>cache de robots.txt partilhada"]
     end
-    subgraph BR["Barrels (resources/src/barrel.py)"]
+    subgraph BR["Barrels (src/barrel.py)"]
         B["Barrel<br/>índice em ZODB"]
     end
     WEB[("Web")]
@@ -36,7 +36,7 @@ O código está em camadas, de baixo para cima: **camada 1** (`services/common`,
 Barrel), **camada 2** (`services/<serviço>/components`, as peças de negócio) e **camada 3** (`Gateway`, `Worker`,
 `Barrel`, `Client`, que só ligam as peças). As dependências só apontam para baixo.
 
-Os diagramas seguintes são gerados a cada build a partir do código (`docs/deps.py` e `pyreverse`), por isso mostram
+Os diagramas seguintes são gerados a cada build a partir do código (`app/services/backend/resources/scripts/deps.py` e `pyreverse`), por isso mostram
 sempre o código atual.
 
 ## Dependências entre módulos

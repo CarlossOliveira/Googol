@@ -1,6 +1,6 @@
 name: Docs
 
-# CD of the documentation: on every push to main, build the MkDocs site from the docstrings (app/services/backend/docs/build.sh:
+# CD of the documentation: on every push to main, build the MkDocs site from the docstrings (app/services/backend/resources/scripts/build_docs.sh:
 # API pages, dependency and class diagrams) and publish it to GitHub Pages.
 # One-time setup in the repository: Settings > Pages > Build and deployment > Source: "GitHub Actions".
 
@@ -48,7 +48,7 @@ jobs:
           python-version: "3.14"
       - run: pip install -r requirements.txt -r docs/requirements.txt
       # generates the gRPC code, the API pages and the diagrams, then mkdocs build --strict (fails on any warning)
-      - run: PYTHON=python ./docs/build.sh
+      - run: PYTHON=python sh resources/scripts/build_docs.sh
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

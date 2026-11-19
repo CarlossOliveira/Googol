@@ -46,7 +46,7 @@ O `BARRELS` do `googol.properties` diz quem faz parte do sistema, e é relido em
 - **Tirar** um endereço, com o Barrel ainda a correr: as Gateways deixam de lhe mandar pesquisas, os Downloaders deixam de lhe escrever, os outros Barrels deixam de sincronizar com ele, e o próprio Barrel **fica parado** (não envia heartbeats nem sincroniza). Se o listarem outra vez, tem de completar uma ronda de sync antes de voltar a ser usado.
 - Um Barrel arrancado com um endereço que não está em `BARRELS` fica parado do mesmo modo.
 
-O endereço compara-se como texto (`localhost:8001` e `127.0.0.1:8001` são diferentes): tem de ser igual ao que se passa a `resources/src/barrel.py`. Se a lista `BARRELS` não se consegue ler, o Barrel não se desliga.
+O endereço compara-se como texto (`localhost:8001` e `127.0.0.1:8001` são diferentes): tem de ser igual ao que se passa a `src/barrel.py`. Se a lista `BARRELS` não se consegue ler, o Barrel não se desliga.
 
 ## Failover e heartbeats
 

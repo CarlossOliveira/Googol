@@ -1,4 +1,4 @@
-# Configuração (`app/services/backend/googol.properties`)
+# Configuração (`app/services/backend/resources/googol.properties`)
 
 Um só ficheiro, já com valores que funcionam numa máquina: não é preciso configurar nada para arrancar. Formato `chave=valor`, comentários com `#` ou `!`. É relido enquanto o sistema corre: acrescentar, tirar ou mudar uma instância de sítio passa a contar sem reiniciar nada. As definições do fim são lidas quando cada processo arranca.
 
@@ -20,7 +20,7 @@ BARRELS=localhost:9101,localhost:9102,localhost:9105
 | Definição             | Significado                                                                                                                                  | Exemplo  |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
 | `BARREL_DATA`         | Pasta (dentro de `app/services/backend/`) com um ficheiro de índice por Barrel                                                                         | `data` |
-| `LOG_DIR`             | Pasta (dentro de `app/services/backend/`) com um ficheiro de logs JSON (uma linha por evento) por processo: `<tipo>-<host>-<porta>.jsonl`                | `logs` |
+| `LOG_DIR`             | Pasta (dentro de `app/services/backend/`) com um ficheiro de logs JSON (uma linha por evento) por processo: `<tipo>-<host>-<porta>.jsonl`                | `data/logs` |
 | `LOG_MAX_BYTES`       | Bytes de um ficheiro de logs antes de ser rodado                                                                                             | `10000000` |
 | `LOG_BACKUPS`         | Ficheiros de logs rodados que se guardam ao lado do atual                                                                                    | `3`    |
 | `WORKERS`             | Threads worker por processo Downloader                                                                                                       | `8`    |
@@ -56,7 +56,6 @@ Limites e pausas (lidos no arranque de cada processo). Todas as definições est
 | `USER_AGENT`         | Downloader          | `User-Agent` enviado aos servidores Web (e o que as regras do `robots.txt` são lidas para)                               | `Mozilla/5.0 (...)` |
 | `ROBOTS_TTL`         | Gateway             | Segundos que a Gateway guarda o `robots.txt` de um site (publicado pelos Downloaders); passado o prazo, um worker descarrega-o e publica-o outra vez | `3600` |
 | `ROBOTS_LOCAL_TTL`   | Downloader          | Segundos que o Downloader (todos os seus workers partilham a cache) guarda as regras do `robots.txt` de um site antes de voltar a perguntar à Gateway (menor que `ROBOTS_TTL`) | `300` |
-| `STATS_INTERVAL`     | Gateway             | Segundos mínimos entre duas mensagens das estatísticas em tempo real (`WatchStats`) e durante quanto tempo se reaproveitam o tamanho e as estatísticas de pesquisa de um Barrel; 0 = sem limite | `1` |
 | `CONSISTENCY_INTERVAL` | Gateway           | Segundos entre duas verificações de que os Barrels vivos têm as mesmas páginas; duas seguidas com diferenças tiram o Barrel atrasado das pesquisas (só se nenhum está sincronizado é que `Search` e `Inlinks` são recusados com "sistema a recuperar"); 0 = verifica em cada pedido | `2` |
 | `SEARCH_STATS_TOP`   | Barrel              | Quantas das pesquisas mais comuns um Barrel devolve em `SearchStats` (a Gateway soma as de todos e mostra as 10 primeiras) | `100` |
 | `SEARCH_STATS_FLUSH` | Barrel              | Segundos entre as gravações das estatísticas de pesquisa no ficheiro do Barrel (também gravam ao parar com Ctrl+C; só escreve se mudaram) | `10`  |

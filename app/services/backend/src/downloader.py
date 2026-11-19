@@ -1,6 +1,6 @@
 """Entry point of a Downloader: WORKERS independent worker threads that crawl URLs taken from the Gateways.
 
-Run from backend/:  python resources/src/downloader.py host:port   (config comes from backend/googol.properties)
+Run from backend/:  python src/downloader.py host:port   (config comes from backend/resources/googol.properties)
 host:port is where this Downloader is on the network: it does not listen there, it only names the process (in its
 log file and its log lines). It takes URLs from every Gateway and writes to every Barrel in the config.
 Start as many Downloaders (on as many machines) as wanted: they share the Gateways' queue and robots.txt cache.
@@ -21,7 +21,7 @@ from services.downloader.components.robots_check import RobotsCheck
 from services.downloader.worker import Worker
 
 #: The configuration, re-read when googol.properties changes.
-config = Config(Path(__file__).parent.parent.parent / "googol.properties")
+config = Config(Path(__file__).parent.parent / "resources" / "googol.properties")
 #: The instances listed in config.
 resources = Resources(config)
 
@@ -55,11 +55,11 @@ def gateways():
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        print("usage: python resources/src/downloader.py host:port")
+        print("usage: python src/downloader.py host:port")
         sys.exit(1)
     me = sys.argv[1]
     start_logging(
-        Path(__file__).parent.parent.parent / config.get("LOG_DIR"),
+        Path(__file__).parent.parent / config.get("LOG_DIR"),
         "downloader",
         me,
         int(config.get("LOG_MAX_BYTES")),

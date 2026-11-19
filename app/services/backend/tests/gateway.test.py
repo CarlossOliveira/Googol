@@ -39,10 +39,22 @@ def make_gateway(barrels, **kwargs):
         return list(barrels)
 
     kwargs.setdefault("next_url_wait", 0.05)
-    gateway = Gateway(assigned, **kwargs)
-    for address, fake in barrels.items():
-        gateway.barrels[address].stub = fake
-    return gateway
+
+    class FakeStubGateway(Gateway):
+        """A Gateway whose barrel stubs are the fakes."""
+
+        def _new_stub(self, address):
+            """Return the fake of that Barrel.
+
+            Args:
+                address (str): The Barrel's host:port.
+
+            Returns:
+                helpers.FakeBarrel: The fake (an empty one for a Barrel that is not in the dict).
+            """
+            return barrels.get(address) or helpers.FakeBarrel()
+
+    return FakeStubGateway(assigned, **kwargs)
 
 
 def index_url(gateway, url):
@@ -563,7 +575,6 @@ class FailoverTest(unittest.TestCase):
             search(gateway, "x")
         barrels["a:1"] = helpers.FakeBarrel(helpers.results(4))
         gateway.RegisterBarrel(googol_pb2.RegisterBarrelRequest(address="a:1"), CONTEXT)
-        gateway.barrels["a:1"].stub = barrels["a:1"]
         self.assertEqual(len(search(gateway, "x")), 4)
 
 
@@ -624,6 +635,34 @@ class BalancingTest(unittest.TestCase):
                 self.assertEqual(info.in_flight, 0)
 
 
+def wait_until(condition):
+    """Wait up to 2 s for a condition (the Barrels push their reports on their own threads).
+
+    Args:
+        condition (Callable[[], bool]): Checked every 10 ms.
+    """
+    deadline = time.monotonic() + 2
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
+def settled(gateway):
+    """Tell whether the Gateway holds the last report of every fake Barrel.
+
+    Args:
+        gateway (Gateway): A Gateway made by make_gateway.
+
+    Returns:
+        bool: True when each Barrel's pushed size and number of searches equal the fake's.
+    """
+    for address, info in gateway.barrels.items():
+        pushed = gateway.reports.get(address)
+        fake = info.stub
+        if pushed is None or pushed[0] != len(fake.results) or pushed[1].searches != sum(fake.counts.values()):
+            return False
+    return True
+
+
 class StatsTest(unittest.TestCase):
     """The statistics asked by the enunciado: top searches, active Barrels with size, answer times."""
 
@@ -637,9 +676,18 @@ class StatsTest(unittest.TestCase):
         """Ask the statistics once.
 
         Returns:
-            googol_pb2.StatsResponse: The statistics.
+            googol_pb2.StatsResponse: The statistics, once the pushed reports have arrived.
         """
+        wait_until(partial(settled, self.gateway))
         return self.gateway.Stats(empty_pb2.Empty(), CONTEXT)
+
+    def a_stream_broke(self):
+        """Tell whether the Gateway dropped the report of Barrel a:1 (its stream broke).
+
+        Returns:
+            bool: True once ``reports`` has no entry for it.
+        """
+        return "a:1" not in self.gateway.reports
 
     def test_top_ten_searches(self):
         """The 10 most common queries, most common first."""
@@ -672,6 +720,8 @@ class StatsTest(unittest.TestCase):
         b.counts = {"porto": 4}
         a.search_seconds = 0.2
         b.search_seconds = 0.5
+        a.bump()
+        b.bump()
         stats = self.stats()
         self.assertEqual(list(stats.top_searches), ["porto", "coimbra"])
         avg = {barrel.address: barrel.avg_ds for barrel in stats.barrels}
@@ -683,12 +733,14 @@ class StatsTest(unittest.TestCase):
         other = make_gateway(
             {"a:1": self.gateway.barrels["a:1"].stub, "b:2": self.gateway.barrels["b:2"].stub},
         )
+        wait_until(partial(settled, other))
         stats = other.Stats(empty_pb2.Empty(), CONTEXT)
         self.assertEqual(list(stats.top_searches), ["coimbra"])
 
     def test_dead_barrel_is_listed_as_down(self):
         """A Barrel that does not answer is listed as down, and only the others have a size."""
         self.gateway.barrels["a:1"].stub.error = helpers.FakeRpcError(UNAVAILABLE)
+        wait_until(self.a_stream_broke)
         states = {b.address: b.state for b in self.stats().barrels}
         self.assertEqual(states, {"b:2": "synced", "a:1": "down"})
 
@@ -700,22 +752,6 @@ class StatsTest(unittest.TestCase):
         self.assertEqual(calls, 20)
         for barrel in self.stats().barrels:
             self.assertGreaterEqual(barrel.avg_ds, 0.0)
-
-    def test_indexed_wakes_the_stream(self):
-        """Indexed wakes WatchStats at once, long before the next check of the Barrels."""
-        barrel = helpers.FakeBarrel(helpers.results(3))
-        gateway = make_gateway({"a:1": barrel}, disconnect_check=30)
-        stream = gateway.WatchStats(empty_pb2.Empty(), CONTEXT)
-        self.assertEqual(list(next(stream).top_searches), [])
-        barrel.counts = {"coimbra": 1}  # only the Barrel knows it: nothing but Indexed tells the Gateway
-        timer = threading.Timer(0.2, gateway.Indexed, args=(googol_pb2.UrlRequest(url="http://site.test/a"), CONTEXT))
-        timer.start()
-        started = time.monotonic()
-        second = next(stream)
-        timer.join()
-        stream.close()
-        self.assertEqual(list(second.top_searches), ["coimbra"])
-        self.assertLess(time.monotonic() - started, 5)
 
     def test_stats_are_pushed_when_they_change(self):
         """WatchStats sends the current stats at once, then one message when something changes (no polling)."""
@@ -730,17 +766,6 @@ class StatsTest(unittest.TestCase):
         stream.close()
         self.assertEqual(list(second.top_searches), ["coimbra"])
         self.assertGreaterEqual(time.monotonic() - started, 0.15)
-
-    def test_a_search_served_for_another_gateway_reaches_the_stream(self):
-        """A change in the Barrels that no event of this Gateway announced is found by the next question to them."""
-        barrel = helpers.FakeBarrel(helpers.results(3))
-        gateway = make_gateway({"a:1": barrel}, disconnect_check=0.1)
-        stream = gateway.WatchStats(empty_pb2.Empty(), CONTEXT)
-        self.assertEqual(list(next(stream).top_searches), [])
-        barrel.counts = {"coimbra": 1}  # what another Gateway's search does to the Barrel
-        second = next(stream)
-        stream.close()
-        self.assertEqual(list(second.top_searches), ["coimbra"])
 
     def test_a_barrel_added_while_watching_appears_in_the_stream(self):
         """A Barrel that starts sending heartbeats while WatchStats runs is in the next message, with no new call."""
@@ -875,87 +900,57 @@ class RecoveringTest(unittest.TestCase):
         self.assertEqual(len(stats.barrels), 2)
 
 
-class CountingBarrel(helpers.FakeBarrel):
-    """A fake Barrel that counts the Size calls it gets.
+class PushedStatsTest(unittest.TestCase):
+    """The statistics are event driven: the Barrels push, the Gateway never asks while the stream is open."""
 
-    Attributes:
-        size_calls (int): How many Size calls were made.
-    """
+    def test_pushed_report_replaces_the_questions(self):
+        """With the stream open, Stats does not call Size or SearchStats on the Barrel."""
+        barrel = helpers.FakeBarrel(helpers.results(3))
+        asked = []
 
-    def __init__(self, results=()):
-        """Start with the results.
+        def size(request, timeout=None):
+            """Record that the Gateway asked.
 
-        Args:
-            results (Iterable[googol_pb2.Result]): What Search answers.
-        """
-        super().__init__(results)
-        self.size_calls = 0
+            Args:
+                request (google.protobuf.empty_pb2.Empty): Nothing.
+                timeout (float | None): Ignored.
+            """
+            asked.append("Size")
 
-    def Size(self, request, timeout=None):
-        """Count the call, then answer.
-
-        Args:
-            request (google.protobuf.empty_pb2.Empty): Nothing.
-            timeout (float | None): Ignored.
-
-        Returns:
-            googol_pb2.SizeResponse: How many results it has.
-        """
-        self.size_calls += 1
-        return super().Size(request, timeout)
-
-
-class StatsIntervalTest(unittest.TestCase):
-    """STATS_INTERVAL keeps many watchers and many searches from asking the Barrels their size all the time."""
-
-    def test_size_is_reused_within_the_interval(self):
-        """Two statistics asked at once cost one Size call per Barrel."""
-        barrel = CountingBarrel(helpers.results(3))
-        gateway = make_gateway({"a:1": barrel}, stats_interval=60)
-        gateway.Stats(empty_pb2.Empty(), CONTEXT)
-        gateway.Stats(empty_pb2.Empty(), CONTEXT)
-        self.assertEqual(barrel.size_calls, 1)
-
-    def test_size_is_asked_again_after_the_interval(self):
-        """Once the interval is over the next statistics ask the Barrel again."""
-        barrel = CountingBarrel(helpers.results(3))
-        gateway = make_gateway({"a:1": barrel}, stats_interval=60)
-        gateway.Stats(empty_pb2.Empty(), CONTEXT)
-        size, asked_at = gateway.reports["a:1"]
-        gateway.reports["a:1"] = (size, asked_at - 61)
-        gateway.Stats(empty_pb2.Empty(), CONTEXT)
-        self.assertEqual(barrel.size_calls, 2)
-
-    def test_no_interval_means_no_reuse(self):
-        """With 0 (the default) every statistics ask the Barrels."""
-        barrel = CountingBarrel(helpers.results(3))
+        barrel.Size = size
         gateway = make_gateway({"a:1": barrel})
-        gateway.Stats(empty_pb2.Empty(), CONTEXT)
-        gateway.Stats(empty_pb2.Empty(), CONTEXT)
-        self.assertEqual(barrel.size_calls, 2)
+        barrel.bump()
+        deadline = time.monotonic() + 2
+        while "a:1" not in gateway.reports and time.monotonic() < deadline:
+            time.sleep(0.01)
+        stats = gateway.Stats(empty_pb2.Empty(), CONTEXT)
+        self.assertEqual(stats.indexed_pages, 3)
+        self.assertEqual(asked, [])
 
-    def test_watch_messages_are_at_least_one_interval_apart(self):
-        """A change right after a message waits for the interval before the next message is made."""
-        gateway = make_gateway({"a:1": helpers.FakeBarrel(helpers.results(3))}, stats_interval=0.4)
+    def test_watch_hears_a_barrel_change_at_once(self):
+        """A change that happens only inside a Barrel (another Gateway's search) reaches the watcher quickly."""
+        barrel = helpers.FakeBarrel(helpers.results(3))
+        gateway = make_gateway({"a:1": barrel})
         stream = gateway.WatchStats(empty_pb2.Empty(), CONTEXT)
-        started = time.monotonic()
         next(stream)
-        search(gateway, "coimbra")
+        started = time.monotonic()
+        barrel.counts["coimbra"] = 1
+        barrel.bump()
         second = next(stream)
         stream.close()
         self.assertEqual(list(second.top_searches), ["coimbra"])
-        self.assertGreaterEqual(time.monotonic() - started, 0.4)
+        self.assertLess(time.monotonic() - started, 0.5)
 
-    def test_watch_messages_do_not_wait_when_the_interval_is_zero(self):
-        """With no interval a change is sent at once."""
-        gateway = make_gateway({"a:1": helpers.FakeBarrel(helpers.results(3))})
+    def test_watch_hears_a_barrel_that_dies(self):
+        """When the Barrel's stream breaks the watcher gets a message showing it down, with no polling."""
+        barrel = helpers.FakeBarrel(helpers.results(3))
+        gateway = make_gateway({"a:1": barrel}, heartbeat_interval=60)
         stream = gateway.WatchStats(empty_pb2.Empty(), CONTEXT)
-        started = time.monotonic()
         next(stream)
-        search(gateway, "coimbra")
-        next(stream)
+        barrel.error = helpers.FakeRpcError(grpc.StatusCode.UNAVAILABLE)
+        second = next(stream)
         stream.close()
-        self.assertLess(time.monotonic() - started, 0.4)
+        self.assertEqual(second.barrels[0].state, "down")
 
 
 if __name__ == "__main__":

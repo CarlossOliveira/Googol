@@ -1,10 +1,10 @@
-"""api_pages: one MkDocs page per backend module, plus an index grouped by layer (run by build.sh).
+"""api_pages: one MkDocs page per backend module, plus an index grouped by layer (run by build_docs.sh).
 
 Each page only holds the mkdocstrings directive (``::: module``); the content comes from the module's docstrings.
 
-Usage, from backend/::
+Usage, from app/services/backend/::
 
-    python docs/api_pages.py src docs/pages/api
+    python resources/scripts/api_pages.py src docs/pages/api
 """
 
 import sys

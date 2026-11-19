@@ -1,6 +1,6 @@
 """Fakes and helpers shared by the tests (not a test itself).
 
-Tests (``tests/<name>.test.py``) run as scripts with ``PYTHONPATH=resources/src`` (see run_all.sh), so ``resources/src/`` is the import
+Tests (``tests/<name>.test.py``) run as scripts with ``PYTHONPATH=src`` (see run_all.sh), so ``src/`` is the import
 root and this folder is on ``sys.path``: they ``import helpers``.
 Nothing here is part of the system: it replaces the network (fake stubs, a local Web server) or starts real
 Barrels on ephemeral ports.
@@ -176,6 +176,39 @@ class FakeBarrel:
         self.search_seconds = 0.0
         self.seconds_per_search = 0.002
         self.prints = [0, 0, 0]
+        self.changed = threading.Condition()
+        self.version = 0
+
+    def bump(self):
+        """Tell the WatchReport streams that the size or the statistics changed (a real Barrel does it itself)."""
+        with self.changed:
+            self.version += 1
+            self.changed.notify_all()
+
+    def WatchReport(self, request, timeout=None):
+        """Push the size and the statistics now and after each ``bump``, like a real Barrel.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            timeout (float | None): Ignored.
+
+        Yields:
+            googol_pb2.BarrelReport: The report, each time ``bump`` was called (never ends, unless ``error`` is set).
+
+        Raises:
+            grpc.RpcError: ``error``, if set.
+        """
+        version = -1
+        while True:
+            if self.error is not None:
+                raise self.error
+            with self.changed:
+                if self.version == version:
+                    self.changed.wait(0.05)
+                moved = self.version != version
+                version = self.version
+            if moved:
+                yield googol_pb2.BarrelReport(size=len(self.results), stats=self.SearchStats(request))
 
     def Known(self, request, timeout=None):
         """Answer which of some URLs are committed.
@@ -213,6 +246,7 @@ class FakeBarrel:
         query = " ".join(request.terms)
         self.counts[query] = self.counts.get(query, 0) + 1
         self.search_seconds += self.seconds_per_search
+        self.bump()
         results = self.results[request.offset :]
         if request.limit > 0:
             results = results[: request.limit]

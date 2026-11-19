@@ -1,11 +1,11 @@
 # Contrato gRPC
 
-Os serviços `Gateway` e `Barrel` e as suas mensagens, tal como estão em `resources/src/stubs/proto/googol.proto`. O código Python
-correspondente (`googol_pb2*.py`) é gerado por `resources/src/stubs/proto/generate.sh`.
+Os serviços `Gateway` e `Barrel` e as suas mensagens, tal como estão em `src/stubs/proto/googol.proto`. O código Python
+correspondente (`googol_pb2*.py`) é gerado por `src/stubs/proto/generate.sh`.
 
 ## API da Gateway (gRPC)
 
-O contrato está em `app/services/backend/resources/src/stubs/proto/googol.proto` (serviços `Gateway` e `Barrel`). O código Python gerado (`googol_pb2*.py`) **não** é versionado (está no `app/services/backend/resources/src/stubs/proto/.gitignore`): é gerado por `./src/stubs/proto/generate.sh`, a correr a partir de `app/services/backend/` depois da instalação e sempre que o `.proto` mudar.
+O contrato está em `app/services/backend/src/stubs/proto/googol.proto` (serviços `Gateway` e `Barrel`). O código Python gerado (`googol_pb2*.py`) **não** é versionado (está no `app/services/backend/src/stubs/proto/.gitignore`): é gerado por `./src/stubs/proto/generate.sh`, a correr a partir de `app/services/backend/` depois da instalação e sempre que o `.proto` mudar.
 
 ```python
 import grpc
@@ -54,6 +54,7 @@ gateway.Health(empty_pb2.Empty())  # estado de saúde
 | `Inlinks(url)`    | lista de URLs que ligam para `url`                                                                                                                                       |
 | `Size()`          | número de páginas confirmadas                                                                                                                                            |
 | `SearchStats()`   | as pesquisas que este Barrel serviu: `top_queries` (`{query, count}`, as `SEARCH_STATS_TOP` mais comuns), `search_seconds` (tempo total) e `searches` (quantas); a Gateway usa-os nas estatísticas |
+| `WatchReport()`   | *stream*: o `BarrelReport` (`size` e as estatísticas de `SearchStats`) ao ligar e a cada mudança (pesquisa servida, páginas confirmadas); as Gateways subscrevem-no em vez de perguntar |
 | `Known(urls)`     | os desses URLs que já estão confirmados (a Gateway não os volta a pôr na fila); uma página só pendente não conta; `INVALID_ARGUMENT` se pedir mais de `KNOWN_BATCH` de uma vez |
 | `IndexPage(Page)` | passo 1: guarda a página como pendente; responder é o ACK (também para uma página que já tem)                                                                         |
 | `Commit(url)`     | passo 2: a página pendente fica pesquisável; `NOT_FOUND` se o Barrel nunca a recebeu                                                                                   |

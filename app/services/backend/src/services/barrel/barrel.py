@@ -61,6 +61,9 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         peer_sync (PeerSync): Fetches the pages this barrel lacks from the other barrels.
         ready (threading.Event): Set once the first sync round has completed; heartbeats are only sent after that.
             Cleared when the barrel is taken out of BARRELS.
+        changed (threading.Condition): Notified each time the size or the search statistics change (WatchReport waits
+            on it; its lock guards version only).
+        version (int): Counts those changes.
         listed (bool): Whether the last check found this barrel's address in BARRELS (only for logging the changes).
     """
 
@@ -82,7 +85,9 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         self.max_text = int(config.get("MAX_TEXT"))
         self.max_url_length = int(config.get("MAX_URL_LENGTH"))
         self.stats_top = int(config.get("SEARCH_STATS_TOP"))
-        self.index = Index(path)
+        self.changed = threading.Condition()
+        self.version = 0
+        self.index = Index(path, self._bump)
         counts, seconds, searches = self.index.load_search_stats()
         self.search_stats = SearchStats(counts, seconds, searches)
         self.saved_searches = searches
@@ -214,7 +219,49 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         seconds = time.perf_counter() - started
         if len(request.terms) > 0:
             self.search_stats.record(" ".join(request.terms), seconds)
+            self._bump()
         return googol_pb2.SearchResponse(results=results, seconds=seconds)
+
+    def _bump(self):
+        """Tell the WatchReport calls that the size or the search statistics changed."""
+        with self.changed:
+            self.version += 1
+            self.changed.notify_all()
+
+    def _report(self):
+        """Build the report WatchReport sends.
+
+        Returns:
+            googol_pb2.BarrelReport: The number of searchable pages and the search statistics.
+        """
+        return googol_pb2.BarrelReport(size=self.index.size(), stats=self.SearchStats(None, None))
+
+    def WatchReport(self, request, context):
+        """Stream the size and the search statistics: now, then once after each change.
+
+        The Gateways subscribe to this instead of asking. Changes that come together (a batch of pages) share one
+        message, and a message equal to the last one is not sent. The call ends when the subscriber leaves.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            context (grpc.ServicerContext): The subscriber's call.
+
+        Yields:
+            googol_pb2.BarrelReport: The report, each time it differs from the last message.
+        """
+        # ponytail: index.size() walks a tree (O(n)) once per message; keep a counter in the Index if pages are millions
+        context.add_callback(self._bump)  # wakes the wait below when the subscriber leaves
+        version = -1
+        last = None
+        while context.is_active():
+            with self.changed:
+                while self.version == version and context.is_active():
+                    self.changed.wait()
+                version = self.version
+            report = self._report()
+            if report != last:
+                last = report
+                yield report
 
     def SearchStats(self, request, context):
         """Return the statistics of the searches this barrel served.

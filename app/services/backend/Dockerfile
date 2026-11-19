@@ -8,10 +8,10 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir -r requirements.txt
 
-COPY googol.properties ./
-COPY resources ./resources
+COPY resources/googol.properties ./resources/googol.properties
+COPY src ./src
 
 # The gRPC code is generated, not versioned (googol_pb2*.py are git-ignored).
-RUN PYTHON=python sh resources/src/stubs/proto/generate.sh
+RUN PYTHON=python sh src/stubs/proto/generate.sh
 
 ENTRYPOINT ["python"]
