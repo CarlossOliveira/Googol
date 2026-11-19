@@ -146,7 +146,12 @@ def parse(
     for tag in soup(["script", "style"]):
         tag.decompose()
     text = " ".join(soup.get_text(" ").split())
-    links = {urldefrag(urljoin(url, a["href"]))[0] for a in soup.select("a[href]")}
+    links: set[str] = set()
+    for anchor in soup.select("a[href]"):
+        href = anchor["href"]
+        # bs4 types multi-valued attributes as a list; href never is one, so a list is skipped
+        if isinstance(href, str):
+            links.add(urldefrag(urljoin(url, href))[0])
     me = urldefrag(url)[0]
     title = ""
     if soup.title and soup.title.string:
