@@ -46,6 +46,7 @@ class Index:
 
     Attributes:
         on_change (Callable[[], None] | None): Told when pages become searchable (the size changed).
+        committed (int): How many pages are searchable (len of docs), kept by the writes so size() is O(1).
         lock (threading.Lock): Every write (add_pending, commit, add, close) holds it, so they run one at a time.
             Reads do not take it.
         db (ZODB.DB): The database in the barrel's file.
@@ -82,6 +83,7 @@ class Index:
             root["index"] = OOBTree()
             root["inlinks"] = OOBTree()
         self.docs = root["docs"]
+        self.committed = len(self.docs)  # once, at open; commit_many and add keep it up to date
         self.pending = root["pending"]
         self.index = root["index"]
         self.inlinks = root["inlinks"]
@@ -191,16 +193,19 @@ class Index:
                 if url not in self.docs and url not in self.pending:
                     return False
             try:
+                stored = 0
                 for url in urls:
                     if url in self.docs:
                         continue  # committed before, or earlier in this same batch
                     doc = self.pending[url]
                     del self.pending[url]
                     self._store(url, doc)
+                    stored += 1
                 self.tm.commit()
             except Exception:
                 self.tm.abort()  # undo the half-made changes, in memory too
                 raise
+            self.committed += stored
             self._changed()
             return True
 
@@ -230,6 +235,7 @@ class Index:
             except Exception:
                 self.tm.abort()
                 raise
+            self.committed += 1
             self._changed()
             return True
 
@@ -458,10 +464,9 @@ class Index:
             self.db.close()
 
     def size(self):
-        """Count the searchable pages.
+        """Return how many pages are searchable.
 
         Returns:
-            int: Number of committed pages.
+            int: Number of committed pages (a counter: no tree is walked).
         """
-        with self._reader() as root:
-            return len(root["docs"])
+        return self.committed

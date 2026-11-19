@@ -69,6 +69,18 @@ class IndexTest(unittest.TestCase):
         )
         self.assertEqual(self.index.size(), 1)
 
+    def test_size_counter_follows_every_write_and_survives_a_reopen(self):
+        """size() counts commits, an add, a repeated commit once and a refused batch not at all; a reopen recounts."""
+        add_page(self.index, "http://s.test/a", "coimbra")
+        add_page(self.index, "http://s.test/a", "coimbra")
+        self.index.add("http://s.test/b", "t", "s", ["porto"], [])
+        self.index.add_pending("http://s.test/c", "t", "s", ["x"], [])
+        self.assertFalse(self.index.commit_many(["http://s.test/c", "http://s.test/never-sent"]))
+        self.assertEqual(self.index.size(), 2)
+        self.index.close()
+        self.index = Index(self.path)
+        self.assertEqual(self.index.size(), 2)
+
     def test_commit_of_unknown_page(self):
         """A Barrel that never received the page cannot commit it."""
         self.assertFalse(self.index.commit("http://s.test/never"))

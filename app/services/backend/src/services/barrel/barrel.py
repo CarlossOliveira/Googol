@@ -249,7 +249,6 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         Yields:
             googol_pb2.BarrelReport: The report, each time it differs from the last message.
         """
-        # ponytail: index.size() walks a tree (O(n)) once per message; keep a counter in the Index if pages are millions
         context.add_callback(self._bump)  # wakes the wait below when the subscriber leaves
         version = -1
         last = None
