@@ -1,5 +1,5 @@
 # Googol on Docker. Usage: make <target>   (DOCKER_COMPOSE="podman compose" picks another engine)
-#   config  generates googol.properties from the backend's one, with the Docker service names
+#   config  generates googol.properties from the backend's googol.properties.example, with the Docker service names
 #   build   builds the image          up      starts everything in the background
 #   down    stops it (data is kept)   clean   stops it and deletes the volumes (data and logs)
 #   logs    follows the logs          ps      lists the containers
@@ -13,7 +13,7 @@ BARRELS := barrel1:9101,barrel2:9102
 
 # Only GATEWAYS and BARRELS differ from the backend file; always regenerated so the two never drift apart.
 config:
-	sed -e 's|^GATEWAYS=.*|GATEWAYS=$(GATEWAYS)|' -e 's|^BARRELS=.*|BARRELS=$(BARRELS)|' $(BACKEND)/resources/googol.properties > googol.properties
+	sed -e 's|^GATEWAYS=.*|GATEWAYS=$(GATEWAYS)|' -e 's|^BARRELS=.*|BARRELS=$(BARRELS)|' $(BACKEND)/resources/googol.properties.example > googol.properties
 
 build: config
 	$(DOCKER_COMPOSE) build

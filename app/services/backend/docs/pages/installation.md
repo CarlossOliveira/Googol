@@ -96,7 +96,7 @@ make logs     # segue os logs
 make down     # pára (os índices ficam nos volumes); make clean apaga também os volumes
 ```
 
-O `googol.properties` do Docker é gerado a partir do original (só `GATEWAYS` e `BARRELS` mudam, para os nomes dos serviços) e não vai para o git. Para juntar uma instância, acrescenta o serviço ao compose e o seu `host:port` ao `Makefile`.
+O `googol.properties` do Docker é gerado a partir do `googol.properties.example` (só `GATEWAYS` e `BARRELS` mudam, para os nomes dos serviços) e não vai para o git. Para juntar uma instância, acrescenta o serviço ao compose e o seu `host:port` ao `Makefile`.
 
 <!-- navegação entre páginas -->
 [← Anterior: README](https://github.com/CarlossOliveira/Googol/blob/main/README.md) · [Seguinte: Visão geral →](overview.md)

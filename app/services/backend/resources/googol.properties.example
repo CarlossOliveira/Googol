@@ -1,3 +1,6 @@
+# Template of googol.properties (git-ignored). Copy it next to this file and edit GATEWAYS and BARRELS:
+#   cp googol.properties.example googol.properties   (scripts/setup.sh does it when the file is missing)
+#
 # Googol configuration, read by src/gateway.py, src/downloader.py, src/barrel.py and src/client.py.
 # Every Gateway, Downloader and Barrel is known by its network location, host:port, and is started with it, e.g.
 #   python src/barrel.py localhost:9101      python src/gateway.py localhost:9090
@@ -23,8 +26,8 @@
 # from BARRELS); it comes back by itself when it answers again, and catches up with the pages it missed by fetching
 # them from the other Barrels (SYNC_INTERVAL).
 
-GATEWAYS=172.20.10.4:10000
-BARRELS=172.20.10.4:8001,172.20.10.2:8000
+GATEWAYS=localhost:10000
+BARRELS=localhost:8001,localhost:8002
 
 
 # ======================================================================================================================

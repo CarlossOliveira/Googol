@@ -1,6 +1,8 @@
 # Configuração (`app/services/backend/resources/googol.properties`)
 
-Um só ficheiro, já com valores que funcionam numa máquina: não é preciso configurar nada para arrancar. Formato `chave=valor`, comentários com `#` ou `!`. É relido enquanto o sistema corre: acrescentar, tirar ou mudar uma instância de sítio passa a contar sem reiniciar nada. As definições do fim são lidas quando cada processo arranca.
+O ficheiro é local e não vai para o git. O modelo é `googol.properties.example`, na mesma pasta; o `setup.sh` copia-o se o ficheiro faltar.
+
+Um só ficheiro. O modelo traz valores que funcionam numa só máquina (`localhost`); noutras máquinas, muda `GATEWAYS` e `BARRELS`. Formato `chave=valor`, comentários com `#` ou `!`. É relido enquanto o sistema corre: acrescentar, tirar ou mudar uma instância de sítio passa a contar sem reiniciar nada. As definições do fim são lidas quando cada processo arranca.
 
 **Cada instância é identificada pela sua localização na rede, `host:port`**, e arranca com ela (ver [Instalação e execução](installation.md)). A configuração diz que Gateways e Barrels existem, e cada instância usa sempre todas as do tipo com que fala:
 

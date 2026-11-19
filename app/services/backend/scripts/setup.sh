@@ -53,6 +53,12 @@ else
     fi
 fi
 
+# the configuration (git-ignored): start from the example when there is none yet
+if [ ! -f resources/googol.properties ]; then
+    cp resources/googol.properties.example resources/googol.properties
+    echo "setup: created resources/googol.properties from the example (edit GATEWAYS and BARRELS)"
+fi
+
 # 2. the requirements (python -m pip: the pip script of a venv can keep an old path)
 echo "setup: installing the requirements"
 if ! "$venv_python" -m pip install --quiet --disable-pip-version-check -r requirements.txt -r "$root/app/tooling/scripts/requirements.txt"; then
