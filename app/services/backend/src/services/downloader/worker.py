@@ -20,12 +20,14 @@ import functools
 import logging
 import threading
 import time
+from collections.abc import Callable
 
 from google.protobuf import empty_pb2
 
 from services.common.rpc.stubs import RECONNECT_BACKOFF, Stubs
 from services.common.threads.loop import Loop
 from services.common.url.is_safe_url import MAX_URL_LENGTH
+from services.downloader.components.outbox import Outbox
 from services.downloader.components.robots_check import ROBOTS_LOCAL_TTL, RobotsCheck
 from services.downloader.components.web import (
     MAX_SNIPPET,
@@ -48,24 +50,24 @@ class Worker(Loop):
 
     def __init__(
         self,
-        name,
-        gateways,
-        outbox,
-        fetch_timeout,
-        rpc_timeout,
-        next_url_wait,
-        gateway_retry=1,
-        max_words=MAX_WORDS,
-        retry_pauses=RETRY_PAUSES,
-        retry_codes=RETRY_CODES,
-        user_agent=USER_AGENT,
-        max_title=MAX_TITLE,
-        max_snippet=MAX_SNIPPET,
-        max_url_length=MAX_URL_LENGTH,
-        robots_local_ttl=ROBOTS_LOCAL_TTL,
-        robots=None,
-        reconnect_backoff=RECONNECT_BACKOFF,
-    ):
+        name: str,
+        gateways: Callable[[], list[str]],
+        outbox: Outbox,
+        fetch_timeout: float,
+        rpc_timeout: float,
+        next_url_wait: float,
+        gateway_retry: float = 1,
+        max_words: int = MAX_WORDS,
+        retry_pauses: tuple[float, ...] = RETRY_PAUSES,
+        retry_codes: tuple[int, ...] = RETRY_CODES,
+        user_agent: str = USER_AGENT,
+        max_title: int = MAX_TITLE,
+        max_snippet: int = MAX_SNIPPET,
+        max_url_length: int = MAX_URL_LENGTH,
+        robots_local_ttl: float = ROBOTS_LOCAL_TTL,
+        robots: RobotsCheck | None = None,
+        reconnect_backoff: float = RECONNECT_BACKOFF,
+    ) -> None:
         """Create the thread; start() runs it.
 
         Args:
@@ -103,11 +105,11 @@ class Worker(Loop):
         self.turn = 0
         self.stopping = threading.Event()
 
-    def stop(self):
+    def stop(self) -> None:
         """Ask the worker to end: it finishes the round in progress and returns."""
         self.stopping.set()
 
-    def step(self):
+    def step(self) -> bool:
         """One round: crawl one URL, or sleep until there is room in the Outbox's buffer if it is full.
 
         Returns:
@@ -125,7 +127,7 @@ class Worker(Loop):
             time.sleep(self.gateway_retry)
         return True
 
-    def _report_indexed(self, address, url):
+    def _report_indexed(self, address: str, url: str) -> None:
         """Tell the Gateway a URL came from that its page is searchable now (wakes its live stats).
 
         The Outbox calls it from a publisher thread, once every barrel committed the page.
@@ -135,7 +137,7 @@ class Worker(Loop):
         except Exception as e:  # only a statistic is lost
             log.warning("could not report indexed", extra={"url": url, "error": repr(e)})
 
-    def _crawl_one(self):
+    def _crawl_one(self) -> None:
         """Take one URL from the next Gateway, crawl it, send its links back and submit the page to the Outbox.
 
         A Gateway that does not answer costs ``gateway_retry`` seconds and the next one is asked next time; a dead

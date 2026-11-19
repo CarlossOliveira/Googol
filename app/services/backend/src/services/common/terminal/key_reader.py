@@ -27,7 +27,7 @@ ESCAPE_WAIT = 0.05
 class KeyReader:
     """Read single key presses, without waiting for Enter. Not thread-safe: one thread reads."""
 
-    def __init__(self, fd=0, escape_wait=ESCAPE_WAIT):
+    def __init__(self, fd: int = 0, escape_wait: float = ESCAPE_WAIT) -> None:
         """Remember where keys are read from.
 
         Args:
@@ -36,7 +36,7 @@ class KeyReader:
         self.fd = fd
         self.escape_wait = escape_wait
 
-    def is_interactive(self):
+    def is_interactive(self) -> bool:
         """Tell if keys can be read one by one: the input and the output are both a terminal.
 
         Returns:
@@ -44,7 +44,7 @@ class KeyReader:
         """
         return os.isatty(self.fd) and sys.stdout.isatty()
 
-    def read(self):
+    def read(self) -> str:
         """Wait for one key press and name it.
 
         Ctrl+C still raises KeyboardInterrupt.
@@ -60,7 +60,7 @@ class KeyReader:
             return self._read_windows()
         return self._read_unix()
 
-    def _read_unix(self):
+    def _read_unix(self) -> str:
         """Read one key with the terminal in cbreak mode (no line wait, no echo, Ctrl+C still works).
 
         The terminal settings are put back before returning.
@@ -80,7 +80,7 @@ class KeyReader:
         finally:
             termios.tcsetattr(self.fd, termios.TCSADRAIN, saved)
 
-    def _read_escape(self):
+    def _read_escape(self) -> str:
         """Read what follows an ESC: the rest of an arrow sequence, or nothing if the user pressed Esc."""
         import select
 
@@ -90,7 +90,7 @@ class KeyReader:
         sequence = os.read(self.fd, 2).decode("ascii", "replace")
         return UNIX_ARROWS.get(sequence, "other")
 
-    def _read_windows(self):
+    def _read_windows(self) -> str:
         """Read one key from the Windows console.
 
         Raises:
@@ -98,14 +98,14 @@ class KeyReader:
         """
         import msvcrt
 
-        char = msvcrt.getwch()
+        char = msvcrt.getwch()  # type: ignore[attr-defined]  # Windows only
         if char in ("\x00", "\xe0"):
-            return WINDOWS_ARROWS.get(msvcrt.getwch(), "other")
+            return WINDOWS_ARROWS.get(msvcrt.getwch(), "other")  # type: ignore[attr-defined]  # Windows only
         if char == "\x03":
             raise KeyboardInterrupt
         return self._name(char)
 
-    def _name(self, char):
+    def _name(self, char: str) -> str:
         """Give a name to the keys that are not plain characters."""
         if char in ("\r", "\n"):
             return "enter"

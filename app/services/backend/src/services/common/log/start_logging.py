@@ -5,6 +5,7 @@ only does ``logging.getLogger(__name__)`` and never knows where the logs go.
 """
 
 import logging
+from pathlib import Path
 from logging.handlers import RotatingFileHandler
 
 from services.common.log.json_formatter import JsonFormatter
@@ -15,7 +16,7 @@ MAX_BYTES = 10_000_000
 BACKUPS = 3
 
 
-def start_logging(folder, kind, address, max_bytes=MAX_BYTES, backups=BACKUPS):
+def start_logging(folder: Path, kind: str, address: str, max_bytes: int = MAX_BYTES, backups: int = BACKUPS) -> Path:
     """Make every logger of this process write JSON, to ``<folder>/<kind>-<host>-<port>.jsonl`` and to stderr.
 
     One file per instance, because several processes appending to the same file would mix and break the rotation.

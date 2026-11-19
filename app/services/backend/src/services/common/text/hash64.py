@@ -7,7 +7,7 @@ must get the same number for the same URL: Python's built-in ``hash()`` cannot b
 import hashlib
 
 
-def hash64(text):
+def hash64(text: str) -> int:
     """Return a 64-bit number for a text.
 
     Returns:

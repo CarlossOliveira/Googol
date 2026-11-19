@@ -12,14 +12,14 @@ class Pulse:
     """The last heartbeat seen from one sender."""
 
     last: float = field(default_factory=time.monotonic)
-    report: dict = None
+    report: dict[str, object] | None = None
 
-    def beat(self, report=None):
+    def beat(self, report: dict[str, object] | None = None) -> None:
         """Record a heartbeat now."""
         self.last = time.monotonic()
         self.report = report
 
-    def alive(self, silence_limit):
+    def alive(self, silence_limit: float) -> bool:
         """Tell whether the last heartbeat is recent enough.
 
         Args:
@@ -30,6 +30,6 @@ class Pulse:
         """
         return time.monotonic() - self.last <= silence_limit
 
-    def stop(self):
+    def stop(self) -> None:
         """Count the sender as dead until its next beat()."""
         self.last = float("-inf")

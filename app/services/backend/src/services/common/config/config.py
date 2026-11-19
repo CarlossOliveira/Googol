@@ -6,6 +6,7 @@ Config, so an instance added to (or moved in) the file is used at the next call,
 
 import os
 import threading
+from pathlib import Path
 
 
 class Config:
@@ -15,14 +16,14 @@ class Config:
     last and reads it again when they differ. Thread-safe.
     """
 
-    def __init__(self, path):
+    def __init__(self, path: str | Path) -> None:
         """Prepare to read path; nothing is read until the first get()."""
         self.path = path
         self.lock = threading.Lock()
-        self.mtime = None
-        self.values = {}
+        self.mtime: int | None = None
+        self.values: dict[str, str] = {}
 
-    def has(self, key):
+    def has(self, key: str) -> bool:
         """Tell whether the file has a key right now.
 
         Returns:
@@ -34,7 +35,7 @@ class Config:
         except KeyError:
             return False
 
-    def get(self, key):
+    def get(self, key: str) -> str:
         """Return the current value of a key, reading the file again first if it changed.
 
         If the file is missing for a moment (an editor replacing it while saving), the last version read is used.
@@ -55,7 +56,7 @@ class Config:
                 # being replaced right now (an editor saving it): keep the last version until the next call
             return self.values[key]
 
-    def get_list(self, key):
+    def get_list(self, key: str) -> list[str]:
         """Return a comma-separated value as a list, e.g. host:port addresses.
 
         Raises:
@@ -67,7 +68,7 @@ class Config:
                 items.append(item.strip())
         return items
 
-    def _read(self):
+    def _read(self) -> dict[str, str]:
         """Read the whole file. Call with lock held.
 
         Raises:

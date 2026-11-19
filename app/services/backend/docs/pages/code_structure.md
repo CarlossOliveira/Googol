@@ -10,6 +10,7 @@ app/services/backend/   (dentro de app/services/; ver o README para o resto do r
 ├── docs/                                  # as páginas (pages/); as ferramentas que as geram estão em resources/scripts/
 ├── docs/entrega/                          # enunciado, checklist e relatório (PDF)
 ├── requirements.txt
+├── requirements.dev.txt
 ├── tests/                                 # *.test.py (unittest) e run_all.sh
 ├── data/                                  # índices dos Barrels e logs em data/logs (criada em execução, fora do git)
 └── src/
@@ -21,20 +22,24 @@ app/services/backend/   (dentro de app/services/; ver o README para o resto do r
     │   ├── common/                        # camada 1: componentes genéricos
     │   │   ├── config/                    #   Config (lê o .properties e relê-o quando muda), Resources (as Gateways e Barrels listados)
     │   │   ├── flow/                      #   Backoff
-    │   │   ├── rpc/                       #   Stubs (um stub gRPC por endereço) e channel_options (a pausa fixa de reconexão, `RECONNECT_BACKOFF`)
+    │   │   ├── rpc/                       #   Stubs (um stub gRPC por endereço), channel_options (a pausa fixa de reconexão, `RECONNECT_BACKOFF`), CallContext (o contexto de uma chamada, para os servicers)
+    │   │   ├── log/                       #   JsonFormatter, start_logging
+    │   │   ├── url/                       #   is_safe_url, site_of
     │   │   ├── terminal/                  #   KeyReader (lê uma tecla, setas incluídas), LineInput (lê uma linha; ↑/↓ voltam às linhas anteriores)
-    │   │   ├── text/                      #   words (como se separa um texto em palavras), hash64 (hash de 64 bits igual em todas as máquinas)
+    │   │   ├── text/                      #   clean_text, words (como se separa um texto em palavras), hash64 (hash de 64 bits igual em todas as máquinas)
     │   │   ├── threads/                   #   Loop, Periodic, ThreadPerTask
     │   │   └── heartbeat/                 #   Pulse, Registry
     │   ├── gateway/
     │   │   ├── gateway.py                 # camada 3: Gateway (gRPC)
-    │   │   └── components/                # camada 2: BarrelInfo (carga e tempos de cada Barrel), Seen (últimos URLs aceites, FIFO com teto), Robots (regras do `robots.txt` publicadas pelos Downloaders)
+    │   │   └── components/                # camada 2: BarrelInfo (carga e tempos de cada Barrel), Consistency (os Barrels estão iguais?), Seen (últimos URLs aceites, FIFO com teto), Robots (regras do `robots.txt` publicadas pelos Downloaders)
     │   ├── downloader/
     │   │   ├── worker.py                  # camada 3: Worker (uma thread)
+    │   │   ├── types/                     # ParsedPage (a página já analisada)
     │   │   └── components/                # camada 2: Outbox (buffer de páginas, threads Publisher que o esvaziam, reliable multicast, expulsão e readmissão de Barrels), RobotsCheck (a cache de regras partilhada pelos workers; pergunta à Gateway e publica o `robots.txt`), web (fetch/parse)
     │   ├── barrel/
     │   │   ├── barrel.py                  # camada 3: Barrel (gRPC)
-    │   │   └── components/                # camada 2: Index (ZODB), PeerSync (sincronização entre Barrels), clean_page
+    │   │   ├── types/                     # PageData, SearchHit
+    │   │   └── components/                # camada 2: Index (ZODB), PeerSync (sincronização entre Barrels), SearchStats (estatísticas de pesquisa), clean_page
     │   └── client/
     │       ├── client.py                  # camada 3: Client (o menu)
     │       └── components/                # camada 2: GatewayClient (failover e retry entre Gateways)
@@ -70,6 +75,8 @@ flowchart TB
     subgraph L2["CAMADA 2 · peças de negócio (components/)"]
         BarrelInfo["BarrelInfo"]
         Seen["Seen"]
+        Consistency["Consistency"]
+        SearchStats["SearchStats"]
         Outbox["Outbox"]
         Web["web.py<br/>fetch · parse"]
         Robots["Robots"]
@@ -91,6 +98,7 @@ flowchart TB
         ThreadPerTask["ThreadPerTask"]
         Loop["Loop"]
         Backoff["Backoff"]
+        CallContext["CallContext"]
         Hash64["hash64"]
     end
 
@@ -118,6 +126,9 @@ flowchart TB
     Gateway --> Registry
     Gateway --> BarrelInfo
     Gateway --> Seen
+    Gateway --> Consistency
+    Gateway --> Loop
+    Gateway --> CallContext
     Gateway --> Stubs
     Gateway --> GrpcStubs
 
@@ -135,6 +146,8 @@ flowchart TB
 
     Barrel --> Index
     Barrel --> PeerSync
+    Barrel --> SearchStats
+    Barrel --> CallContext
     Barrel --> CleanPage
     Barrel --> Periodic
     Barrel --> Loop
@@ -162,8 +175,8 @@ flowchart TB
     classDef l1 fill:#d4edda,stroke:#2e7d32,color:#222
     classDef ext fill:#e8e8e8,stroke:#777,color:#222
     class Gateway,Worker,Barrel,Client l3
-    class BarrelInfo,Seen,Outbox,Web,Robots,RobotsCheck,Index,PeerSync,CleanPage,GatewayClient l2
-    class Config,Resources,Stubs,Words,Registry,Pulse,Periodic,ThreadPerTask,Loop,Backoff,Hash64 l1
+    class BarrelInfo,Seen,Consistency,SearchStats,Outbox,Web,Robots,RobotsCheck,Index,PeerSync,CleanPage,GatewayClient l2
+    class Config,Resources,Stubs,Words,Registry,Pulse,Periodic,ThreadPerTask,Loop,Backoff,Hash64,CallContext l1
     class GrpcStubs,BS4,ZODB ext
 ```
 

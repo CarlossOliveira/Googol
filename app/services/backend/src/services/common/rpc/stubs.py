@@ -4,6 +4,7 @@ Layer 1 (common): the stub class comes from the caller, so this knows nothing ab
 """
 
 import threading
+from collections.abc import Callable
 
 import grpc
 
@@ -13,7 +14,7 @@ import grpc
 RECONNECT_BACKOFF = 1.0
 
 
-def channel_options(reconnect_backoff=RECONNECT_BACKOFF):
+def channel_options(reconnect_backoff: float = RECONNECT_BACKOFF) -> list[tuple[str, int]]:
     """Return the channel options that make gRPC retry a server that is down at a fixed pace.
 
     Args:
@@ -27,10 +28,12 @@ def channel_options(reconnect_backoff=RECONNECT_BACKOFF):
     ]
 
 
-class Stubs:
+class Stubs[Stub]:
     """A cache of stubs, one per address. Thread-safe; gRPC channels are thread-safe too, so threads share them."""
 
-    def __init__(self, stub_class, reconnect_backoff=RECONNECT_BACKOFF):
+    def __init__(
+        self, stub_class: Callable[[grpc.Channel], Stub], reconnect_backoff: float = RECONNECT_BACKOFF
+    ) -> None:
         """Start empty.
 
         Args:
@@ -39,9 +42,9 @@ class Stubs:
         self.stub_class = stub_class
         self.reconnect_backoff = reconnect_backoff
         self.lock = threading.Lock()
-        self.stubs = {}
+        self.stubs: dict[str, Stub] = {}
 
-    def get(self, address):
+    def get(self, address: str) -> Stub:
         """Return the stub of an address, opening its (insecure) channel the first time."""
         with self.lock:
             if address not in self.stubs:

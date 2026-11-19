@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the documentation site (MkDocs) from the docstrings into app/services/backend/docs/_build/site. Run from anywhere:
 #   sh app/services/backend/resources/scripts/build_docs.sh      (CI runs it from app/services/backend/)
-# Needs requirements.txt and docs/requirements.txt installed; PYTHON picks the interpreter (default: .venv's).
+# Needs requirements.txt, requirements.dev.txt and docs/requirements.txt installed; PYTHON picks the interpreter (default: .venv's).
 set -e
 tools=$(cd "$(dirname "$0")" && pwd)
 cd "$tools/../.."

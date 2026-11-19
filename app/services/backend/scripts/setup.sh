@@ -3,7 +3,7 @@
 # Usage, from anywhere:  sh app/services/backend/scripts/setup.sh        (PYTHON=... picks the interpreter used to create the venv)
 # Safe to run again: it only fills in what is missing.
 #   1. creates app/services/backend/.venv (Python 3.14 is what the project is written for)
-#   2. installs app/services/backend/requirements.txt and app/tooling/scripts/requirements.txt (PyYAML, read by the git hooks) in it
+#   2. installs app/services/backend/requirements.txt, requirements.dev.txt (it has grpcio-tools) and app/tooling/scripts/requirements.txt (PyYAML, read by the git hooks) in it
 #   3. generates the gRPC code from app/services/backend/src/stubs/proto/googol.proto
 #   4. points git at .githooks (skipped when this is not a git clone, e.g. the delivered ZIP)
 backend=$(cd "$(dirname "$0")/.." && pwd)
@@ -61,7 +61,7 @@ fi
 
 # 2. the requirements (python -m pip: the pip script of a venv can keep an old path)
 echo "setup: installing the requirements"
-if ! "$venv_python" -m pip install --quiet --disable-pip-version-check -r requirements.txt -r "$root/app/tooling/scripts/requirements.txt"; then
+if ! "$venv_python" -m pip install --quiet --disable-pip-version-check -r requirements.txt -r requirements.dev.txt -r "$root/app/tooling/scripts/requirements.txt"; then
     echo "setup: pip install failed" >&2
     exit 1
 fi

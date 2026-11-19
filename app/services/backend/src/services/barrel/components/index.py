@@ -28,24 +28,31 @@ ZODB gives it a consistent snapshot of the last commit, so a search never waits 
 
 import heapq
 import threading
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
 
 import transaction
 import ZODB
 import ZODB.FileStorage
 from BTrees.OOBTree import OOBTree, OOTreeSet, intersection
 
+from services.barrel.types.page_data import PageData
+from services.barrel.types.search_hit import SearchHit
 from services.common.text.hash64 import hash64
 
 #: Number of groups the committed urls are split into (and so of fingerprints a barrel offers its peers).
+#: A stored page: title, snippet, words in order, links.
+Doc = tuple[str, str, tuple[str, ...], tuple[str, ...]]
+
 GROUPS = 256
 
 
 class Index:
-    """The index of one barrel. Thread-safe: writes one at a time on one connection, reads on connections of their own.
-    """
+    """The index of one barrel. Thread-safe: writes one at a time on one connection, reads on connections of their own."""
 
-    def __init__(self, path, on_change=None):
+    def __init__(self, path: str | Path, on_change: Callable[[], None] | None = None) -> None:
         """Open (or create) the barrel's file and pack it.
 
         Args:
@@ -86,7 +93,7 @@ class Index:
         self.tm.commit()
 
     @contextmanager
-    def _reader(self):
+    def _reader(self) -> Iterator[Any]:
         """Open a read-only connection for one read, and close it after.
 
         Its view is the database as of the last commit when it was opened, so the read never sees half a write and
@@ -100,16 +107,16 @@ class Index:
             manager.abort()
             connection.close()
 
-    def add_pending(self, url, title, snippet, words, links):
+    def add_pending(self, url: str, title: str, snippet: str, words: list[str], links: list[str]) -> bool:
         """Store a page as pending (step 1), in one transaction.
 
         Returns:
             bool: False if it was already pending or committed (nothing changes), True if stored now.
         """
-        page = {"url": url, "title": title, "snippet": snippet, "words": words, "links": links}
+        page: PageData = {"url": url, "title": title, "snippet": snippet, "words": words, "links": links}
         return self.add_pending_many([page]) > 0
 
-    def add_pending_many(self, pages):
+    def add_pending_many(self, pages: list[PageData]) -> int:
         """Store several pages as pending (step 1), all in one transaction.
 
         Returns:
@@ -131,7 +138,7 @@ class Index:
                 raise
             return stored
 
-    def commit(self, url):
+    def commit(self, url: str) -> bool:
         """Make a pending page searchable (step 2), in one transaction.
 
         The page goes to docs, its URL into the set of each of its words in index, and into inlinks of each URL it
@@ -142,7 +149,7 @@ class Index:
         """
         return self.commit_many([url])
 
-    def commit_many(self, urls):
+    def commit_many(self, urls: list[str]) -> bool:
         """Make several pending pages searchable (step 2), all in one transaction.
 
         All or nothing: if this barrel never got one of the pages, nothing is committed.
@@ -171,7 +178,7 @@ class Index:
             self._changed()
             return True
 
-    def add(self, url, title, snippet, words, links):
+    def add(self, url: str, title: str, snippet: str, words: list[str], links: list[str]) -> bool:
         """Make a page searchable at once, in one transaction: one another barrel already committed (PeerSync).
 
         It skips the pending step: a page pending here (acked, but its commit never came) is promoted.
@@ -194,12 +201,12 @@ class Index:
             self._changed()
             return True
 
-    def _changed(self):
+    def _changed(self) -> None:
         """Tell on_change (if any) that pages became searchable."""
         if self.on_change is not None:
             self.on_change()
 
-    def _store(self, url, doc):
+    def _store(self, url: str, doc: Doc) -> None:
         """Make a page searchable: docs, index, inlinks and its group. Call with lock held, inside a transaction."""
         _, _, words, links = doc
         self.docs[url] = doc
@@ -209,20 +216,19 @@ class Index:
             self._add_to(self.inlinks, target, url)
         self._register(url)
 
-    def _register(self, url):
-        """Put a committed URL in its group and in the group's fingerprint. Call with lock held, inside a transaction.
-        """
+    def _register(self, url: str) -> None:
+        """Put a committed URL in its group and in the group's fingerprint. Call with lock held, inside a transaction."""
         group = hash64(url) % GROUPS
         self._add_to(self.groups, group, url)
         self.group_prints[group] = self.group_prints.get(group, 0) ^ hash64(url)  # replaced: an int is not tracked
 
-    def _add_to(self, tree, key, url):
+    def _add_to(self, tree: OOBTree, key: str | int, url: str) -> None:
         """Add a URL to the set of a key, creating the set the first time. Call with lock held, inside a transaction."""
         if key not in tree:
             tree[key] = OOTreeSet()
         tree[key].add(url)
 
-    def search(self, terms, offset=0, limit=0):
+    def search(self, terms: list[str], offset: int = 0, limit: int = 0) -> list[SearchHit]:
         """Find the pages of a search, most inbound links first.
 
         The inverted index gives the pages with every term, in any order and anywhere in the page. Only the pages
@@ -258,19 +264,19 @@ class Index:
             else:
                 ranked.sort()
                 wanted = ranked[offset:]
-            results = []
+            results: list[SearchHit] = []
             for _, url in wanted:
                 title, snippet, _, _ = docs[url]
                 results.append({"url": url, "title": title, "snippet": snippet})
             return results
 
-    def _inlink_count(self, inlinks, url):
+    def _inlink_count(self, inlinks: OOBTree, url: str) -> int:
         """Count the pages linking to a URL."""
         if url in inlinks:
             return len(inlinks[url])
         return 0
 
-    def inlinks_of(self, url):
+    def inlinks_of(self, url: str) -> list[str]:
         """Return the pages linking to a URL.
 
         Returns:
@@ -282,7 +288,7 @@ class Index:
                 return list(inlinks[url])
             return []
 
-    def fingerprints(self):
+    def fingerprints(self) -> list[int]:
         """Return the fingerprint of each group of committed URLs.
 
         Returns:
@@ -296,7 +302,7 @@ class Index:
                 prints.append(group_prints.get(group, 0))
             return prints
 
-    def urls_in(self, group):
+    def urls_in(self, group: int) -> list[str]:
         """Return the committed URLs of one group."""
         with self._reader() as root:
             groups = root["groups"]
@@ -304,7 +310,7 @@ class Index:
                 return list(groups[group])
             return []
 
-    def missing(self, urls):
+    def missing(self, urls: list[str]) -> list[str]:
         """Return the URLs that are not committed here.
 
         A page that is only pending counts as missing: it is not searchable.
@@ -317,7 +323,7 @@ class Index:
                     absent.append(url)
             return absent
 
-    def pages(self, urls):
+    def pages(self, urls: list[str]) -> list[PageData]:
         """Return the committed pages among some URLs, whole.
 
         Returns:
@@ -325,7 +331,7 @@ class Index:
         """
         with self._reader() as root:
             docs = root["docs"]
-            found = []
+            found: list[PageData] = []
             for url in urls:
                 if url in docs:
                     title, snippet, words, links = docs[url]
@@ -334,7 +340,7 @@ class Index:
                     )
             return found
 
-    def load_search_stats(self):
+    def load_search_stats(self) -> tuple[dict[str, int], float, int]:
         """Read the search statistics saved by save_search_stats.
 
         Returns:
@@ -346,7 +352,7 @@ class Index:
             totals = root["search_totals"]
             return counts, totals.get("seconds", 0.0), totals.get("searches", 0)
 
-    def save_search_stats(self, counts, seconds, searches):
+    def save_search_stats(self, counts: dict[str, int], seconds: float, searches: int) -> None:
         """Save the search statistics, in one transaction (what was saved before is replaced).
 
         Only the queries whose count changed are written.
@@ -366,7 +372,7 @@ class Index:
                 self.tm.abort()
                 raise
 
-    def close(self):
+    def close(self) -> None:
         """Close the database, after the write in progress (it holds the lock) has finished.
 
         Nothing may use the index afterwards.
@@ -374,7 +380,7 @@ class Index:
         with self.lock:
             self.db.close()
 
-    def size(self):
+    def size(self) -> int:
         """Return how many pages are searchable.
 
         Returns:

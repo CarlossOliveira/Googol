@@ -6,7 +6,7 @@ Layer 1 (common). Using one function on both sides is what makes a query match t
 import re
 
 
-def words(text):
+def words(text: str) -> list[str]:
     """Split a text into lower-case words, in order.
 
     A word is a run of letters, digits or ``_`` (accented letters included), so "Carlos-Oliveira" gives

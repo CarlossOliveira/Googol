@@ -3,26 +3,28 @@
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
 from concurrent import futures
 from pathlib import Path
 
 import grpc
-
 import helpers
+
 from services.barrel.barrel import Barrel
 from services.common.config.config import Config
 from services.downloader.components.outbox import Outbox
+from services.downloader.types.parsed_page import ParsedPage
 from stubs.proto import googol_pb2_grpc
 
 
-def page(number):
+def page(number: int) -> ParsedPage:
     """Build a crawled page.
 
     Args:
         number (int): Makes the URL unique.
 
     Returns:
-        dict: {url, title, snippet, words, links}, as web.parse returns it.
+        ParsedPage: The page, as web.parse returns it.
     """
     return {
         "url": "http://site.test/%d" % number,
@@ -36,13 +38,13 @@ def page(number):
 class RecoveryTest(unittest.TestCase):
     """Two real Barrels A and B, and a Outbox whose pool is both."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         """Reserve a port for each Barrel, write the config that lists both, and start them."""
         self.directory = tempfile.TemporaryDirectory()
         self.servers = {}
-        self.barrels = {}
+        self.barrels: dict[str, Barrel] = {}
         self.addresses = {}
-        self.dead = set()
+        self.dead: set[str] = set()
         for name in ("a", "b"):
             server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
             self.addresses[name] = "localhost:%d" % server.add_insecure_port("localhost:0")
@@ -53,14 +55,14 @@ class RecoveryTest(unittest.TestCase):
         for name in ("a", "b"):
             self.start(name, self.servers[name])
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         """Stop what is still running and close the indexes."""
         for name in ("a", "b"):
             if name not in self.dead:
                 self.kill(name)
         self.directory.cleanup()
 
-    def start(self, name, server):
+    def start(self, name: str, server: grpc.Server) -> None:
         """Start a Barrel on its reserved port, with its own index file.
 
         Args:
@@ -75,7 +77,7 @@ class RecoveryTest(unittest.TestCase):
         self.barrels[name] = barrel
         self.dead.discard(name)
 
-    def kill(self, name):
+    def kill(self, name: str) -> None:
         """Stop a Barrel's server and close its index, as a crash would end it.
 
         Args:
@@ -88,7 +90,7 @@ class RecoveryTest(unittest.TestCase):
         barrel.index.close()
         self.dead.add(name)
 
-    def restart(self, name):
+    def restart(self, name: str) -> None:
         """Start the Barrel again on the same port, with the same index file.
 
         Args:
@@ -99,7 +101,7 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(port, int(self.addresses[name].rpartition(":")[2]))
         self.start(name, server)
 
-    def wait_until(self, condition):
+    def wait_until(self, condition: Callable[[], bool]) -> bool:
         """Wait up to 10 seconds for a condition.
 
         Args:
@@ -113,7 +115,7 @@ class RecoveryTest(unittest.TestCase):
             time.sleep(0.1)
         return condition()
 
-    def test_barrel_dies_is_expelled_comes_back_and_catches_up(self):
+    def test_barrel_dies_is_expelled_comes_back_and_catches_up(self) -> None:
         """Indexing goes on without B, B returns to the pool when it answers, and ends with every page."""
         # round_gap 0: every failure counts, the test delivers back to back
         outbox = Outbox(lambda: [self.addresses["a"], self.addresses["b"]], 1, 2, 0, 0, min_barrels=helpers.one)

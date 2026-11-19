@@ -2,7 +2,7 @@ line-length = 120
 extend-exclude = ["src/stubs/proto/*_pb2*.py", "docs/_build", "docs/api"]  # generated code and generated docs
 
 [lint]
-select = ["E4", "E7", "E9", "F", "W", "D"]
+select = ["E4", "E7", "E9", "F", "W", "D", "ANN"]  # ANN: every parameter and return type is annotated (mypy.ini checks the types)
 ignore = ["E731", "E741", "D417"]  # E731, E741: short names; D417: Args only list the arguments the name does not explain
 
 [lint.pydocstyle]

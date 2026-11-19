@@ -5,6 +5,7 @@ is in Portuguese, for the users; everything else is in English like the rest of 
 """
 
 import time
+from collections.abc import Callable
 
 import grpc
 from google.protobuf import empty_pb2
@@ -45,16 +46,16 @@ class Client:
 
     def __init__(
         self,
-        gateways,
-        timeout,
-        keys=None,
-        page_size=10,
-        rounds=3,
-        pause_max=10,
-        escape_wait=ESCAPE_WAIT,
-        fetch_pages=1,
-        reconnect_backoff=RECONNECT_BACKOFF,
-    ):
+        gateways: Callable[[], list[str]],
+        timeout: float,
+        keys: KeyReader | None = None,
+        page_size: int = 10,
+        rounds: int = 3,
+        pause_max: float = 10,
+        escape_wait: float = ESCAPE_WAIT,
+        fetch_pages: int = 1,
+        reconnect_backoff: float = RECONNECT_BACKOFF,
+    ) -> None:
         """Use the Gateways gateways() gives at each call.
 
         Args:
@@ -75,7 +76,7 @@ class Client:
             self.keys = keys
         self.lines = LineInput()
 
-    def run(self):
+    def run(self) -> None:
         """Show the menu until the user leaves (0, end of input or Ctrl+C at the menu).
 
         An error from a call is shown and the menu comes back: the client never stops on a failure. Ctrl+C inside an
@@ -107,15 +108,15 @@ class Client:
             except Exception as e:  # e.g. no Gateway in the config: report it and keep the menu
                 print("Erro:", e)
 
-    def _show_error(self, error):
+    def _show_error(self, error: grpc.RpcError) -> None:
         """Show the error of a call; a Gateway that is waiting for its Barrels to catch up gets a plain explanation."""
-        if error.code() == grpc.StatusCode.UNAVAILABLE and error.details().startswith(RECOVERING_PREFIX):
+        if error.code() == grpc.StatusCode.UNAVAILABLE and (error.details() or "").startswith(RECOVERING_PREFIX):
             print("O sistema está a recuperar: os Barrels estão a sincronizar-se uns com os outros.")
             print("As pesquisas voltam a funcionar daqui a pouco. Tenta outra vez.")
         else:
             print("Erro:", error.code().name, error.details())
 
-    def _menu_choice(self):
+    def _menu_choice(self) -> str | None:
         """Ask which menu option to run."""
         if not self.keys.is_interactive():
             print(MENU)
@@ -144,13 +145,13 @@ class Client:
                         return typed_key
             print("\033[%dA" % len(OPTIONS), end="")  # back to the first option, to draw the menu over itself
 
-    def _page_choice(self, has_next, has_previous):
+    def _page_choice(self, has_next: bool, has_previous: bool) -> str | None:
         """Ask what to do after a page of results.
 
         In a terminal: right arrow = next page, left arrow = previous page, Enter or Esc = back. Otherwise a line is
         read: s = next, a = previous, anything else = back.
         """
-        options = []
+        options: list[str] = []
         if not self.keys.is_interactive():
             if has_next:
                 options.append("[s] seguinte")
@@ -178,14 +179,14 @@ class Client:
             if pressed in ("enter", "esc", ""):
                 return "back"
 
-    def _ask(self, prompt, kind):
+    def _ask(self, prompt: str, kind: str) -> str | None:
         """Read a line typed by the user."""
         try:
             return self.lines.ask(prompt, kind).strip()
         except EOFError:
             return None
 
-    def index_url(self):
+    def index_url(self) -> None:
         """Option 1: ask for a URL and queue it for indexing.
 
         Raises:
@@ -198,7 +199,7 @@ class Client:
         self.gateway.call("IndexUrl", googol_pb2.UrlRequest(url=url))
         print("Na fila para indexar.")
 
-    def search(self):
+    def search(self) -> None:
         """Option 2: ask for a search and show its results 10 at a time, with next and previous page (arrows).
 
         Each call to the Gateway brings ``fetch_pages`` pages, which are kept in memory: going to the next or the
@@ -210,7 +211,7 @@ class Client:
         query = self._ask("Pesquisa (páginas com todas as palavras, em qualquer ordem): ", "search")
         if not query:
             return
-        fetched = {}
+        fetched: dict[int, list[googol_pb2.Result]] = {}
         page = 0
         while True:
             if page not in fetched:
@@ -230,7 +231,7 @@ class Client:
             else:
                 return
 
-    def _fetch(self, query, first, fetched):
+    def _fetch(self, query: str, first: int, fetched: dict[int, list[googol_pb2.Result]]) -> None:
         """Ask the Gateway for ``fetch_pages`` pages from one on, and file each page of the answer by its number.
 
         A page is filed only if the answer has it (a full page, or the last one, which is shorter): a page the
@@ -241,13 +242,13 @@ class Client:
         number = first
         start = 0
         while start < len(results):
-            fetched[number] = results[start : start + self.page_size]
+            fetched[number] = list(results[start : start + self.page_size])
             number += 1
             start += self.page_size
         if first not in fetched:
             fetched[first] = []  # no results at all from this page on
 
-    def stats(self):
+    def stats(self) -> None:
         """Option 3: follow the statistics live, until Ctrl+C.
 
         The Gateway streams them: the current ones at once, then a new block each time they change. If the
@@ -263,7 +264,7 @@ class Client:
         except KeyboardInterrupt:
             print()
 
-    def _print_stats(self, s):
+    def _print_stats(self, s: googol_pb2.StatsResponse) -> None:
         """Show one statistics message: indexed pages, a table of the barrels, top 10 searches."""
         print("\n--- %s ---" % time.strftime("%H:%M:%S"))
         print("Páginas indexadas:", s.indexed_pages)
@@ -284,7 +285,7 @@ class Client:
             position += 1
             print("  %d. %s" % (position, query))
 
-    def inlinks(self):
+    def inlinks(self) -> None:
         """Option 4: ask for a URL and show the indexed pages that link to it.
 
         Raises:

@@ -19,8 +19,14 @@ import yaml
 #: The file this script reads, at the repository root.
 CONFIG_PATH = Path(__file__).resolve().parents[3] / "automation.config.yml"
 
-#: The schema. A dict is a block whose keys must be exactly these; a type is a value of that type.
-SHAPE = {
+#: What the validated file holds: blocks of blocks, switches (bool) and texts (str).
+type Block = dict[str, Block | bool | str]
+
+#: A schema: a dict is a block whose keys must be exactly these; a type is a value of that type.
+type Shape = dict[str, Shape | type]
+
+#: The schema.
+SHAPE: Shape = {
     "hooks": {
         "regenerateStubs": {
             "enabled": bool,
@@ -36,6 +42,7 @@ SHAPE = {
             "enabled": bool,
             "jobs": {
                 "lint": {"enabled": bool},
+                "types": {"enabled": bool},
                 "tests": {"enabled": bool},
             },
         },
@@ -60,9 +67,9 @@ class StrictLoader(yaml.SafeLoader):
     """YAML loader where only true and false are booleans (plain PyYAML also reads yes, no, on and off)."""
 
 
-def _restrict_booleans():
+def _restrict_booleans() -> None:
     """Replace the loader's boolean rule by one that only accepts true and false."""
-    kept_rules = {}
+    kept_rules: dict[str, list[tuple[str, re.Pattern[str]]]] = {}
     for first_char, rules in yaml.SafeLoader.yaml_implicit_resolvers.items():
         kept_rules[first_char] = []
         for tag, pattern in rules:
@@ -75,14 +82,14 @@ def _restrict_booleans():
 _restrict_booleans()
 
 
-def _join(where, key):
+def _join(where: str, key: object) -> str:
     """Return the dotted path of a key inside the block at `where`."""
     if where == "":
         return str(key)
     return where + "." + str(key)
 
 
-def validate(value, shape, where=""):
+def validate(value: object, shape: Shape | type, where: str = "") -> None:
     """Check that `value` matches `shape`, raising ConfigError at the first difference.
 
     Args:
@@ -108,7 +115,7 @@ def validate(value, shape, where=""):
         raise ConfigError(f"{where}: expected {shape.__name__}, got {value!r}")
 
 
-def load(path=CONFIG_PATH):
+def load(path: Path = CONFIG_PATH) -> Block:
     """Read and validate the configuration file.
 
     Args:
@@ -122,14 +129,16 @@ def load(path=CONFIG_PATH):
     """
     try:
         text = Path(path).read_text(encoding="utf-8")
-        config = yaml.load(text, Loader=StrictLoader)
+        loaded: object = yaml.load(text, Loader=StrictLoader)
     except (OSError, yaml.YAMLError) as error:
         raise ConfigError(str(error)) from error
-    validate(config, SHAPE)
-    return config
+    validate(loaded, SHAPE)
+    if not isinstance(loaded, dict):  # validate has checked it; this tells the type checker
+        raise ConfigError("root: expected a block")
+    return loaded
 
 
-def get_value(config, dotted_path):
+def get_value(config: Block, dotted_path: str) -> str:
     """Return one value as text, the way a shell script wants it.
 
     Args:
@@ -142,7 +151,7 @@ def get_value(config, dotted_path):
     Raises:
         ConfigError: The path does not exist or points to a whole block.
     """
-    value = config
+    value: Block | bool | str = config
     for key in dotted_path.split("."):
         if not isinstance(value, dict) or key not in value:
             raise ConfigError(f"{dotted_path}: no such key")
@@ -154,7 +163,14 @@ def get_value(config, dotted_path):
     return value
 
 
-def github_outputs(config, workflow):
+def _block(value: Block | bool | str, where: str) -> Block:
+    """Return `value` as a block, or raise ConfigError if it is a switch or a text."""
+    if not isinstance(value, dict):
+        raise ConfigError(f"{where}: expected a block")
+    return value
+
+
+def github_outputs(config: Block, workflow: str) -> list[str]:
     """Return the lines a workflow's ``config`` job appends to $GITHUB_OUTPUT.
 
     Args:
@@ -167,19 +183,20 @@ def github_outputs(config, workflow):
     Raises:
         ConfigError: There is no such workflow in the file.
     """
-    if workflow not in config["workflows"]:
+    workflows = _block(config["workflows"], "workflows")
+    if workflow not in workflows:
         raise ConfigError(f"workflows.{workflow}: no such workflow")
-    block = config["workflows"][workflow]
-    jobs = {}
-    for job_id, job in block["jobs"].items():
-        jobs[job_id] = job["enabled"]
+    block = _block(workflows[workflow], "workflows." + workflow)
+    jobs: dict[str, bool | str | Block] = {}
+    for job_id, job in _block(block["jobs"], "jobs").items():
+        jobs[job_id] = _block(job, job_id)["enabled"]
     return [
         "enabled=" + json.dumps(block["enabled"]),
         "jobs=" + json.dumps(jobs, separators=(",", ":")),
     ]
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
     """Run one command.
 
     Args:

@@ -19,7 +19,7 @@ from urllib.robotparser import RobotFileParser
 
 from services.common.url.site_of import site_of
 from services.downloader.components.web import USER_AGENT, fetch_robots
-from stubs.proto import googol_pb2
+from stubs.proto import googol_pb2, googol_pb2_grpc
 
 #: This module's logger (the entry point decides where the logs go).
 log = logging.getLogger(__name__)
@@ -31,7 +31,13 @@ ROBOTS_LOCAL_TTL = 300
 class RobotsCheck:
     """The Downloader's side of the robots.txt caches. Thread-safe: one per Downloader, shared by its workers."""
 
-    def __init__(self, fetch_timeout, rpc_timeout, user_agent=USER_AGENT, local_ttl=ROBOTS_LOCAL_TTL):
+    def __init__(
+        self,
+        fetch_timeout: float,
+        rpc_timeout: float,
+        user_agent: str = USER_AGENT,
+        local_ttl: float = ROBOTS_LOCAL_TTL,
+    ) -> None:
         """Start with no rules.
 
         Args:
@@ -44,10 +50,10 @@ class RobotsCheck:
         self.local_ttl = local_ttl
         self.lock = threading.Lock()
         # ponytail: one entry per site, never evicted (rules are small); a size-limited cache for millions of sites
-        self.rules = {}
-        self.site_locks = {}
+        self.rules: dict[str, tuple[RobotFileParser, float]] = {}
+        self.site_locks: dict[str, threading.Lock] = {}
 
-    def allowed(self, stub, url):
+    def allowed(self, stub: googol_pb2_grpc.GatewayStub, url: str) -> bool:
         """Tell whether the site's robots.txt lets the Downloader download a URL.
 
         A site whose robots.txt cannot be read (server error, timeout, no connection) counts as closed for this URL,
@@ -73,7 +79,7 @@ class RobotsCheck:
                     return False
         return rules.can_fetch(self.user_agent, url)
 
-    def _cached(self, site):
+    def _cached(self, site: str) -> RobotFileParser | None:
         """Return the rules kept for a site, if they have not expired."""
         with self.lock:
             cached = self.rules.get(site)
@@ -81,7 +87,7 @@ class RobotsCheck:
             return cached[0]
         return None
 
-    def _site_lock(self, site):
+    def _site_lock(self, site: str) -> threading.Lock:
         """Return the lock that serialises the loading of a site's rules, creating it the first time."""
         with self.lock:
             if site not in self.site_locks:
@@ -89,7 +95,7 @@ class RobotsCheck:
                 self.site_locks[site] = threading.Lock()
             return self.site_locks[site]
 
-    def _load(self, stub, site, url):
+    def _load(self, stub: googol_pb2_grpc.GatewayStub, site: str, url: str) -> RobotFileParser | None:
         """Get a site's rules from the Gateway, or download and publish its robots.txt, and keep them.
 
         Raises:
@@ -114,16 +120,16 @@ class RobotsCheck:
             self.rules[site] = (rules, time.monotonic() + self.local_ttl)
         return rules
 
-    def _rules_from(self, status, text):
+    def _rules_from(self, status: int, text: str) -> RobotFileParser:
         """Read what a site's robots.txt answered."""
         rules = RobotFileParser()
         if 200 <= status < 300:
             rules.parse(text.splitlines())
             rules.modified()  # can_fetch refuses everything until the rules have a time
         elif status in (401, 403):
-            rules.disallow_all = True
+            rules.disallow_all = True  # type: ignore[attr-defined]  # missing from typeshed
         elif 400 <= status < 500:
-            rules.allow_all = True
+            rules.allow_all = True  # type: ignore[attr-defined]  # missing from typeshed
         else:
-            rules.disallow_all = True
+            rules.disallow_all = True  # type: ignore[attr-defined]  # missing from typeshed
         return rules

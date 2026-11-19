@@ -24,15 +24,15 @@ class Robots:
     Thread-safe: every call of the Gateway shares one.
     """
 
-    def __init__(self, ttl=ROBOTS_TTL):
+    def __init__(self, ttl: float = ROBOTS_TTL) -> None:
         """Start with nothing; the workers fill it in as they meet new sites."""
         self.ttl = ttl
         # ponytail: one entry per site, never evicted (the body is at most 500 KiB, usually a few hundred bytes); a
         # size-limited cache if a crawl reaches millions of sites
-        self.files = {}
+        self.files: dict[str, tuple[int, str, float]] = {}
         self.lock = threading.Lock()
 
-    def get(self, url):
+    def get(self, url: str) -> tuple[int, str] | None:
         """Return the robots.txt published for the URL's site.
 
         Returns:
@@ -45,7 +45,7 @@ class Robots:
             return None
         return entry[0], entry[1]
 
-    def store(self, site, status, text):
+    def store(self, site: str, status: int, text: str) -> bool:
         """Keep what a site's robots.txt answered.
 
         A 2xx answer has the rules in ``text``; a 4xx one (404 means the site has none, 401 and 403 close it) is kept

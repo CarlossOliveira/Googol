@@ -4,6 +4,7 @@ Layer 1 (common). Periodic and the Downloader's Worker build on it.
 """
 
 import threading
+from collections.abc import Callable
 
 
 class Loop(threading.Thread):
@@ -12,12 +13,12 @@ class Loop(threading.Thread):
     An exception in step() ends the thread, so a step that must never stop catches its own exceptions.
     """
 
-    def __init__(self, name, step):
+    def __init__(self, name: str, step: Callable[[], bool]) -> None:
         """Create the thread; start() runs it."""
         super().__init__(name=name, daemon=True)
         self.step = step
 
-    def run(self):
+    def run(self) -> None:
         """Call step() until it returns False."""
         while self.step():
             pass

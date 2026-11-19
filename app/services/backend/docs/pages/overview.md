@@ -18,7 +18,7 @@ flowchart LR
     CFG[/"googol.properties<br/>Gateways e Barrels por host:port<br/>(relido em runtime)"/]
 
     C -- "gRPC: IndexUrl, Search,<br/>Inlinks, WatchStats" --> G
-    G -- "gRPC: Search, Inlinks, Size, Known<br/>(o Barrel menos ocupado, failover)<br/>SearchStats, Size (a todos, para as estatísticas)" --> B
+    G -- "gRPC: Search, Inlinks, Size, Known<br/>(o Barrel menos ocupado, failover)<br/>Fingerprints (os Barrels estão iguais?)<br/>WatchReport (stream, para as estatísticas)" --> B
     B -- "gRPC: RegisterBarrel<br/>(heartbeat)" --> G
     B -- "gRPC: Fingerprints, GroupUrls,<br/>GetPages (PeerSync)" --> B
     W -- "gRPC: NextUrl (bloqueante), AddUrls, Indexed,<br/>GetRobots e PublishRobots (robots.txt)" --> G
@@ -67,6 +67,7 @@ flowchart LR
         SEEN["Seen<br/>últimos MAX_SEEN URLs aceites<br/>(FIFO com teto)"]
         Q["Fila única de URLs<br/>só em RAM, limite MAX_QUEUE"]
         BI["BarrelInfo<br/>carga e tempos de cada Barrel<br/>balanceamento"]
+        CON["Consistency<br/>os Barrels vivos têm as mesmas páginas?<br/>duas verificações com diferenças = a recuperar"]
         HB["Registry<br/>heartbeats: Barrels vivos"]
         RB["Robots<br/>robots.txt publicados pelos Downloaders<br/>cache ROBOTS_TTL, a Gateway não descarrega nem lê nada"]
     end
@@ -87,6 +88,7 @@ flowchart LR
         subgraph T_RPC["threads gRPC: até 10, 1 por chamada"]
             BR["Barrel<br/>servicer gRPC"]
         end
+        SS["SearchStats<br/>pesquisas servidas, contagens e tempo<br/>(em memória, gravadas no Index)"]
         IDX["Index<br/>ZODB: índice invertido, inlinks, grupos, impressões digitais<br/>escritas: 1 ligação + lock · leituras: 1 ligação por chamada"]
         subgraph T_SYNC["thread sync (1)"]
             PS["PeerSync<br/>puxa as páginas em falta"]
@@ -129,6 +131,8 @@ flowchart LR
     BI -->|"Search"| BR
     BR -->|"interseção, ordem por inlinks"| IDX
     GW -.->|"as páginas pedidas, 10 resultados cada"| CL
+    GW -->|"antes de escolher o Barrel: recovering?"| CON
+    CON -->|"Fingerprints de cada Barrel"| BR
 
     %% roxo: auto-recuperação
     BR -->|"arranca uma ronda a cada SYNC_INTERVAL"| PS
@@ -140,6 +144,7 @@ flowchart LR
     GW -->|"quem está vivo"| HB
     CL -->|"WatchStats (stream)"| GW
     GW -->|"WatchReport (stream: os Barrels enviam as estatísticas a cada mudança)"| BR
+    BR -->|"regista cada pesquisa servida"| SS
 
     %% cinzento: configuração
     CFG -.-> GW
@@ -150,10 +155,10 @@ flowchart LR
     %% cores dos fluxos (o número é a ordem da seta no texto acima)
     linkStyle 0,1,2,3,4,5,6,7,8,9,10,11,12 stroke:#1f77b4,stroke-width:2px
     linkStyle 13,14,15,16,17,18 stroke:#2ca02c,stroke-width:2px
-    linkStyle 19,20,21,22,23 stroke:#ff7f0e,stroke-width:2px
-    linkStyle 24,25,26 stroke:#9467bd,stroke-width:2px
-    linkStyle 27,28,29,30 stroke:#d62728,stroke-width:2px
-    linkStyle 31,32,33,34 stroke:#888888,stroke-width:1px,stroke-dasharray:4 3
+    linkStyle 19,20,21,22,23,24,25 stroke:#ff7f0e,stroke-width:2px
+    linkStyle 26,27,28 stroke:#9467bd,stroke-width:2px
+    linkStyle 29,30,31,32,33 stroke:#d62728,stroke-width:2px
+    linkStyle 34,35,36,37 stroke:#888888,stroke-width:1px,stroke-dasharray:4 3
 
     %% as threads: caixas tracejadas
     style T_CL fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
@@ -171,7 +176,7 @@ Legenda:
 | --- | ----- | -------------- |
 | 🔵 Azul | Indexar e descarregar | O cliente pede um URL, a Gateway valida-o, vê se já o conhece (no `Seen` e, se o esqueceu, num Barrel, com `Known`) e põe-no na fila, o Worker pede-o, o Worker lê o `robots.txt` do site (da cache do Downloader ou da Gateway, `GetRobots`; se o site é novo, é o próprio Worker que o descarrega e o publica na Gateway, `PublishRobots`), o Worker descarrega a página e devolve os links encontrados |
 | 🟢 Verde | Entrega com ACK de todos | O Worker põe a página no buffer da Outbox e continua a descarregar; as threads Publisher tiram lotes da Outbox e entregam-nos aos Barrels, em lote (`IndexPages` e depois `CommitPages`, todos os Barrels ao mesmo tempo) e avisam a Gateway de que ficou indexada |
-| 🟠 Laranja | Pesquisa | A Gateway escolhe o Barrel menos ocupado, que consulta o índice e devolve os resultados ordenados por ligações recebidas, uma ou várias páginas de uma só vez |
+| 🟠 Laranja | Pesquisa | A Gateway verifica se os Barrels estão iguais (`Fingerprints`), escolhe o Barrel menos ocupado, que consulta o índice e devolve os resultados ordenados por ligações recebidas, uma ou várias páginas de uma só vez |
 | 🟣 Roxo | Auto-recuperação (PeerSync) | Cada Barrel compara-se com os outros e puxa as páginas que lhe faltam |
 | 🔴 Vermelho | Heartbeat e estatísticas | Os Barrels avisam a Gateway de que estão vivos; o cliente segue as estatísticas em tempo real, que os Barrels enviam à Gateway a cada mudança (são eles que guardam as pesquisas e os tempos) |
 | ⚪ Cinzento tracejado | Configuração | Todos leem o `googol.properties`, relido em runtime |

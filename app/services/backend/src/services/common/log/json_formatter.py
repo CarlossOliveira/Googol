@@ -18,7 +18,7 @@ class JsonFormatter(logging.Formatter):
     added as ``exception`` with its traceback. A value that is not JSON is written with ``str()``.
     """
 
-    def format(self, record):
+    def format(self, record: logging.LogRecord) -> str:
         """Return the record as one line of JSON."""
         line = {
             "time": datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds"),

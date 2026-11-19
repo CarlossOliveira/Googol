@@ -9,13 +9,13 @@ import time
 class Backoff:
     """The pause before the next try. Not thread-safe: one thread uses it, or its owner guards it."""
 
-    def __init__(self, maximum):
+    def __init__(self, maximum: float) -> None:
         """Start without a pause."""
         self.maximum = maximum
-        self.wait = 0
+        self.wait: float = 0
         self.retry_at = 0.0
 
-    def fail(self):
+    def fail(self) -> None:
         """Start the pause, or double it.
 
         Failures of tries that started before the current pause ended do not lengthen it again.
@@ -25,7 +25,7 @@ class Backoff:
             self.wait = min(self.wait * 2, self.maximum) if self.wait else 1
             self.retry_at = now + self.wait
 
-    def ok(self):
+    def ok(self) -> bool:
         """End the pause after a success.
 
         Returns:
@@ -37,7 +37,7 @@ class Backoff:
         self.retry_at = 0.0
         return True
 
-    def over(self):
+    def over(self) -> bool:
         """Tell whether the pause has run out.
 
         Returns:

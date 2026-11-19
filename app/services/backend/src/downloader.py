@@ -26,17 +26,17 @@ config = Config(Path(__file__).parent.parent / "resources" / "googol.properties"
 resources = Resources(config)
 
 
-def barrels():
+def barrels() -> list[str]:
     """Return the barrels this Downloader writes to right now (re-read from the config when it changes)."""
     return resources.every("barrels")
 
 
-def min_barrels():
+def min_barrels() -> int:
     """Return the fewest barrels the pool must list for a delivery (``MIN_BARRELS``, re-read from the config)."""
     return int(config.get("MIN_BARRELS"))
 
 
-def gateways():
+def gateways() -> list[str]:
     """Return the Gateways this Downloader takes URLs from right now."""
     return resources.every("gateways")
 
@@ -93,7 +93,7 @@ if __name__ == "__main__":
             float(config.get("NEXT_URL_WAIT")),
             float(config.get("GATEWAY_RETRY")),
             int(config.get("MAX_WORDS")),
-            retry_pauses,
+            tuple(retry_pauses),
             tuple(retry_codes),
             config.get("USER_AGENT"),
             int(config.get("MAX_TITLE")),

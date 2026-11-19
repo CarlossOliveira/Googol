@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 MAX_URL_LENGTH = 2048
 
 
-def is_safe_url(url, max_length=MAX_URL_LENGTH):
+def is_safe_url(url: object, max_length: int = MAX_URL_LENGTH) -> bool:
     """Tell whether a URL is a plain http(s) URL that is safe to queue, store and request.
 
     Rejected: a URL that is not a string, is too long (``max_length``), has a space, a line break or any other

@@ -4,7 +4,7 @@ Layer 1 (common). Used for the titles and snippets of pages (Downloader, and aga
 """
 
 
-def clean_text(text, limit):
+def clean_text(text: str, limit: int) -> str:
     """Return a text with every control character turned into a space, whitespace collapsed and a length limit.
 
     Control characters (ESC of terminal escape sequences, NUL, line breaks...) are what lets a page title rewrite a

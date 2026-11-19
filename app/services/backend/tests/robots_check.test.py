@@ -5,14 +5,15 @@ import time
 import unittest
 
 import helpers
+
 from services.downloader.components.robots_check import RobotsCheck
 from services.gateway.components.robots import Robots
-from stubs.proto import googol_pb2
+from stubs.proto import googol_pb2, googol_pb2_grpc
 
 RULES = b"User-agent: *\nDisallow: /private\n"
 
 
-class GatewayWithRobots:
+class GatewayWithRobots(googol_pb2_grpc.GatewayStub):
     """A GatewayStub that answers GetRobots and PublishRobots with a real Robots store.
 
     Attributes:
@@ -21,13 +22,13 @@ class GatewayWithRobots:
         asked (int): How many GetRobots calls were made.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Start with an empty store."""
         self.robots = Robots()
-        self.published = []
+        self.published: list[tuple[str, int]] = []
         self.asked = 0
 
-    def GetRobots(self, request, timeout=None):
+    def GetRobots(self, request: googol_pb2.UrlRequest, timeout: float | None = None) -> googol_pb2.RobotsResponse:
         """Answer from the store.
 
         Args:
@@ -43,7 +44,7 @@ class GatewayWithRobots:
             return googol_pb2.RobotsResponse(known=False)
         return googol_pb2.RobotsResponse(known=True, status=file[0], text=file[1])
 
-    def PublishRobots(self, request, timeout=None):
+    def PublishRobots(self, request: googol_pb2.RobotsRequest, timeout: float | None = None) -> None:
         """Keep the file in the store.
 
         Args:
@@ -57,7 +58,7 @@ class GatewayWithRobots:
 class RobotsCheckTest(unittest.TestCase):
     """RobotsCheck asks as little as it can: its own rules, the Gateway's file, a download, in that order."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         """A local site with a robots.txt, a Gateway with an empty store and a RobotsCheck."""
         routes = {"/robots.txt": (200, "text/plain", RULES)}
         self.server, self.base, self.hits = helpers.start_web_server(routes)
@@ -67,13 +68,13 @@ class RobotsCheckTest(unittest.TestCase):
         self.gateway = GatewayWithRobots()
         self.check = RobotsCheck(2, 1, "test-agent")
 
-    def test_new_site_is_downloaded_published_and_applied(self):
+    def test_new_site_is_downloaded_published_and_applied(self) -> None:
         """The first URL of a site downloads its robots.txt, publishes it and is answered by its rules."""
         self.assertFalse(self.check.allowed(self.gateway, self.base + "/private/x"))
         self.assertEqual(self.gateway.published, [(self.base, 200)])
         self.assertEqual(self.hits["/robots.txt"], 1)
 
-    def test_site_the_gateway_has_is_not_downloaded_again(self):
+    def test_site_the_gateway_has_is_not_downloaded_again(self) -> None:
         """Once any worker published the file, another worker (a new RobotsCheck) takes it from the Gateway."""
         self.check.allowed(self.gateway, self.base + "/a")
         other_worker = RobotsCheck(2, 1, "test-agent")
@@ -82,7 +83,7 @@ class RobotsCheckTest(unittest.TestCase):
         self.assertEqual(self.hits["/robots.txt"], 1)
         self.assertEqual(len(self.gateway.published), 1)
 
-    def test_known_site_costs_no_call_at_all(self):
+    def test_known_site_costs_no_call_at_all(self) -> None:
         """After the first URL of a site the worker keeps the rules: the next URLs ask neither the Gateway nor the site."""
         self.check.allowed(self.gateway, self.base + "/a")
         asked = self.gateway.asked
@@ -91,7 +92,7 @@ class RobotsCheckTest(unittest.TestCase):
         self.assertEqual(self.gateway.asked, asked)
         self.assertEqual(self.hits["/robots.txt"], 1)
 
-    def test_local_rules_expire(self):
+    def test_local_rules_expire(self) -> None:
         """After the local time to live the worker asks the Gateway again (which still has the file: no download)."""
         self.check.allowed(self.gateway, self.base + "/a")
         rules, _ = self.check.rules[self.base]
@@ -101,19 +102,19 @@ class RobotsCheckTest(unittest.TestCase):
         self.assertEqual(self.gateway.asked, asked + 1)
         self.assertEqual(self.hits["/robots.txt"], 1)
 
-    def test_site_without_robots_txt_is_open_and_published(self):
+    def test_site_without_robots_txt_is_open_and_published(self) -> None:
         """A 404 is published too (the other Downloaders learn the site has no rules), and everything is allowed."""
         del self.routes["/robots.txt"]
         self.assertTrue(self.check.allowed(self.gateway, self.base + "/private/x"))
         self.assertEqual(self.gateway.published, [(self.base, 404)])
 
-    def test_forbidden_robots_txt_closes_the_site(self):
+    def test_forbidden_robots_txt_closes_the_site(self) -> None:
         """A 403 on robots.txt is read as "keep out", and published."""
         self.routes["/robots.txt"] = (403, "text/plain", b"no")
         self.assertFalse(self.check.allowed(self.gateway, self.base + "/anything"))
         self.assertEqual(self.gateway.published, [(self.base, 403)])
 
-    def test_unreadable_robots_txt_closes_the_url_and_publishes_nothing(self):
+    def test_unreadable_robots_txt_closes_the_url_and_publishes_nothing(self) -> None:
         """A 503 refuses the URL and is not published nor kept, so the next URL of the site tries the download again."""
         self.routes["/robots.txt"] = (503, "text/plain", b"down")
         self.assertFalse(self.check.allowed(self.gateway, self.base + "/a"))
@@ -121,7 +122,7 @@ class RobotsCheckTest(unittest.TestCase):
         self.assertEqual(self.gateway.published, [])
         self.assertEqual(self.hits["/robots.txt"], 2)
 
-    def test_unreachable_site_is_closed_and_publishes_nothing(self):
+    def test_unreachable_site_is_closed_and_publishes_nothing(self) -> None:
         """A site that refuses the connection is not crawled, and nothing is published."""
         self.assertFalse(self.check.allowed(self.gateway, "http://localhost:1/page"))
         self.assertEqual(self.gateway.published, [])
@@ -130,7 +131,7 @@ class RobotsCheckTest(unittest.TestCase):
 class SlowGateway(GatewayWithRobots):
     """A Gateway whose GetRobots takes a moment, so workers that ask at once really overlap."""
 
-    def GetRobots(self, request, timeout=None):
+    def GetRobots(self, request: googol_pb2.UrlRequest, timeout: float | None = None) -> googol_pb2.RobotsResponse:
         """Wait a little, then answer like GatewayWithRobots.
 
         Args:
@@ -147,7 +148,7 @@ class SlowGateway(GatewayWithRobots):
 class SharedTest(unittest.TestCase):
     """One RobotsCheck shared by the workers of a Downloader: a site costs one Gateway call, however many ask."""
 
-    def test_workers_meeting_the_same_new_site_load_it_once(self):
+    def test_workers_meeting_the_same_new_site_load_it_once(self) -> None:
         """Nine threads check URLs of one new site at once: one GetRobots, one download, one PublishRobots."""
         routes = {"/robots.txt": (200, "text/plain", RULES)}
         server, base, hits = helpers.start_web_server(routes)
@@ -158,7 +159,7 @@ class SharedTest(unittest.TestCase):
         answers = []
         answers_lock = threading.Lock()
 
-        def worker_checks(path):
+        def worker_checks(path: str) -> None:
             """Check one URL of the site and record the answer.
 
             Args:

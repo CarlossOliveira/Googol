@@ -5,7 +5,9 @@ ends (answered, or its caller disconnected), with a cap on how many run at once.
 """
 
 import threading
+from collections.abc import Callable
 from concurrent import futures
+from functools import partial
 
 
 class ThreadPerTask(futures.Executor):
@@ -15,24 +17,24 @@ class ThreadPerTask(futures.Executor):
     are running (the gRPC server is also given maximum_concurrent_rpcs, so it refuses extra calls before that).
     """
 
-    def __init__(self, limit):
+    def __init__(self, limit: int) -> None:
         """Allow limit threads at once."""
         self.slots = threading.BoundedSemaphore(limit)
 
-    def submit(self, fn, *args, **kwargs):
-        """Run ``fn(*args, **kwargs)`` in a new daemon thread, once a slot is free."""
-        future = futures.Future()
+    def submit[**P, T](self, fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> futures.Future[T]:
+        """Run ``call()`` in a new daemon thread, once a slot is free."""
+        future: futures.Future[T] = futures.Future()
         self.slots.acquire()
-        thread = threading.Thread(target=self._run, args=(future, fn, args, kwargs), daemon=True)
+        thread = threading.Thread(target=self._run, args=(future, partial(fn, *args, **kwargs)), daemon=True)
         thread.start()
         return future
 
-    def _run(self, future, fn, args, kwargs):
+    def _run[T](self, future: futures.Future[T], call: Callable[[], T]) -> None:
         """Body of each thread: run the task, settle its future, free the slot."""
         try:
             if future.set_running_or_notify_cancel():
                 try:
-                    future.set_result(fn(*args, **kwargs))
+                    future.set_result(call())
                 except BaseException as e:
                     future.set_exception(e)
         finally:

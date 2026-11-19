@@ -24,4 +24,4 @@ if [ -z "$python" ]; then
 fi
 
 cd "$backend" || exit 1
-"$python" -m grpc_tools.protoc -Isrc --python_out=src --grpc_python_out=src src/stubs/proto/googol.proto
+"$python" -m grpc_tools.protoc -Isrc --python_out=src --pyi_out=src --grpc_python_out=src src/stubs/proto/googol.proto

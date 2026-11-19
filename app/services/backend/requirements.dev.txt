@@ -1,0 +1,7 @@
+# Not needed to run the system: gRPC code generation (grpcio-tools), and the checks of CI and of the author (ruff, mypy).
+grpcio-tools==1.84.0
+ruff==0.17.5
+mypy==2.4.1
+types-grpcio==1.85.0.20261028
+types-protobuf==7.35.1.20260906
+types-PyYAML==6.0.12.20261113

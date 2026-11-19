@@ -9,15 +9,17 @@ Every instance uses every instance of the kind it talks to. Read through Config,
 the next call, with nothing restarted.
 """
 
+from services.common.config.config import Config
+
 
 class Resources:
     """The Gateways and Barrels listed in a Config."""
 
-    def __init__(self, config):
+    def __init__(self, config: Config) -> None:
         """Read instances from config."""
         self.config = config
 
-    def every(self, kind):
+    def every(self, kind: str) -> list[str]:
         """Return every instance of a kind.
 
         Args:

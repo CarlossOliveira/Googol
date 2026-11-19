@@ -20,12 +20,14 @@ import logging
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 
 from google.protobuf import empty_pb2
 
 from services.common.flow.backoff import Backoff
 from services.common.rpc.stubs import RECONNECT_BACKOFF, Stubs
 from services.common.threads.loop import Loop
+from services.downloader.types.parsed_page import ParsedPage
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
 #: This module's logger (the entry point decides where the logs go).
@@ -47,9 +49,10 @@ BATCH_SIZE = 10
 MIN_BARRELS = 2
 
 
-def default_min_barrels():
+def default_min_barrels() -> int:
     """Return ``MIN_BARRELS``, for an Outbox whose caller gives no function."""
     return MIN_BARRELS
+
 
 #: Most bytes of pages (roughly) sent in one call, when the caller does not say (``PUBLISH_BATCH_BYTES``): a call over
 #: gRPC's 4 MB fails. A page bigger than this goes alone.
@@ -64,19 +67,19 @@ class Outbox:
 
     def __init__(
         self,
-        addresses,
-        timeout,
-        max_retries,
-        probe_interval,
-        round_gap=ROUND_GAP,
-        buffer_size=BUFFER_SIZE,
-        publishers=PUBLISHERS,
-        barrel_wait_max=BARREL_WAIT_MAX,
-        batch_size=BATCH_SIZE,
-        batch_bytes=BATCH_BYTES,
-        reconnect_backoff=RECONNECT_BACKOFF,
-        min_barrels=default_min_barrels,
-    ):
+        addresses: Callable[[], list[str]],
+        timeout: float,
+        max_retries: int,
+        probe_interval: float,
+        round_gap: float = ROUND_GAP,
+        buffer_size: int = BUFFER_SIZE,
+        publishers: int = PUBLISHERS,
+        barrel_wait_max: float = BARREL_WAIT_MAX,
+        batch_size: int = BATCH_SIZE,
+        batch_bytes: int = BATCH_BYTES,
+        reconnect_backoff: float = RECONNECT_BACKOFF,
+        min_barrels: Callable[[], int] = default_min_barrels,
+    ) -> None:
         """Deliver to the barrels addresses() gives at each delivery, none of them expelled; publishers start with start().
 
         Args:
@@ -97,30 +100,30 @@ class Outbox:
         self.round_gap = round_gap
         self.stubs = Stubs(googol_pb2_grpc.BarrelStub, reconnect_backoff)
         self.lock = threading.Lock()
-        self.failures = {}
-        self.last_failure = {}
-        self.expelled = {}
+        self.failures: dict[str, int] = {}
+        self.last_failure: dict[str, float] = {}
+        self.expelled: dict[str, float] = {}
         self.buffer_size = buffer_size
         self.publishers = publishers
         self.batch_size = batch_size
         self.batch_bytes = batch_bytes
         self.min_barrels = min_barrels
-        self.waiting = deque()
+        self.waiting: deque[tuple[ParsedPage, Callable[[], None], int]] = deque()
         self.buffered = 0
         self.work = threading.Condition(self.lock)
         self.space = threading.Condition(self.lock)
         self.backoff = Backoff(barrel_wait_max)
         self.stopping = threading.Event()
-        self.threads = []
+        self.threads: list[Loop] = []
 
-    def start(self):
+    def start(self) -> None:
         """Start the publisher threads (call it once)."""
         for number in range(self.publishers):
             publisher = Loop("publisher-%d" % number, self._publish_step)
             publisher.start()
             self.threads.append(publisher)
 
-    def submit(self, page, on_delivered):
+    def submit(self, page: ParsedPage, on_delivered: Callable[[], None]) -> None:
         """Put a crawled page in the buffer; a publisher delivers it, so the caller can go on crawling at once.
 
         Args:
@@ -135,7 +138,7 @@ class Outbox:
             self.waiting.append((page, on_delivered, size))
             self.work.notify()
 
-    def is_full(self):
+    def is_full(self) -> bool:
         """Tell whether the buffer is full, so the workers should take no more URLs.
 
         Returns:
@@ -144,24 +147,24 @@ class Outbox:
         with self.lock:
             return self.buffered >= self.buffer_size
 
-    def wait_for_room(self, timeout):
+    def wait_for_room(self, timeout: float) -> None:
         """Sleep until pages leave a full buffer, or ``timeout`` seconds pass (no spinning)."""
         with self.space:
             if self.buffered >= self.buffer_size:
                 self.space.wait(timeout)
 
-    def stop(self):
+    def stop(self) -> None:
         """Ask the publishers to end: each one tries the pages still in the buffer once more, then returns."""
         self.stopping.set()
         with self.work:
             self.work.notify_all()
 
-    def join(self, timeout):
+    def join(self, timeout: float) -> None:
         """Wait for the publishers to end, after stop()."""
         for publisher in self.threads:
             publisher.join(timeout=timeout)
 
-    def _take_batch(self):
+    def _take_batch(self) -> list[tuple[ParsedPage, Callable[[], None], int]] | None:
         """Take the oldest buffered pages that go together in one call, waiting while the buffer is empty."""
         with self.work:
             while not self.waiting:
@@ -176,12 +179,12 @@ class Outbox:
                 batch.append(item)
             return batch
 
-    def _publish_step(self):
+    def _publish_step(self) -> bool:
         """Take the oldest pages of the buffer and deliver them, retrying after pauses until it works."""
         batch = self._take_batch()  # blocks while the buffer is empty
         if batch is None:
             return False
-        pages = []
+        pages: list[ParsedPage] = []
         for page, _, _ in batch:
             pages.append(page)
         delivered = False
@@ -202,7 +205,7 @@ class Outbox:
                 log.warning("page lost on shutdown", extra={"url": page["url"]})
         return True
 
-    def _deliver_until_done(self, pages):
+    def _deliver_until_done(self, pages: list[ParsedPage]) -> bool:
         """Deliver pages, pausing (Backoff) after each failure and trying again."""
         while True:
             if not self.stopping.is_set():
@@ -219,7 +222,7 @@ class Outbox:
             if self.stopping.is_set():
                 return False
 
-    def deliver(self, page):
+    def deliver(self, page: ParsedPage) -> bool:
         """Deliver one page with the two-step reliable multicast, to the barrels of the pool that are not expelled.
 
         Args:
@@ -227,7 +230,7 @@ class Outbox:
         """
         return self.deliver_many([page])
 
-    def deliver_many(self, pages):
+    def deliver_many(self, pages: list[ParsedPage]) -> bool:
         """Deliver pages with the two-step reliable multicast, to the barrels of the pool that are not expelled.
 
         All the barrels are called at the same time in each step, and the pages travel in one call each.
@@ -247,7 +250,7 @@ class Outbox:
         if not addresses:
             return False  # every listed barrel is expelled: nowhere to keep the pages
         messages = []
-        urls = []
+        urls: list[str] = []
         for page in pages:
             messages.append(googol_pb2.Page(**page))
             urls.append(page["url"])
@@ -262,10 +265,17 @@ class Outbox:
                 self._succeeded(address)
         return len(failed) == 0
 
-    def _call_all(self, addresses, method, request, warning, urls):
+    def _call_all(
+        self,
+        addresses: list[str],
+        method: str,
+        request: googol_pb2.PageList | googol_pb2.UrlList,
+        warning: str,
+        urls: list[str],
+    ) -> list[str]:
         """Call a method on every barrel at the same time, and count a failure for each one that did not answer."""
-        errors = {}
-        threads = []
+        errors: dict[str, Exception | None] = {}
+        threads: list[threading.Thread] = []
         if len(addresses) == 1:
             self._call_one(addresses[0], method, request, errors)  # nothing to run beside it
         else:
@@ -275,7 +285,7 @@ class Outbox:
                 threads.append(thread)
             for thread in threads:
                 thread.join()
-        failed = []
+        failed: list[str] = []
         for address in addresses:
             error = errors[address]
             if error is not None:
@@ -286,7 +296,13 @@ class Outbox:
                 failed.append(address)
         return failed
 
-    def _call_one(self, address, method, request, errors):
+    def _call_one(
+        self,
+        address: str,
+        method: str,
+        request: googol_pb2.PageList | googol_pb2.UrlList,
+        errors: dict[str, Exception | None],
+    ) -> None:
         """Call a method on one barrel and record how it went (it runs in a thread of _call_all)."""
         try:
             getattr(self.stubs.get(address), method)(request, timeout=self.timeout)
@@ -294,7 +310,7 @@ class Outbox:
         except Exception as e:  # unreachable OR answered with an error
             errors[address] = e
 
-    def _active(self, listed):
+    def _active(self, listed: list[str]) -> list[str]:
         """Return the barrels of the pool that take part in a delivery now."""
         active = []
         for address in listed:
@@ -302,7 +318,7 @@ class Outbox:
                 active.append(address)
         return active
 
-    def _is_active(self, address):
+    def _is_active(self, address: str) -> bool:
         """Tell whether a barrel takes part in deliveries, probing it if it is expelled and due.
 
         Only one caller probes at a time: it books the next probe before calling the barrel, and the others skip it.
@@ -325,7 +341,7 @@ class Outbox:
         log.info("barrel back in the pool", extra={"barrel": address})
         return True
 
-    def _failed(self, address):
+    def _failed(self, address: str) -> None:
         """Count a failure of a barrel, and expel it when it reaches max_retries in a row.
 
         Failures less than ``round_gap`` seconds after the last counted one are not counted again.
@@ -343,7 +359,7 @@ class Outbox:
             self.expelled[address] = now + self.probe_interval
         log.warning("barrel expelled from the pool", extra={"barrel": address, "failures": count})
 
-    def _succeeded(self, address):
+    def _succeeded(self, address: str) -> None:
         """Forget the failures of a barrel that just committed pages."""
         with self.lock:
             self.failures.pop(address, None)

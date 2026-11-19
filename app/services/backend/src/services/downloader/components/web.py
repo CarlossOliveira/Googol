@@ -14,6 +14,7 @@ from bs4 import BeautifulSoup
 from services.common.text.clean_text import clean_text
 from services.common.text.words import words
 from services.common.url.is_safe_url import MAX_URL_LENGTH, is_safe_url
+from services.downloader.types.parsed_page import ParsedPage
 
 # The values below are what the functions use when the caller does not say; each one has a key in googol.properties
 # (MAX_TITLE, MAX_SNIPPET, MAX_WORDS, USER_AGENT, FETCH_RETRY_CODES, FETCH_RETRY_PAUSES) that the Downloader passes in.
@@ -40,13 +41,13 @@ ASCII_PUNCTUATION = "%/:?=&#@!$'()*+,;~[]"
 
 
 def fetch(
-    url,
-    timeout,
-    retry_pauses=None,
-    retry_codes=RETRY_CODES,
-    user_agent=USER_AGENT,
-    max_url_length=MAX_URL_LENGTH,
-):
+    url: str,
+    timeout: float,
+    retry_pauses: tuple[float, ...] | None = None,
+    retry_codes: tuple[int, ...] = RETRY_CODES,
+    user_agent: str = USER_AGENT,
+    max_url_length: int = MAX_URL_LENGTH,
+) -> str | None:
     """Download a page, if it is HTML.
 
     At most 2 MB are read; the text is decoded with the page's charset (UTF-8 if it has none), bad bytes replaced.
@@ -79,7 +80,7 @@ def fetch(
             time.sleep(pauses.pop(0))
 
 
-def fetch_robots(site, timeout, user_agent=USER_AGENT):
+def fetch_robots(site: str, timeout: float, user_agent: str = USER_AGENT) -> tuple[int, str]:
     """Download the robots.txt of a site.
 
     At most ``MAX_ROBOTS_BYTES`` are read. An error answer is a result, not an exception: the worker publishes it, because
@@ -103,7 +104,7 @@ def fetch_robots(site, timeout, user_agent=USER_AGENT):
         return e.code, ""
 
 
-def _download(url, timeout, user_agent):
+def _download(url: str, timeout: float, user_agent: str) -> str | None:
     """Make one download attempt (see fetch).
 
     Characters outside ASCII in the URL (e.g. ".../Página%20principal") are percent-encoded for the request, because
@@ -114,10 +115,18 @@ def _download(url, timeout, user_agent):
     with urlopen(Request(request_url, headers={"User-Agent": user_agent}), timeout=timeout) as r:
         if "html" not in r.headers.get("Content-Type", ""):
             return None
-        return r.read(2_000_000).decode(r.headers.get_content_charset() or "utf-8", "replace")
+        html: str = r.read(2_000_000).decode(r.headers.get_content_charset() or "utf-8", "replace")
+        return html
 
 
-def parse(url, html, max_words=MAX_WORDS, max_title=MAX_TITLE, max_snippet=MAX_SNIPPET, max_url_length=MAX_URL_LENGTH):
+def parse(
+    url: str,
+    html: str,
+    max_words: int = MAX_WORDS,
+    max_title: int = MAX_TITLE,
+    max_snippet: int = MAX_SNIPPET,
+    max_url_length: int = MAX_URL_LENGTH,
+) -> ParsedPage:
     """Extract from a page what the barrels index.
 
     Scripts and styles are dropped. Links are made absolute and lose their fragment; links to the page itself

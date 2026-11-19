@@ -13,6 +13,7 @@ __pycache__/
 
 # Ruff cache directory
 .ruff_cache/
+.mypy_cache/
 
 # Default Googol data directory (the barrel indexes and the logs)
 data/

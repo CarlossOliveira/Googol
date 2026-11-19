@@ -5,8 +5,12 @@ the arrows at a prompt only bring back lines typed at that kind of prompt. The h
 when the program ends.
 """
 
+from importlib import import_module
+from types import ModuleType
+
+readline: ModuleType | None
 try:
-    import readline
+    readline = import_module("readline")
 except ImportError:  # Windows has no readline: its console keeps its own history for input()
     readline = None
 
@@ -14,11 +18,11 @@ except ImportError:  # Windows has no readline: its console keeps its own histor
 class LineInput:
     """Read lines with a history per kind. Not thread-safe: one thread reads."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Start with no history."""
-        self.histories = {}
+        self.histories: dict[str, list[str]] = {}
 
-    def ask(self, prompt, kind):
+    def ask(self, prompt: str, kind: str) -> str:
         """Show a prompt and read a line; the up and down arrows walk through the lines of the same kind.
 
         Raises:

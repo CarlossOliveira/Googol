@@ -36,5 +36,5 @@ if (-not $python) {
 }
 
 Set-Location $backend
-& $python -m grpc_tools.protoc -Isrc --python_out=src --grpc_python_out=src src/stubs/proto/googol.proto
+& $python -m grpc_tools.protoc -Isrc --python_out=src --pyi_out=src --grpc_python_out=src src/stubs/proto/googol.proto
 exit $LASTEXITCODE

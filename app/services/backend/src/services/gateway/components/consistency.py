@@ -11,12 +11,13 @@ them equal clears it.
 
 import threading
 import time
+from collections.abc import Callable
 
 
 class Consistency:
     """The state of the last checks of the barrels' fingerprints. Thread-safe."""
 
-    def __init__(self, interval):
+    def __init__(self, interval: float) -> None:
         """Start with no check made.
 
         Args:
@@ -28,7 +29,7 @@ class Consistency:
         self.differed = False
         self.recovering_now = False
 
-    def recovering(self, ask):
+    def recovering(self, ask: Callable[[], list[list[int]]]) -> bool:
         """Tell whether the system is recovering, checking the barrels if the last check is older than ``interval``.
 
         A call that arrives while another one is checking gets the state of the last finished check at once.
@@ -59,7 +60,7 @@ class Consistency:
                 self.differed = True
             return self.recovering_now
 
-    def in_sync(self, prints, sizes):
+    def in_sync(self, prints: dict[str, list[int]], sizes: dict[str, int]) -> set[str]:
         """Tell which barrels are in sync, by the last check: all of them unless the system is recovering.
 
         While it is recovering, the reference is the largest barrel, and a barrel is in sync if it matches it.
@@ -73,11 +74,11 @@ class Consistency:
         if not recovering:
             return set(sizes)
         # ponytail: two barrels of the same size with different pages: the first one counts as the reference
-        reference = None
+        reference: str | None = None
         for address, size in sizes.items():
             if address in prints and (reference is None or size > sizes[reference]):
                 reference = address
-        synced = set()
+        synced: set[str] = set()
         for address in sizes:
             if reference is not None and prints.get(address) == prints[reference]:
                 synced.add(address)

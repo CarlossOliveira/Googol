@@ -29,7 +29,7 @@ config = Config(Path(__file__).parent.parent / "resources" / "googol.properties"
 resources = Resources(config)
 
 
-def barrels():
+def barrels() -> list[str]:
     """Return the barrels this Gateway searches right now (re-read from the config when it changes)."""
     return resources.every("barrels")
 
@@ -64,7 +64,10 @@ if __name__ == "__main__":
         float(config.get("RECONNECT_BACKOFF")),
     )
     limit = int(config.get("GATEWAY_MAX_THREADS"))
-    server = grpc.server(ThreadPerTask(limit), maximum_concurrent_rpcs=limit)
+    server = grpc.server(
+        ThreadPerTask(limit),  # type: ignore[arg-type]  # grpc accepts any Executor; its stub says ThreadPoolExecutor
+        maximum_concurrent_rpcs=limit,
+    )
     googol_pb2_grpc.add_GatewayServicer_to_server(gateway, server)
     server.add_insecure_port("[::]:" + me.rpartition(":")[2])
     server.start()

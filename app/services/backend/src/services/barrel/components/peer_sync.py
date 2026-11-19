@@ -9,11 +9,12 @@ pages are never changed, so a round can be repeated, or cut short, without harm.
 """
 
 import logging
+from collections.abc import Callable
 
 from google.protobuf import empty_pb2
 
 from services.barrel.components.clean_page import MAX_TEXT, clean_page
-from services.barrel.components.index import GROUPS
+from services.barrel.components.index import GROUPS, Index
 from services.common.rpc.stubs import RECONNECT_BACKOFF, Stubs
 from services.common.url.is_safe_url import MAX_URL_LENGTH, is_safe_url
 from stubs.proto import googol_pb2, googol_pb2_grpc
@@ -35,15 +36,15 @@ class PeerSync:
 
     def __init__(
         self,
-        index,
-        peers,
-        timeout,
-        batch=BATCH,
-        max_text=MAX_TEXT,
-        max_url_length=MAX_URL_LENGTH,
-        probe_timeout=PROBE_TIMEOUT,
-        reconnect_backoff=RECONNECT_BACKOFF,
-    ):
+        index: Index,
+        peers: Callable[[], list[str]],
+        timeout: float,
+        batch: int = BATCH,
+        max_text: int = MAX_TEXT,
+        max_url_length: int = MAX_URL_LENGTH,
+        probe_timeout: float = PROBE_TIMEOUT,
+        reconnect_backoff: float = RECONNECT_BACKOFF,
+    ) -> None:
         """Start with nothing synced; run() does a round.
 
         Args:
@@ -60,7 +61,7 @@ class PeerSync:
         self.max_url_length = max_url_length
         self.stubs = Stubs(googol_pb2_grpc.BarrelStub, reconnect_backoff)
 
-    def run(self):
+    def run(self) -> bool:
         """Do one round: sync with every peer.
 
         Returns:
@@ -79,7 +80,7 @@ class PeerSync:
                 complete = False
         return complete
 
-    def sync_with(self, address):
+    def sync_with(self, address: str) -> bool:
         """Pull from one peer every page it has and this barrel lacks.
 
         Returns:
@@ -107,10 +108,10 @@ class PeerSync:
             log.info("synced", extra={"barrel": address, "pages": added})
         return True
 
-    def _pull_group(self, stub, group):
+    def _pull_group(self, stub: googol_pb2_grpc.BarrelStub, group: int) -> int:
         """Fetch the pages of one group that this barrel lacks."""
         urls = stub.GroupUrls(googol_pb2.GroupRequest(group=group), timeout=self.timeout).urls
-        wanted = []
+        wanted: list[str] = []
         for url in self.index.missing(list(urls)):
             if is_safe_url(url, self.max_url_length):
                 wanted.append(url)

@@ -11,16 +11,16 @@ import threading
 class SearchStats:
     """The queries a barrel served, how many times each, and the total time of its searches. Thread-safe."""
 
-    def __init__(self, counts=None, seconds=0.0, searches=0):
+    def __init__(self, counts: dict[str, int] | None = None, seconds: float = 0.0, searches: int = 0) -> None:
         """Start from what an earlier run saved, or empty."""
         self.lock = threading.Lock()
-        self.counts = {}
+        self.counts: dict[str, int] = {}
         if counts is not None:
             self.counts = dict(counts)
         self.seconds = seconds
         self.searches = searches
 
-    def record(self, query, seconds):
+    def record(self, query: str, seconds: float) -> None:
         """Count one search.
 
         Args:
@@ -31,28 +31,28 @@ class SearchStats:
             self.seconds += seconds
             self.searches += 1
 
-    def top(self, limit):
+    def top(self, limit: int) -> list[tuple[str, int]]:
         """Return the most common queries.
 
         Returns:
             list[tuple[str, int]]: (query, count), most common first; equal counts in alphabetical order.
         """
         with self.lock:
-            ranked = []
+            ranked: list[tuple[int, str]] = []
             for query, count in self.counts.items():
                 ranked.append((-count, query))
         ranked.sort()
-        best = []
+        best: list[tuple[str, int]] = []
         for negative_count, query in ranked[:limit]:
             best.append((query, -negative_count))
         return best
 
-    def totals(self):
+    def totals(self) -> tuple[float, int]:
         """Return the total search time and how many searches it covers."""
         with self.lock:
             return self.seconds, self.searches
 
-    def snapshot(self):
+    def snapshot(self) -> tuple[dict[str, int], float, int]:
         """Return a copy of everything, to be saved.
 
         Returns:

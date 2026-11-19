@@ -7,7 +7,7 @@ both must compute it the same way.
 from urllib.parse import urlsplit
 
 
-def site_of(url):
+def site_of(url: str) -> str:
     """Return the site of a URL.
 
     Returns:

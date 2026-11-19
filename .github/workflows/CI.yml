@@ -30,10 +30,28 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install ruff
-      # errors: syntax, undefined names, unused imports (rules in app/services/backend/ruff.toml)
+      # errors: syntax, undefined names, unused imports, missing type annotations, docstrings (rules in app/services/backend/ruff.toml)
       - run: ruff check --config app/services/backend/ruff.toml app/services/backend app/tooling
       # style
       - run: ruff format --check --config app/services/backend/ruff.toml app/services/backend app/tooling
+
+  # Strong typing: mypy --strict over the backend, its tests and the tooling (rules in app/services/backend/mypy.ini).
+  types:
+    needs: config
+    if: needs.config.outputs.enabled == 'true' && fromJSON(needs.config.outputs.jobs).types
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app/services/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -r requirements.txt -r requirements.dev.txt
+      # the generated gRPC code is not in git, and mypy needs its types
+      - run: PYTHON=python ./src/stubs/proto/generate.sh
+      - run: mypy
 
   # Unit and requirement tests (app/services/backend/tests/*.test.py), always run: a failing test fails the build.
   tests:
@@ -48,7 +66,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt -r requirements.dev.txt
       # the gRPC code is not in git
       - run: PYTHON=python ./src/stubs/proto/generate.sh
       - run: PYTHON=python sh tests/run_all.sh

@@ -20,15 +20,15 @@ SECTIONS = [
 ]
 
 
-def modules(src):
+def modules(src: Path) -> list[str]:
     """Return the dotted names of the modules under src/services."""
-    names = []
+    names: list[str] = []
     for path in sorted((src / "services").rglob("*.py")):
         names.append(".".join(path.relative_to(src).with_suffix("").parts))
     return names
 
 
-def write_pages(src, out):
+def write_pages(src: Path, out: Path) -> None:
     """Write one page per module and the index."""
     out.mkdir(parents=True, exist_ok=True)
     names = modules(src)

@@ -17,7 +17,7 @@ config = Config(Path(__file__).parent.parent / "resources" / "googol.properties"
 resources = Resources(config)
 
 
-def gateways():
+def gateways() -> list[str]:
     """Return the Gateways this client uses right now (re-read from the config when it changes)."""
     return resources.every("gateways")
 

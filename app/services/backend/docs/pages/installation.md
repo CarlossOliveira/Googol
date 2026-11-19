@@ -3,7 +3,7 @@
 ## Requisitos
 
 - Python 3.14.
-- As dependências de `app/services/backend/requirements.txt`: `grpcio`, `grpcio-tools`, `protobuf`, `beautifulsoup4` e `ZODB`.
+- As dependências de `app/services/backend/requirements.txt` (as de execução): `grpcio`, `protobuf`, `beautifulsoup4` e `ZODB`. O `requirements.dev.txt` traz o `grpcio-tools` (gera o código gRPC) e o `ruff` e o `mypy` (verificações).
 
 ## Instalação
 
@@ -18,7 +18,7 @@ Também podes fazer cada passo à mão:
 ```bash
 cd app/services/backend
 python -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install -r requirements.txt -r requirements.dev.txt
 ./src/stubs/proto/generate.sh      # gera o código gRPC a partir de src/stubs/proto/googol.proto
 git config core.hooksPath .githooks   # (uma vez) gera o código gRPC depois de um pull ou commit que mude o .proto
 ```

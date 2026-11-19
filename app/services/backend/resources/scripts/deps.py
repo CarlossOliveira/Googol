@@ -33,16 +33,16 @@ GROUPS = [
 ]
 
 
-def module_name(path, src):
+def module_name(path: Path, src: Path) -> str:
     """Return the dotted name of a module."""
     return ".".join(path.relative_to(src).with_suffix("").parts)
 
 
-def group_of(name):
+def group_of(name: str) -> str:
     """Return the group a module belongs to."""
     if name.startswith("services.common."):
         return "layer1"
-    if ".components." in name:
+    if ".components." in name or ".types." in name:
         return "layer2"
     if name.startswith("services."):
         return "layer3"
@@ -51,16 +51,16 @@ def group_of(name):
     return "entry"
 
 
-def imports_of(path):
+def imports_of(path: Path) -> list[str]:
     """Return what a module imports that matters for the graph.
 
     Returns:
         list[str]: Dotted names of the backend modules it imports, plus the labels of the third-party
         libraries (EXTERNAL) it imports; no repeats.
     """
-    found = []
+    found: list[str] = []
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        names = []
+        names: list[str] = []
         if isinstance(node, ast.ImportFrom) and node.module:
             names.append(node.module)
         if isinstance(node, ast.Import):
@@ -79,7 +79,7 @@ def imports_of(path):
     return found
 
 
-def node_id(name):
+def node_id(name: str) -> str:
     """Return a Mermaid-safe id for a name.
 
     Returns:
@@ -94,10 +94,10 @@ def node_id(name):
     return "n_" + safe
 
 
-def graph(src):
+def graph(src: Path) -> str:
     """Build the Mermaid flowchart of the backend under src."""
-    edges = []
-    members = {}
+    edges: list[tuple[str, str]] = []
+    members: dict[str, list[str]] = {}
     for group, _ in GROUPS:
         members[group] = []
     for path in sorted(src.rglob("*.py")):

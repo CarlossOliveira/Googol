@@ -2,7 +2,6 @@ beautifulsoup4==4.15.0
 BTrees==6.5
 cffi==2.1.1
 grpcio==1.84.0
-grpcio-tools==1.84.0
 persistent==6.8
 protobuf==7.36.2
 pycparser==3.12

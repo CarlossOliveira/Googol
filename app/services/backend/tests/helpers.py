@@ -8,19 +8,24 @@ Barrels on ephemeral ports.
 
 import os
 import threading
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent import futures
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Never
 
 import grpc
-
+from google.protobuf import empty_pb2
 
 from services.barrel.barrel import Barrel
 from services.common.config.config import Config
+from services.common.rpc.stubs import Stubs
+from services.downloader.types.parsed_page import ParsedPage
+from services.gateway.components.barrel_info import BarrelInfo
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
 #: A page as web.parse returns it, for the tests that deliver pages.
-PAGE = {
+PAGE: ParsedPage = {
     "url": "http://site.test/a",
     "title": "A page",
     "snippet": "about coimbra",
@@ -37,7 +42,7 @@ class Aborted(Exception):
         details (str): Its message.
     """
 
-    def __init__(self, code, details):
+    def __init__(self, code: grpc.StatusCode, details: str) -> None:
         """Keep the status.
 
         Args:
@@ -52,7 +57,7 @@ class Aborted(Exception):
 class FakeContext:
     """A grpc.ServicerContext for calling servicers directly: the call is always active."""
 
-    def abort(self, code, details):
+    def abort(self, code: grpc.StatusCode, details: str) -> Never:
         """End the call with a status.
 
         Args:
@@ -64,7 +69,18 @@ class FakeContext:
         """
         raise Aborted(code, details)
 
-    def is_active(self):
+    def add_callback(self, callback: Callable[[], None]) -> bool:
+        """Ignore the callback: the fake call never ends by itself.
+
+        Args:
+            callback (Callable[[], None]): Ignored.
+
+        Returns:
+            bool: Always True.
+        """
+        return True
+
+    def is_active(self) -> bool:
         """Tell that the caller is still there.
 
         Returns:
@@ -80,7 +96,7 @@ class FakeRpcError(grpc.RpcError):
         status (grpc.StatusCode): The status.
     """
 
-    def __init__(self, status):
+    def __init__(self, status: grpc.StatusCode) -> None:
         """Keep the status.
 
         Args:
@@ -89,7 +105,7 @@ class FakeRpcError(grpc.RpcError):
         super().__init__()
         self.status = status
 
-    def code(self):
+    def code(self) -> grpc.StatusCode:
         """Return the status.
 
         Returns:
@@ -97,7 +113,7 @@ class FakeRpcError(grpc.RpcError):
         """
         return self.status
 
-    def details(self):
+    def details(self) -> str:
         """Return a message.
 
         Returns:
@@ -106,14 +122,14 @@ class FakeRpcError(grpc.RpcError):
         return self.status.name
 
 
-class FakeStubs:
+class FakeStubs[Stub](Stubs[Stub]):
     """Stands for ``Stubs``: a fixed stub per address.
 
     Attributes:
         stubs (dict[str, object]): The stub of each host:port.
     """
 
-    def __init__(self, stubs):
+    def __init__(self, stubs: dict[str, Stub]) -> None:
         """Keep the stubs.
 
         Args:
@@ -121,7 +137,7 @@ class FakeStubs:
         """
         self.stubs = stubs
 
-    def get(self, address):
+    def get(self, address: str) -> Stub:
         """Return the stub of an address.
 
         Args:
@@ -133,7 +149,7 @@ class FakeStubs:
         return self.stubs[address]
 
 
-def one():
+def one() -> int:
     """Return 1, for an Outbox whose tests do not care about the minimum of barrels.
 
     Returns:
@@ -142,7 +158,7 @@ def one():
     return 1
 
 
-class FakeBarrel:
+class FakeBarrel(googol_pb2_grpc.BarrelStub):
     """A BarrelStub that answers from memory, or fails.
 
     Attributes:
@@ -158,7 +174,12 @@ class FakeBarrel:
         prints (list[int]): The fingerprints Fingerprints answers (equal lists on two fakes: the same pages).
     """
 
-    def __init__(self, results=(), error=None, indexed=()):
+    def __init__(
+        self,
+        results: Iterable[googol_pb2.Result] = (),
+        error: grpc.RpcError | None = None,
+        indexed: Iterable[str] = (),
+    ) -> None:
         """Answer with results, or fail with error.
 
         Args:
@@ -168,24 +189,24 @@ class FakeBarrel:
         """
         self.results = list(results)
         self.error = error
-        self.searched = []
-        self.requests = []
+        self.searched: list[list[str]] = []
+        self.requests: list[tuple[int, int]] = []
         self.indexed = set(indexed)
-        self.known_asked = []
-        self.counts = {}
+        self.known_asked: list[list[str]] = []
+        self.counts: dict[str, int] = {}
         self.search_seconds = 0.0
         self.seconds_per_search = 0.002
         self.prints = [0, 0, 0]
         self.changed = threading.Condition()
         self.version = 0
 
-    def bump(self):
+    def bump(self) -> None:
         """Tell the WatchReport streams that the size or the statistics changed (a real Barrel does it itself)."""
         with self.changed:
             self.version += 1
             self.changed.notify_all()
 
-    def WatchReport(self, request, timeout=None):
+    def WatchReport(self, request: empty_pb2.Empty, timeout: float | None = None) -> Iterator[googol_pb2.BarrelReport]:
         """Push the size and the statistics now and after each ``bump``, like a real Barrel.
 
         Args:
@@ -210,7 +231,7 @@ class FakeBarrel:
             if moved:
                 yield googol_pb2.BarrelReport(size=len(self.results), stats=self.SearchStats(request))
 
-    def Known(self, request, timeout=None):
+    def Known(self, request: googol_pb2.UrlList, timeout: float | None = None) -> googol_pb2.UrlList:
         """Answer which of some URLs are committed.
 
         Args:
@@ -229,7 +250,9 @@ class FakeBarrel:
                 known.append(url)
         return googol_pb2.UrlList(urls=known)
 
-    def Search(self, request, timeout=None):
+    def Search(
+        self, request: googol_pb2.BarrelSearchRequest, timeout: float | None = None
+    ) -> googol_pb2.SearchResponse:
         """Answer a search.
 
         Args:
@@ -252,7 +275,7 @@ class FakeBarrel:
             results = results[: request.limit]
         return googol_pb2.SearchResponse(results=results, seconds=self.seconds_per_search)
 
-    def Size(self, request, timeout=None):
+    def Size(self, request: empty_pb2.Empty, timeout: float | None = None) -> googol_pb2.SizeResponse:
         """Answer a size.
 
         Args:
@@ -266,7 +289,7 @@ class FakeBarrel:
             raise self.error
         return googol_pb2.SizeResponse(size=len(self.results))
 
-    def Fingerprints(self, request, timeout=None):
+    def Fingerprints(self, request: empty_pb2.Empty, timeout: float | None = None) -> googol_pb2.FingerprintsResponse:
         """Answer the fingerprints of the groups of pages.
 
         Args:
@@ -280,7 +303,7 @@ class FakeBarrel:
             raise self.error
         return googol_pb2.FingerprintsResponse(groups=self.prints)
 
-    def SearchStats(self, request, timeout=None):
+    def SearchStats(self, request: empty_pb2.Empty, timeout: float | None = None) -> googol_pb2.SearchStatsResponse:
         """Answer the statistics of the searches served.
 
         Args:
@@ -299,7 +322,7 @@ class FakeBarrel:
             top_queries=top, search_seconds=self.search_seconds, searches=sum(self.counts.values())
         )
 
-    def Inlinks(self, request, timeout=None):
+    def Inlinks(self, request: googol_pb2.UrlRequest, timeout: float | None = None) -> googol_pb2.InlinksResponse:
         """Answer the pages linking to a URL.
 
         Args:
@@ -314,7 +337,21 @@ class FakeBarrel:
         return googol_pb2.InlinksResponse(urls=["http://linker.test/"])
 
 
-def results(count):
+def fake_barrel(info: BarrelInfo) -> FakeBarrel:
+    """Return the fake behind a Gateway's BarrelInfo.
+
+    Args:
+        info (BarrelInfo): The Gateway's entry for a Barrel made by ``make_gateway``.
+
+    Returns:
+        FakeBarrel: Its stub.
+    """
+    stub = info.stub
+    assert isinstance(stub, FakeBarrel)
+    return stub
+
+
+def results(count: int) -> list[googol_pb2.Result]:
     """Build search results.
 
     Args:
@@ -329,6 +366,12 @@ def results(count):
     return built
 
 
+#: What a Web route answers: ``(status, content_type, body)``.
+Response = tuple[int, str, bytes]
+
+#: A route: a fixed answer, or a function of how many times the path was requested (1 for the first).
+Route = Response | Callable[[int], Response]
+
 #: The settings every Barrel reads at start that no test changes, added to every config written by write_config.
 BARREL_SETTINGS = (
     "SYNC_BATCH=10\nSYNC_PROBE_TIMEOUT=2\nRECONNECT_BACKOFF=1\nKNOWN_BATCH=500\nMAX_TEXT=300\nMAX_URL_LENGTH=2048\n"
@@ -336,7 +379,7 @@ BARREL_SETTINGS = (
 )
 
 
-def write_config(path, text):
+def write_config(path: str | Path, text: str) -> None:
     """Write a .properties file so that Config sees it as changed, whatever the clock resolution.
 
     The Barrel settings no test varies (BARREL_SETTINGS) are added after ``text``.
@@ -353,7 +396,7 @@ def write_config(path, text):
         os.utime(path, ns=(before + 10**9, before + 10**9))
 
 
-def start_barrel(directory, name, config=None):
+def start_barrel(directory: str, name: str, config: str | None = None) -> tuple[Barrel, grpc.Server, str]:
     """Start a real Barrel on an ephemeral port, with its index in directory.
 
     Args:
@@ -380,7 +423,9 @@ def start_barrel(directory, name, config=None):
     return barrel, server, address
 
 
-def start_web_server(routes):
+def start_web_server(
+    routes: Mapping[str, Route],
+) -> tuple[ThreadingHTTPServer, str, dict[str, int]]:
     """Start a Web server on an ephemeral port, in a daemon thread.
 
     Args:
@@ -392,25 +437,27 @@ def start_web_server(routes):
         tuple[ThreadingHTTPServer, str, dict[str, int]]: The server (call ``shutdown`` and ``server_close``), its
         base URL ``http://localhost:port``, and how many times each path was requested so far.
     """
-    hits = {}
+    hits: dict[str, int] = {}
 
     class Handler(BaseHTTPRequestHandler):
         """Answers GET from routes."""
 
-        def do_GET(self):  # noqa: N802 (name set by http.server)
+        def do_GET(self) -> None:  # noqa: N802 (name set by http.server)
             """Answer one request."""
             hits[self.path] = hits.get(self.path, 0) + 1
             route = routes.get(self.path, (404, "text/plain", b"not found"))
             if callable(route):
-                route = route(hits[self.path])
-            status, content_type, body = route
+                answer = route(hits[self.path])
+            else:
+                answer = route
+            status, content_type, body = answer
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *args):
+        def log_message(self, format: str, *args: object) -> None:
             """Stay quiet."""
 
     server = ThreadingHTTPServer(("localhost", 0), Handler)

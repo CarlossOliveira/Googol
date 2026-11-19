@@ -46,7 +46,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - run: pip install -r requirements.txt -r docs/requirements.txt
+      - run: pip install -r requirements.txt -r requirements.dev.txt -r docs/requirements.txt
       # generates the gRPC code, the API pages and the diagrams, then mkdocs build --strict (fails on any warning)
       - run: PYTHON=python sh resources/scripts/build_docs.sh
       - uses: actions/configure-pages@v5
