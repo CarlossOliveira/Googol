@@ -18,11 +18,7 @@ resources = Resources(config)
 
 
 def gateways():
-    """Return the Gateways this client uses right now (re-read from the config when it changes).
-
-    Returns:
-        list[str]: host:port of every Gateway.
-    """
+    """Return the Gateways this client uses right now (re-read from the config when it changes)."""
     return resources.every("gateways")
 
 

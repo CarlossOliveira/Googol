@@ -43,31 +43,12 @@ GROUPS = 256
 
 class Index:
     """The index of one barrel. Thread-safe: writes one at a time on one connection, reads on connections of their own.
-
-    Attributes:
-        on_change (Callable[[], None] | None): Told when pages become searchable (the size changed).
-        committed (int): How many pages are searchable (len of docs), kept by the writes so size() is O(1).
-        lock (threading.Lock): Every write (add_pending, commit, add, close) holds it, so they run one at a time.
-            Reads do not take it.
-        db (ZODB.DB): The database in the barrel's file.
-        tm (transaction.TransactionManager): The write connection's transactions (explicit: the default one is per
-            thread, and gRPC uses many).
-        docs (BTrees.OOBTree.OOBTree): url -> (title, snippet, words, links) of the searchable pages (write connection).
-        pending (BTrees.OOBTree.OOBTree): url -> the same tuple, acked but not committed (write connection).
-        index (BTrees.OOBTree.OOBTree): word -> OOTreeSet of urls (write connection).
-        inlinks (BTrees.OOBTree.OOBTree): url -> OOTreeSet of the urls linking to it (write connection).
-        groups (BTrees.OOBTree.OOBTree): group number -> OOTreeSet of the committed urls in it (write connection).
-        group_prints (BTrees.OOBTree.OOBTree): group number -> fingerprint (XOR of the 64-bit hashes of its urls)
-            (write connection).
-        search_counts (BTrees.OOBTree.OOBTree): query -> how many times it was served (write connection).
-        search_totals (BTrees.OOBTree.OOBTree): "seconds" and "searches" of the searches served (write connection).
     """
 
     def __init__(self, path, on_change=None):
         """Open (or create) the barrel's file and pack it.
 
         Args:
-            path (str): The ZODB file, e.g. data/barrel-localhost-9101.fs.
             on_change (Callable[[], None] | None): Called, with the write lock held, after each transaction that made
                 pages searchable (commit_many, add). It must be quick and never call the Index.
         """
@@ -110,9 +91,6 @@ class Index:
 
         Its view is the database as of the last commit when it was opened, so the read never sees half a write and
         never waits for one. ZODB keeps closed connections in a pool, with their caches, for the next read.
-
-        Yields:
-            ZODB.Connection.Connection root: The root mapping of that connection (docs, index, inlinks...).
         """
         manager = transaction.TransactionManager()
         connection = self.db.open(manager)
@@ -125,13 +103,6 @@ class Index:
     def add_pending(self, url, title, snippet, words, links):
         """Store a page as pending (step 1), in one transaction.
 
-        Args:
-            url (str): The page's URL (its identity).
-            title (str): Its title.
-            snippet (str): Its short quote.
-            words (list[str]): Its words in order, repeats included.
-            links (list[str]): The URLs it links to.
-
         Returns:
             bool: False if it was already pending or committed (nothing changes), True if stored now.
         """
@@ -140,9 +111,6 @@ class Index:
 
     def add_pending_many(self, pages):
         """Store several pages as pending (step 1), all in one transaction.
-
-        Args:
-            pages (list[dict]): {url, title, snippet, words, links} of each page.
 
         Returns:
             int: How many were stored now (the ones already pending or committed are ignored).
@@ -169,9 +137,6 @@ class Index:
         The page goes to docs, its URL into the set of each of its words in index, and into inlinks of each URL it
         links to.
 
-        Args:
-            url (str): The page's URL.
-
         Returns:
             bool: True if it is committed now (or already was), False if this barrel never got it.
         """
@@ -181,9 +146,6 @@ class Index:
         """Make several pending pages searchable (step 2), all in one transaction.
 
         All or nothing: if this barrel never got one of the pages, nothing is committed.
-
-        Args:
-            urls (list[str]): The pages' URLs.
 
         Returns:
             bool: True if every page is committed now (or already was), False if this barrel never got one of them.
@@ -214,13 +176,6 @@ class Index:
 
         It skips the pending step: a page pending here (acked, but its commit never came) is promoted.
 
-        Args:
-            url (str): The page's URL (its identity).
-            title (str): Its title.
-            snippet (str): Its short quote.
-            words (list[str]): Its words in order, repeats included.
-            links (list[str]): The URLs it links to.
-
         Returns:
             bool: False if it was already committed (nothing changes), True if stored now.
         """
@@ -245,12 +200,7 @@ class Index:
             self.on_change()
 
     def _store(self, url, doc):
-        """Make a page searchable: docs, index, inlinks and its group. Call with lock held, inside a transaction.
-
-        Args:
-            url (str): The page's URL.
-            doc (tuple): (title, snippet, words, links), words and links as tuples.
-        """
+        """Make a page searchable: docs, index, inlinks and its group. Call with lock held, inside a transaction."""
         _, _, words, links = doc
         self.docs[url] = doc
         for word in set(words):
@@ -261,22 +211,13 @@ class Index:
 
     def _register(self, url):
         """Put a committed URL in its group and in the group's fingerprint. Call with lock held, inside a transaction.
-
-        Args:
-            url (str): The committed page's URL, not yet in its group (a second XOR would undo the first).
         """
         group = hash64(url) % GROUPS
         self._add_to(self.groups, group, url)
         self.group_prints[group] = self.group_prints.get(group, 0) ^ hash64(url)  # replaced: an int is not tracked
 
     def _add_to(self, tree, key, url):
-        """Add a URL to the set of a key, creating the set the first time. Call with lock held, inside a transaction.
-
-        Args:
-            tree (BTrees.OOBTree.OOBTree): index or inlinks.
-            key (str): A word, or a linked URL.
-            url (str): The page's URL.
-        """
+        """Add a URL to the set of a key, creating the set the first time. Call with lock held, inside a transaction."""
         if key not in tree:
             tree[key] = OOTreeSet()
         tree[key].add(url)
@@ -289,7 +230,6 @@ class Index:
 
         Args:
             terms (list[str]): Lower-case words; a page must have all of them.
-            offset (int): How many of the best pages to skip.
             limit (int): Most pages to return after the offset; 0 means all of them.
 
         Returns:
@@ -325,24 +265,13 @@ class Index:
             return results
 
     def _inlink_count(self, inlinks, url):
-        """Count the pages linking to a URL.
-
-        Args:
-            inlinks (BTrees.OOBTree.OOBTree): The inlinks tree of the connection being read.
-            url (str): The URL.
-
-        Returns:
-            int: How many committed pages link to it.
-        """
+        """Count the pages linking to a URL."""
         if url in inlinks:
             return len(inlinks[url])
         return 0
 
     def inlinks_of(self, url):
         """Return the pages linking to a URL.
-
-        Args:
-            url (str): The URL (indexed or not).
 
         Returns:
             list[str]: The URLs of the committed pages that link to it.
@@ -368,14 +297,7 @@ class Index:
             return prints
 
     def urls_in(self, group):
-        """Return the committed URLs of one group.
-
-        Args:
-            group (int): The group number, 0 to GROUPS - 1.
-
-        Returns:
-            list[str]: Its URLs (none for an empty group).
-        """
+        """Return the committed URLs of one group."""
         with self._reader() as root:
             groups = root["groups"]
             if group in groups:
@@ -386,12 +308,6 @@ class Index:
         """Return the URLs that are not committed here.
 
         A page that is only pending counts as missing: it is not searchable.
-
-        Args:
-            urls (list[str]): URLs another barrel has committed.
-
-        Returns:
-            list[str]: Those not in docs, in the same order.
         """
         with self._reader() as root:
             docs = root["docs"]
@@ -403,9 +319,6 @@ class Index:
 
     def pages(self, urls):
         """Return the committed pages among some URLs, whole.
-
-        Args:
-            urls (list[str]): The URLs asked for.
 
         Returns:
             list[dict]: {url, title, snippet, words, links} of each one committed here (the others are skipped).
@@ -440,8 +353,6 @@ class Index:
 
         Args:
             counts (dict[str, int]): For each query, how many times it was served.
-            seconds (float): Total time of the searches.
-            searches (int): How many searches that is.
         """
         with self.lock:
             try:

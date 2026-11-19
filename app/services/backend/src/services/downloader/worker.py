@@ -44,29 +44,7 @@ log = logging.getLogger(__name__)
 
 
 class Worker(Loop):
-    """One crawling thread.
-
-    Attributes:
-        gateways (Callable[[], list[str]]): The Gateways this Downloader uses right now.
-        gateway_stubs (Stubs): One GatewayStub per Gateway.
-        outbox (Outbox): The page buffer and reliable multicast, shared by every worker of the Downloader.
-        fetch_timeout (float): Seconds a web server may take before the link counts as dead.
-        rpc_timeout (float): Seconds for a Gateway call, on top of NextUrl's own wait.
-        robots (RobotsCheck): The robots.txt rules, shared by the workers of the Downloader; asks the Gateway about a
-            site it does not know and publishes the robots.txt of a site nobody has.
-        next_url_wait (float): Seconds the Gateway holds NextUrl while its queue is empty.
-        gateway_retry (float): Seconds to wait after a Gateway did not answer (or after an unexpected error), before
-            going on; also the longest sleep while the Outbox's buffer is full.
-        max_words (int): Most words of a page that are kept.
-        retry_pauses (tuple[float, ...]): Pauses between the tries of one download.
-        retry_codes (tuple[int, ...]): HTTP error codes that are tried again.
-        user_agent (str): The User-Agent sent to the web servers.
-        max_title (int): Most characters of a page's title that are kept.
-        max_snippet (int): Most characters of a page's snippet that are kept.
-        max_url_length (int): Longest URL accepted, in characters.
-        stopping (threading.Event): Set by stop(); the worker ends at its next round.
-        turn (int): Which Gateway of the list to ask next.
-    """
+    """One crawling thread."""
 
     def __init__(
         self,
@@ -91,20 +69,13 @@ class Worker(Loop):
         """Create the thread; start() runs it.
 
         Args:
-            name (str): Thread name, shown in logs.
-            gateways (Callable[[], list[str]]): The Gateways this Downloader uses right now (host:port).
             outbox (Outbox): The page buffer and reliable multicast to the pool.
-            fetch_timeout (float): Seconds a web server may take to answer.
-            rpc_timeout (float): Seconds for a Gateway call.
             next_url_wait (float): Seconds the Gateway holds NextUrl while its queue is empty.
             gateway_retry (float): Seconds to wait after a Gateway did not answer, before going on.
             max_words (int): Most words of a page that are kept (and searchable).
             retry_pauses (tuple[float, ...]): Pauses in seconds between the tries of one download.
-            retry_codes (tuple[int, ...]): HTTP error codes that are tried again.
-            user_agent (str): The User-Agent sent to the web servers.
             max_title (int): Most characters of a page's title that are kept.
             max_snippet (int): Most characters of a page's snippet that are kept.
-            max_url_length (int): Longest URL accepted, in characters.
             robots_local_ttl (float): Seconds the robots.txt rules of a site are kept before asking the Gateway again
                 (only used when ``robots`` is None).
             robots (RobotsCheck | None): The robots.txt rules, shared with the other workers of the Downloader, so a
@@ -158,10 +129,6 @@ class Worker(Loop):
         """Tell the Gateway a URL came from that its page is searchable now (wakes its live stats).
 
         The Outbox calls it from a publisher thread, once every barrel committed the page.
-
-        Args:
-            address (str): host:port of that Gateway.
-            url (str): The URL.
         """
         try:
             self.gateway_stubs.get(address).Indexed(googol_pb2.UrlRequest(url=url), timeout=self.rpc_timeout)
@@ -190,7 +157,7 @@ class Worker(Loop):
         if url == "":
             return  # the queue stayed empty for next_url_wait seconds: ask again
         try:
-            # shortcut: if the Gateway fails right now, the URL (already out of its queue) is skipped like a dead link
+            # ponytail: if the Gateway fails right now, the URL (already out of its queue) is skipped like a dead link
             if not self.robots.allowed(stub, url):
                 log.info("blocked by robots.txt", extra={"url": url})
                 return
@@ -211,6 +178,6 @@ class Worker(Loop):
         try:
             stub.AddUrls(googol_pb2.UrlList(urls=page["links"]), timeout=self.rpc_timeout)
         except Exception as e:
-            # shortcut: the links of this page are lost if its Gateway fails right now; retry AddUrls if that matters
+            # ponytail: the links of this page are lost if its Gateway fails right now; retry AddUrls if that matters
             log.warning("links lost", extra={"url": url, "error": repr(e)})
         self.outbox.submit(page, functools.partial(self._report_indexed, address, url))

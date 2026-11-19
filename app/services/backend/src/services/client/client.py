@@ -41,13 +41,6 @@ class Client:
 
     In a terminal the menu has one highlighted option that the left and right arrows change, and the arrows go
     through the pages of a search. With input from a pipe or a file it reads whole lines instead.
-
-    Attributes:
-        gateway (GatewayClient): Calls the client's Gateways with failover.
-        page_size (int): Results per page: what the Gateway answers a search with (it must be the same number).
-        fetch_pages (int): Pages asked for in each Search call; the ones not shown yet wait in memory.
-        keys (KeyReader): Reads the arrow keys.
-        lines (LineInput): Reads typed text; the up and down arrows bring back what was typed before.
     """
 
     def __init__(
@@ -65,11 +58,8 @@ class Client:
         """Use the Gateways gateways() gives at each call.
 
         Args:
-            gateways (Callable[[], list[str]]): The client's Gateways right now (host:port).
-            timeout (float): Seconds per call to a Gateway.
             keys (KeyReader | None): Where the keys come from; the terminal if None.
             page_size (int): Results per page of a search (the Gateway's PAGE_SIZE).
-            rounds (int): Times every Gateway is tried before giving up.
             pause_max (float): Seconds: the longest pause between those rounds (they double from 1 s).
             escape_wait (float): Seconds the terminal keys wait after ESC for the rest of an arrow sequence (only
                 used when ``keys`` is None).
@@ -118,11 +108,7 @@ class Client:
                 print("Erro:", e)
 
     def _show_error(self, error):
-        """Show the error of a call; a Gateway that is waiting for its Barrels to catch up gets a plain explanation.
-
-        Args:
-            error (grpc.RpcError): The error, after GatewayClient gave up on every Gateway.
-        """
+        """Show the error of a call; a Gateway that is waiting for its Barrels to catch up gets a plain explanation."""
         if error.code() == grpc.StatusCode.UNAVAILABLE and error.details().startswith(RECOVERING_PREFIX):
             print("O sistema está a recuperar: os Barrels estão a sincronizar-se uns com os outros.")
             print("As pesquisas voltam a funcionar daqui a pouco. Tenta outra vez.")
@@ -130,12 +116,7 @@ class Client:
             print("Erro:", error.code().name, error.details())
 
     def _menu_choice(self):
-        """Ask which menu option to run.
-
-        Returns:
-            str | None: The key of the option ("1" ... "0"; anything else the user typed in line mode), or None at
-            the end of the input.
-        """
+        """Ask which menu option to run."""
         if not self.keys.is_interactive():
             print(MENU)
             return self._ask("Opção: ", "menu")
@@ -168,13 +149,6 @@ class Client:
 
         In a terminal: right arrow = next page, left arrow = previous page, Enter or Esc = back. Otherwise a line is
         read: s = next, a = previous, anything else = back.
-
-        Args:
-            has_next (bool): There may be a next page.
-            has_previous (bool): There is a previous page.
-
-        Returns:
-            str: "next", "previous" or "back".
         """
         options = []
         if not self.keys.is_interactive():
@@ -205,15 +179,7 @@ class Client:
                 return "back"
 
     def _ask(self, prompt, kind):
-        """Read a line typed by the user.
-
-        Args:
-            prompt (str): Shown before the input.
-            kind (str): Which history the up and down arrows use: "url", "search", "menu" or "page".
-
-        Returns:
-            str | None: The line without surrounding spaces, or None at the end of the input.
-        """
+        """Read a line typed by the user."""
         try:
             return self.lines.ask(prompt, kind).strip()
         except EOFError:
@@ -269,11 +235,6 @@ class Client:
 
         A page is filed only if the answer has it (a full page, or the last one, which is shorter): a page the
         Gateway left out because it cut the request is fetched when the user gets there.
-
-        Args:
-            query (str): What the user typed.
-            first (int): The first page wanted, from 0.
-            fetched (dict[int, list[googol_pb2.Result]]): The pages already here, by number; filled in.
         """
         request = googol_pb2.SearchRequest(query=query, page=first, page_count=self.fetch_pages)
         results = self.gateway.call("Search", request).results
@@ -303,11 +264,7 @@ class Client:
             print()
 
     def _print_stats(self, s):
-        """Show one statistics message: indexed pages, a table of the barrels, top 10 searches.
-
-        Args:
-            s (googol_pb2.StatsResponse): The statistics.
-        """
+        """Show one statistics message: indexed pages, a table of the barrels, top 10 searches."""
         print("\n--- %s ---" % time.strftime("%H:%M:%S"))
         print("Páginas indexadas:", s.indexed_pages)
         print("Barrels:")

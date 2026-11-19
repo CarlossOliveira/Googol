@@ -43,9 +43,15 @@ app/services/backend/   (dentro de app/services/; ver o README para o resto do r
 
 ## Camadas de abstração
 
-O código está organizado em camadas, de baixo para cima: **componentes genéricos** (camada 1, em `common/`, não sabem o que é um URL ou um Barrel) → **peças de negócio** de cada serviço (camada 2, em `components/`) → **acoplamento** (camada 3, `Gateway`, `Worker`, `Barrel` e `Client`, que só ligam as peças e guardam a política). Uma peça só conhece as de camadas inferiores.
+O código tem três camadas, de baixo para cima:
 
-Setas cheias = "usa" (import ou herança); setas a tracejado = ligação em execução, sem import (a camada de baixo recebe-a por argumento).
+1. **Camada 1** (`common/`): componentes genéricos que não sabem o que é um URL ou um Barrel.
+2. **Camada 2** (`components/`): as peças de negócio de cada serviço.
+3. **Camada 3** (`Gateway`, `Worker`, `Barrel`, `Client`): só ligam as peças e guardam a política.
+
+Uma peça só conhece as camadas inferiores.
+
+Uma seta cheia é "usa" (import ou herança). Uma seta tracejada é uma ligação em execução, sem import: a camada de baixo recebe-a por argumento.
 
 ```mermaid
 flowchart TB
@@ -161,7 +167,7 @@ flowchart TB
     class GrpcStubs,BS4,ZODB ext
 ```
 
-Os atalhos deliberados estão assinalados no código com comentários `shortcut:`, que indicam o limite e quando vale a pena melhorar.
+Os atalhos deliberados levam um comentário `ponytail:` com o limite conhecido.
 
 ---
 

@@ -16,23 +16,12 @@ DOWN = (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED, grpc.Sta
 
 
 class GatewayClient:
-    """Calls the client's Gateways in order until one answers.
-
-    Attributes:
-        gateways (Callable[[], list[str]]): The client's Gateways right now (the config is re-read).
-        timeout (float): Seconds per call.
-        rounds (int): Times every Gateway is tried before giving up.
-        pause_max (float): Seconds: the longest pause between rounds, which doubles each time (1 s, 2 s, 4 s...).
-        stubs (Stubs): One GatewayStub per Gateway.
-    """
+    """Calls the client's Gateways in order until one answers."""
 
     def __init__(self, gateways, timeout, rounds=3, pause_max=10, reconnect_backoff=RECONNECT_BACKOFF):
         """Call the Gateways gateways() gives at each call.
 
         Args:
-            gateways (Callable[[], list[str]]): The client's Gateways right now (host:port).
-            timeout (float): Seconds per call.
-            rounds (int): Times every Gateway is tried before giving up.
             pause_max (float): Seconds: the longest pause between rounds (it doubles from 1 s up to this).
             reconnect_backoff (float): Seconds between two tries to reconnect to a Gateway that is down.
         """
@@ -48,13 +37,6 @@ class GatewayClient:
         A Gateway failing with a code in DOWN is skipped; after ``rounds`` rounds over every Gateway, with an
         exponential pause between rounds (1 s, 2 s, 4 s... up to ``pause_max``), the last error is raised. Any other
         error is raised at once.
-
-        Args:
-            method (str): Gateway RPC name, e.g. "Search".
-            request (google.protobuf.message.Message): Its request.
-
-        Returns:
-            google.protobuf.message.Message: The Gateway's answer.
 
         Raises:
             grpc.RpcError: No Gateway answered (the last error), or one answered with another error.
@@ -82,13 +64,6 @@ class GatewayClient:
         stream or at the start, is skipped; ``rounds`` rounds over every Gateway without a single message and the last
         error is raised. Any message received gives a fresh ``rounds`` and restarts the pauses, which are exponential
         like those of ``call``. Closing the generator (or Ctrl+C in the loop that reads it) cancels the call.
-
-        Args:
-            method (str): Gateway RPC name, e.g. "WatchStats".
-            request (google.protobuf.message.Message): Its request.
-
-        Yields:
-            google.protobuf.message.Message: Each message the Gateway streams.
 
         Raises:
             grpc.RpcError: No Gateway streamed (the last error), or one failed with another error.

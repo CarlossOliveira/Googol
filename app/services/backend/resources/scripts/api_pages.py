@@ -21,14 +21,7 @@ SECTIONS = [
 
 
 def modules(src):
-    """Return the dotted names of the modules under src/services.
-
-    Args:
-        src (pathlib.Path): The import root (backend/src).
-
-    Returns:
-        list[str]: Sorted, e.g. "services.gateway.gateway".
-    """
+    """Return the dotted names of the modules under src/services."""
     names = []
     for path in sorted((src / "services").rglob("*.py")):
         names.append(".".join(path.relative_to(src).with_suffix("").parts))
@@ -36,12 +29,7 @@ def modules(src):
 
 
 def write_pages(src, out):
-    """Write one page per module and the index.
-
-    Args:
-        src (pathlib.Path): The import root (backend/src).
-        out (pathlib.Path): Folder of the API pages (created if missing).
-    """
+    """Write one page per module and the index."""
     out.mkdir(parents=True, exist_ok=True)
     names = modules(src)
     for name in names:

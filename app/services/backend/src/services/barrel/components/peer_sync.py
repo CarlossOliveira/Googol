@@ -22,7 +22,7 @@ from stubs.proto import googol_pb2, googol_pb2_grpc
 log = logging.getLogger(__name__)
 #: Most pages fetched in one GetPages (and the most URLs a barrel accepts in one), when the caller does not say
 #: (``SYNC_BATCH``). Every barrel must use the same value.
-# shortcut: a page can have 20 000 words, so 10 pages stay well under the 4 MB gRPC limit; size the batches by bytes
+# ponytail: a page can have 20 000 words, so 10 pages stay well under the 4 MB gRPC limit; size the batches by bytes
 # if pages ever grow.
 BATCH = 10
 #: Seconds a peer may take to answer the first question of a round (``Fingerprints``), when the caller does not say
@@ -31,19 +31,7 @@ PROBE_TIMEOUT = 2
 
 
 class PeerSync:
-    """Pulls from the other barrels the pages this one lacks. Thread-safe: the Index has its own lock.
-
-    Attributes:
-        index (Index): The index being completed.
-        peers (Callable[[], list[str]]): The other barrels right now (host:port), re-read at every round.
-        timeout (float): Seconds a peer may take to answer a call.
-        probe_timeout (float): Seconds a peer may take to answer the first call of a round, Fingerprints (the others
-            get ``timeout``): a peer that is down costs this much and no more.
-        batch (int): Most pages fetched in one GetPages.
-        max_text (int): Most characters kept of a page's title and snippet.
-        max_url_length (int): Longest URL accepted, in characters.
-        stubs (Stubs): One BarrelStub per peer.
-    """
+    """Pulls from the other barrels the pages this one lacks. Thread-safe: the Index has its own lock."""
 
     def __init__(
         self,
@@ -59,12 +47,7 @@ class PeerSync:
         """Start with nothing synced; run() does a round.
 
         Args:
-            index (Index): The index to complete.
-            peers (Callable[[], list[str]]): The other barrels right now (host:port).
-            timeout (float): Seconds a peer may take to answer.
-            batch (int): Most pages fetched in one GetPages.
             max_text (int): Most characters kept of a page's title and snippet.
-            max_url_length (int): Longest URL accepted, in characters.
             probe_timeout (float): Seconds a peer may take to answer the first call of a round (Fingerprints).
             reconnect_backoff (float): Seconds between two tries to reconnect to a peer that is down.
         """
@@ -99,9 +82,6 @@ class PeerSync:
     def sync_with(self, address):
         """Pull from one peer every page it has and this barrel lacks.
 
-        Args:
-            address (str): The peer's host:port.
-
         Returns:
             bool: True if it was synced, or did not answer at all. False if it failed after answering.
         """
@@ -128,15 +108,7 @@ class PeerSync:
         return True
 
     def _pull_group(self, stub, group):
-        """Fetch the pages of one group that this barrel lacks.
-
-        Args:
-            stub (googol_pb2_grpc.BarrelStub): The peer.
-            group (int): The group whose fingerprints differ.
-
-        Returns:
-            int: How many pages were added here.
-        """
+        """Fetch the pages of one group that this barrel lacks."""
         urls = stub.GroupUrls(googol_pb2.GroupRequest(group=group), timeout=self.timeout).urls
         wanted = []
         for url in self.index.missing(list(urls)):

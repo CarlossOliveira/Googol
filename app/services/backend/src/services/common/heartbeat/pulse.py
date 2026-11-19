@@ -9,22 +9,13 @@ from dataclasses import dataclass, field
 
 @dataclass
 class Pulse:
-    """The last heartbeat seen from one sender.
-
-    Attributes:
-        last (float): time.monotonic() of the last heartbeat; -inf after stop().
-        report (dict | None): What the sender reported with it, if anything.
-    """
+    """The last heartbeat seen from one sender."""
 
     last: float = field(default_factory=time.monotonic)
     report: dict = None
 
     def beat(self, report=None):
-        """Record a heartbeat now.
-
-        Args:
-            report (dict | None): What the sender reported with it.
-        """
+        """Record a heartbeat now."""
         self.last = time.monotonic()
         self.report = report
 

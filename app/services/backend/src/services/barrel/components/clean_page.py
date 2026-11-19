@@ -15,9 +15,7 @@ def clean_page(page, max_text=MAX_TEXT, max_url_length=MAX_URL_LENGTH):
     """Return a page with a safe URL, cleaned title and snippet, and only the safe links.
 
     Args:
-        page (googol_pb2.Page): The page as it came over gRPC.
         max_text (int): Most characters stored of the title and of the snippet.
-        max_url_length (int): Longest URL accepted, in characters.
 
     Returns:
         dict | None: {url, title, snippet, words, links}, or None if the page's own URL is not safe (it must be

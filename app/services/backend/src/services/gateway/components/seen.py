@@ -9,13 +9,7 @@ from collections import OrderedDict
 
 
 class Seen:
-    """Thread-safe set of the last URLs queued by this Gateway, the oldest forgotten first.
-
-    Attributes:
-        lock (threading.Lock): Guards urls.
-        max_size (int): Most URLs remembered; 0 means no limit.
-        urls (OrderedDict[str, None]): The URLs, oldest first (the values are not used).
-    """
+    """Thread-safe set of the last URLs queued by this Gateway, the oldest forgotten first."""
 
     def __init__(self, max_size=0):
         """Start empty.
@@ -25,14 +19,11 @@ class Seen:
         """
         self.lock = threading.Lock()
         self.max_size = max_size
-        # shortcut: first in, first out (a URL seen again keeps its place); an LRU would keep the busy ones longer
+        # ponytail: first in, first out (a URL seen again keeps its place); an LRU would keep the busy ones longer
         self.urls = OrderedDict()
 
     def add(self, url):
         """Remember a URL, unless it is already there.
-
-        Args:
-            url (str): The URL, already normalised (no fragment).
 
         Returns:
             bool: True if it was new (and is now remembered).
@@ -47,9 +38,6 @@ class Seen:
     def add_many(self, urls):
         """Remember several URLs at once, taking the lock once; the ones already there are skipped.
 
-        Args:
-            urls (Iterable[str]): The URLs, already normalised (no fragment).
-
         Returns:
             list[str]: The ones that were new (and are now remembered), in order, each once.
         """
@@ -63,11 +51,7 @@ class Seen:
         return fresh
 
     def remove(self, url):
-        """Forget a URL, so a later add accepts it again (it was not queued after all).
-
-        Args:
-            url (str): The URL, as it was added.
-        """
+        """Forget a URL, so a later add accepts it again (it was not queued after all)."""
         with self.lock:
             self.urls.pop(url, None)
 

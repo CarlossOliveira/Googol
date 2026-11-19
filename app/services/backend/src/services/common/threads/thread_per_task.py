@@ -13,30 +13,14 @@ class ThreadPerTask(futures.Executor):
 
     Unlike a ThreadPoolExecutor, no thread stays alive between tasks. submit() waits for a free slot when all of them
     are running (the gRPC server is also given maximum_concurrent_rpcs, so it refuses extra calls before that).
-
-    Attributes:
-        slots (threading.BoundedSemaphore): One per thread that may run at once.
     """
 
     def __init__(self, limit):
-        """Allow limit threads at once.
-
-        Args:
-            limit (int): Most tasks running at the same time.
-        """
+        """Allow limit threads at once."""
         self.slots = threading.BoundedSemaphore(limit)
 
     def submit(self, fn, *args, **kwargs):
-        """Run ``fn(*args, **kwargs)`` in a new daemon thread, once a slot is free.
-
-        Args:
-            fn (Callable): The task.
-            *args (object): Its positional arguments.
-            **kwargs (object): Its keyword arguments.
-
-        Returns:
-            concurrent.futures.Future: Its result or exception, once it ends.
-        """
+        """Run ``fn(*args, **kwargs)`` in a new daemon thread, once a slot is free."""
         future = futures.Future()
         self.slots.acquire()
         thread = threading.Thread(target=self._run, args=(future, fn, args, kwargs), daemon=True)
@@ -44,14 +28,7 @@ class ThreadPerTask(futures.Executor):
         return future
 
     def _run(self, future, fn, args, kwargs):
-        """Body of each thread: run the task, settle its future, free the slot.
-
-        Args:
-            future (concurrent.futures.Future): Where the result or exception goes.
-            fn (Callable): The task.
-            args (tuple): Its positional arguments.
-            kwargs (dict): Its keyword arguments.
-        """
+        """Body of each thread: run the task, settle its future, free the slot."""
         try:
             if future.set_running_or_notify_cancel():
                 try:

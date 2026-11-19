@@ -22,13 +22,7 @@ def start_logging(folder, kind, address, max_bytes=MAX_BYTES, backups=BACKUPS):
 
     Args:
         folder (pathlib.Path): The log folder (``LOG_DIR`` in googol.properties); created if it does not exist.
-        kind (str): "gateway", "downloader" or "barrel".
-        address (str): host:port of this instance.
         max_bytes (int): Bytes of the log file before it is rotated.
-        backups (int): Rotated files kept next to the current one.
-
-    Returns:
-        pathlib.Path: The log file.
     """
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / (kind + "-" + address.replace(":", "-") + ".jsonl")

@@ -3,7 +3,7 @@ extend-exclude = ["src/stubs/proto/*_pb2*.py", "docs/_build", "docs/api"]  # gen
 
 [lint]
 select = ["E4", "E7", "E9", "F", "W", "D"]
-ignore = ["E731", "E741"]  # deliberate short lambda / comprehension names
+ignore = ["E731", "E741", "D417"]  # E731, E741: short names; D417: Args only list the arguments the name does not explain
 
 [lint.pydocstyle]
 convention = "google"

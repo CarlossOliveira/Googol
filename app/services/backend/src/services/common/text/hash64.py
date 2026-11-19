@@ -10,9 +10,6 @@ import hashlib
 def hash64(text):
     """Return a 64-bit number for a text.
 
-    Args:
-        text (str): Any text.
-
     Returns:
         int: The first 8 bytes of the text's BLAKE2b digest, as an unsigned number (0 to 2**64 - 1).
     """

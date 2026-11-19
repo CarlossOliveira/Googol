@@ -11,10 +11,6 @@ def clean_text(text, limit):
     terminal or break a log line. This does NOT escape HTML: the text is plain text, and whoever shows it in a Web
     page must escape it (the Meta 2 templates do, by default).
 
-    Args:
-        text (str): Any text, e.g. a page title.
-        limit (int): Most characters kept.
-
     Returns:
         str: The cleaned text, at most limit characters, without leading or trailing spaces.
     """

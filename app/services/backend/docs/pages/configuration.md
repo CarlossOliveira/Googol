@@ -2,9 +2,11 @@
 
 O ficheiro é local e não vai para o git. O modelo é `googol.properties.example`, na mesma pasta; o `setup.sh` copia-o se o ficheiro faltar.
 
-Um só ficheiro. O modelo traz valores que funcionam numa só máquina (`localhost`); noutras máquinas, muda `GATEWAYS` e `BARRELS`. Formato `chave=valor`, comentários com `#` ou `!`. É relido enquanto o sistema corre: acrescentar, tirar ou mudar uma instância de sítio passa a contar sem reiniciar nada. As definições do fim são lidas quando cada processo arranca.
+O modelo traz valores que funcionam numa só máquina (`localhost`). Noutras máquinas, muda `GATEWAYS` e `BARRELS`. O formato é `chave=valor`, com comentários `#` ou `!`.
 
-**Cada instância é identificada pela sua localização na rede, `host:port`**, e arranca com ela (ver [Instalação e execução](installation.md)). A configuração diz que Gateways e Barrels existem, e cada instância usa sempre todas as do tipo com que fala:
+O sistema relê o ficheiro enquanto corre, por isso acrescentar, tirar ou mudar uma instância de sítio conta sem reiniciar nada. As definições dos limites e da recuperação são lidas quando cada processo arranca.
+
+Cada instância arranca com a sua localização na rede, `host:port` (ver [Instalação e execução](installation.md)). A configuração lista as Gateways e os Barrels, e cada instância usa todas as do tipo com que fala:
 
 ```properties
 # Instâncias: todas as Gateways e todos os Barrels
@@ -35,7 +37,7 @@ BARRELS=localhost:9101,localhost:9102,localhost:9105
 | `BARREL_TIMEOUT`      | Segundos até uma chamada gRPC a um Barrel ou Gateway contar como falhada                                                                    | `5`    |
 | `FETCH_TIMEOUT`       | Segundos até um servidor Web que não responde contar como link morto                                                                       | `10`   |
 
-Limites e pausas (lidos no arranque de cada processo). Todas as definições estão no `googol.properties`; no código ficam só os valores que são o formato dos dados ou do protocolo (por exemplo, os 256 grupos do PeerSync):
+Limites e pausas, lidos no arranque de cada processo. No código ficam só os valores que são o formato dos dados ou do protocolo, como os 256 grupos do PeerSync:
 
 | Definição              | Quem                | Significado                                                                                                              | Exemplo |
 | ---------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------- |
@@ -68,7 +70,7 @@ Limites e pausas (lidos no arranque de cada processo). Todas as definições est
 | `GATEWAY_PAUSE_MAX`  | Cliente             | Maior pausa, em segundos, entre duas voltas do cliente às suas Gateways                                                | `10`  |
 | `ESCAPE_WAIT`        | Cliente             | Segundos que o cliente espera depois de um ESC pelo resto de uma seta; se não vier nada, foi a tecla Esc (aumentar em ssh lento) | `0.05` |
 
-Definições da recuperação de Barrels (lidas no arranque de cada processo):
+Definições da recuperação de Barrels, lidas no arranque de cada processo:
 
 | Definição          | Significado                                                                                                                  | Exemplo |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ------- |

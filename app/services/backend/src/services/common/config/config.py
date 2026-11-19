@@ -13,20 +13,10 @@ class Config:
 
     get() always answers from the file as it is now: it compares the file's modification time with the one it read
     last and reads it again when they differ. Thread-safe.
-
-    Attributes:
-        path (str | pathlib.Path): The file.
-        lock (threading.Lock): Guards mtime and values.
-        mtime (int | None): Modification time (ns) of the version in values; None before the first read.
-        values (dict[str, str]): The keys and values of that version.
     """
 
     def __init__(self, path):
-        """Prepare to read path; nothing is read until the first get().
-
-        Args:
-            path (str | pathlib.Path): The .properties file.
-        """
+        """Prepare to read path; nothing is read until the first get()."""
         self.path = path
         self.lock = threading.Lock()
         self.mtime = None
@@ -34,9 +24,6 @@ class Config:
 
     def has(self, key):
         """Tell whether the file has a key right now.
-
-        Args:
-            key (str): The key.
 
         Returns:
             bool: True if the key is in the file.
@@ -51,12 +38,6 @@ class Config:
         """Return the current value of a key, reading the file again first if it changed.
 
         If the file is missing for a moment (an editor replacing it while saving), the last version read is used.
-
-        Args:
-            key (str): The key.
-
-        Returns:
-            str: Its value, without surrounding spaces.
 
         Raises:
             KeyError: The file does not have the key.
@@ -77,12 +58,6 @@ class Config:
     def get_list(self, key):
         """Return a comma-separated value as a list, e.g. host:port addresses.
 
-        Args:
-            key (str): The key.
-
-        Returns:
-            list[str]: The items, stripped, empty ones dropped.
-
         Raises:
             KeyError: The file does not have the key.
         """
@@ -94,9 +69,6 @@ class Config:
 
     def _read(self):
         """Read the whole file. Call with lock held.
-
-        Returns:
-            dict[str, str]: Every key and value; comment and empty lines skipped.
 
         Raises:
             OSError: The file cannot be read.

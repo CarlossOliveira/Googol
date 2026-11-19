@@ -11,11 +11,5 @@ def words(text):
 
     A word is a run of letters, digits or ``_`` (accented letters included), so "Carlos-Oliveira" gives
     ["carlos", "oliveira"].
-
-    Args:
-        text (str): Any text.
-
-    Returns:
-        list[str]: Its words, repeats included.
     """
     return re.findall(r"\w+", text.lower())

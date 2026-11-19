@@ -1,11 +1,10 @@
 # Contrato gRPC
 
-Os serviços `Gateway` e `Barrel` e as suas mensagens, tal como estão em `src/stubs/proto/googol.proto`. O código Python
-correspondente (`googol_pb2*.py`) é gerado por `src/stubs/proto/generate.sh`.
+Os serviços `Gateway` e `Barrel` e as suas mensagens, como estão em `src/stubs/proto/googol.proto`.
 
 ## API da Gateway (gRPC)
 
-O contrato está em `app/services/backend/src/stubs/proto/googol.proto` (serviços `Gateway` e `Barrel`). O código Python gerado (`googol_pb2*.py`) **não** é versionado (está no `app/services/backend/src/stubs/proto/.gitignore`): é gerado por `./src/stubs/proto/generate.sh`, a correr a partir de `app/services/backend/` depois da instalação e sempre que o `.proto` mudar.
+O código Python gerado (`googol_pb2*.py`) não está no git (`app/services/backend/src/stubs/proto/.gitignore`). Corre `./src/stubs/proto/generate.sh` a partir de `app/services/backend/` depois da instalação e sempre que o `.proto` mudar.
 
 ```python
 import grpc
@@ -37,7 +36,7 @@ gateway.Health(empty_pb2.Empty())  # estado de saúde
 | `Search(query, page, page_count, all)` | `results`: lista de `{url, title, snippet}`, 10 por página, numa lista só: `page_count` páginas a partir de `page` (0 = só uma), ou todas a partir de `page` com `all`, até `MAX_SEARCH_PAGES`; uma lista mais curta que o pedido quer dizer que os resultados acabaram; páginas com todas as palavras, em qualquer ordem                                                                                                                                                    |
 | `Inlinks(url)`            | `urls`: lista de URLs que ligam para `url`                                                                                                                                                                                                                    |
 | `Stats()`                 | `{top_searches, barrels: [{address, size, avg_ds}], indexed_pages}`: `top_searches` soma as contagens de todos os Barrels (a Gateway não conta pesquisas), `avg_ds` é o tempo médio de resposta às pesquisas que o próprio Barrel mediu (décimas de segundo) |
-| `WatchStats()`            | *stream* de `Stats`: as atuais de imediato e depois uma mensagem **só quando mudam** (uma pesquisa, uma página que fica pesquisável, um Barrel que entra ou sai, mesmo se a mudança veio de outra Gateway: a Gateway volta a perguntar aos Barrels a cada `DISCONNECT_CHECK` s e só envia se a resposta mudou), até o cliente cancelar                                                            |
+| `WatchStats()` | *stream* de `Stats`: envia as atuais e depois só uma mensagem quando mudam (pesquisa, página pesquisável, Barrel que entra ou sai), até o cliente cancelar. Os Barrels enviam as mudanças à Gateway, por isso a mudança pode vir de outra Gateway. |
 | `Health()`                | `Struct` com `{healthy, barrels, queued}`                                                                                                                                                                                                                     |
 | `RegisterBarrel(address)` | registo e heartbeat de um Barrel (chamar a cada `HEARTBEAT_INTERVAL` s)                                                                                                                                                                                         |
 | `NextUrl()`               | o próximo URL da fila (para os workers); bloqueia até haver um, ou `""` ao fim de `NEXT_URL_WAIT` s                                                                                                                                                         |

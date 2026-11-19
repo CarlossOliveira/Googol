@@ -18,9 +18,6 @@ def channel_options(reconnect_backoff=RECONNECT_BACKOFF):
 
     Args:
         reconnect_backoff (float): Seconds between two tries to connect (gRPC adds a little jitter).
-
-    Returns:
-        list[tuple[str, int]]: The options for ``grpc.insecure_channel``.
     """
     milliseconds = int(reconnect_backoff * 1000)
     return [
@@ -31,20 +28,12 @@ def channel_options(reconnect_backoff=RECONNECT_BACKOFF):
 
 
 class Stubs:
-    """A cache of stubs, one per address. Thread-safe; gRPC channels are thread-safe too, so threads share them.
-
-    Attributes:
-        stub_class (type): The generated stub class, e.g. ``googol_pb2_grpc.BarrelStub``.
-        reconnect_backoff (float): Seconds between two tries to reconnect a channel whose server is down.
-        lock (threading.Lock): Guards stubs.
-        stubs (dict[str, object]): The stub of each host:port.
-    """
+    """A cache of stubs, one per address. Thread-safe; gRPC channels are thread-safe too, so threads share them."""
 
     def __init__(self, stub_class, reconnect_backoff=RECONNECT_BACKOFF):
         """Start empty.
 
         Args:
-            stub_class (type): The generated stub class, e.g. ``googol_pb2_grpc.BarrelStub``.
             reconnect_backoff (float): Seconds between two tries to reconnect a channel whose server is down.
         """
         self.stub_class = stub_class
@@ -53,14 +42,7 @@ class Stubs:
         self.stubs = {}
 
     def get(self, address):
-        """Return the stub of an address, opening its (insecure) channel the first time.
-
-        Args:
-            address (str): host:port.
-
-        Returns:
-            object: An instance of stub_class.
-        """
+        """Return the stub of an address, opening its (insecure) channel the first time."""
         with self.lock:
             if address not in self.stubs:
                 channel = grpc.insecure_channel(address, options=channel_options(self.reconnect_backoff))

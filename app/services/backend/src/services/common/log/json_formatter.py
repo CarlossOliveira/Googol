@@ -19,14 +19,7 @@ class JsonFormatter(logging.Formatter):
     """
 
     def format(self, record):
-        """Return the record as one line of JSON.
-
-        Args:
-            record (logging.LogRecord): The record to write.
-
-        Returns:
-            str: The JSON object, without a line break inside.
-        """
+        """Return the record as one line of JSON."""
         line = {
             "time": datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds"),
             "level": record.levelname,

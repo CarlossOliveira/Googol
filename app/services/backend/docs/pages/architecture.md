@@ -2,8 +2,7 @@
 
 ## Componentes e comunicação
 
-Quatro tipos de processo, quantas instâncias se quiser de cada, todos falados por gRPC. Cada instância é identificada
-pelo seu `host:port` no `googol.properties`.
+Há quatro tipos de processo, com quantas instâncias quiseres, e todos falam por gRPC. O `googol.properties` identifica cada instância pelo seu `host:port`.
 
 ```mermaid
 flowchart LR
@@ -28,21 +27,13 @@ flowchart LR
     W -- "HTTP GET (páginas e robots.txt)" --> WEB
 ```
 
-Todos os canais gRPC religam a um processo em baixo a cada `RECONNECT_BACKOFF` segundos, por isso um Barrel ou uma
-Gateway que voltou é alcançado logo. O diagrama completo e o detalhe de cada fluxo estão em [Visão geral](overview.md) e
-[Fluxos e algoritmos](flows.md).
+Todos os canais gRPC religam a um processo em baixo a cada `RECONNECT_BACKOFF` segundos. O diagrama completo está em [Visão geral](overview.md), os fluxos em [Fluxos e algoritmos](flows.md) e as camadas em [Estrutura do código](code_structure.md).
 
-O código está em camadas, de baixo para cima: **camada 1** (`services/common`, genérico, não sabe o que é um URL ou um
-Barrel), **camada 2** (`services/<serviço>/components`, as peças de negócio) e **camada 3** (`Gateway`, `Worker`,
-`Barrel`, `Client`, que só ligam as peças). As dependências só apontam para baixo.
-
-Os diagramas seguintes são gerados a cada build a partir do código (`app/services/backend/resources/scripts/deps.py` e `pyreverse`), por isso mostram
-sempre o código atual.
+Os diagramas seguintes são gerados a cada build (`app/services/backend/resources/scripts/deps.py` e `pyreverse`) e mostram sempre o código atual.
 
 ## Dependências entre módulos
 
-Cada seta é um `import`, com os nomes completos dos módulos, agrupados por camada. Nenhuma seta deve subir de camada: a
-camada 1 não importa nada das camadas 2 e 3.
+Cada seta é um `import`, com o nome completo do módulo, agrupado por camada. Nenhuma seta sobe de camada: a camada 1 não importa as camadas 2 e 3.
 
 ```mermaid
 --8<-- "dependencies.mmd"

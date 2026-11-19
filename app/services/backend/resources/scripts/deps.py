@@ -34,27 +34,12 @@ GROUPS = [
 
 
 def module_name(path, src):
-    """Return the dotted name of a module.
-
-    Args:
-        path (pathlib.Path): A .py file under src.
-        src (pathlib.Path): The import root.
-
-    Returns:
-        str: e.g. "services.gateway.gateway".
-    """
+    """Return the dotted name of a module."""
     return ".".join(path.relative_to(src).with_suffix("").parts)
 
 
 def group_of(name):
-    """Return the group a module belongs to.
-
-    Args:
-        name (str): A dotted module name.
-
-    Returns:
-        str: One of the ids in GROUPS.
-    """
+    """Return the group a module belongs to."""
     if name.startswith("services.common."):
         return "layer1"
     if ".components." in name:
@@ -68,9 +53,6 @@ def group_of(name):
 
 def imports_of(path):
     """Return what a module imports that matters for the graph.
-
-    Args:
-        path (pathlib.Path): A .py file.
 
     Returns:
         list[str]: Dotted names of the backend modules it imports, plus the labels of the third-party
@@ -100,9 +82,6 @@ def imports_of(path):
 def node_id(name):
     """Return a Mermaid-safe id for a name.
 
-    Args:
-        name (str): A module name or library label.
-
     Returns:
         str: The name with every non-alphanumeric character replaced by "_".
     """
@@ -116,14 +95,7 @@ def node_id(name):
 
 
 def graph(src):
-    """Build the Mermaid flowchart of the backend under src.
-
-    Args:
-        src (pathlib.Path): The import root (backend/src).
-
-    Returns:
-        str: The flowchart source.
-    """
+    """Build the Mermaid flowchart of the backend under src."""
     edges = []
     members = {}
     for group, _ in GROUPS:

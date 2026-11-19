@@ -48,11 +48,7 @@ MIN_BARRELS = 2
 
 
 def default_min_barrels():
-    """Return ``MIN_BARRELS``, for an Outbox whose caller gives no function.
-
-    Returns:
-        int: The default fewest barrels the pool must list.
-    """
+    """Return ``MIN_BARRELS``, for an Outbox whose caller gives no function."""
     return MIN_BARRELS
 
 #: Most bytes of pages (roughly) sent in one call, when the caller does not say (``PUBLISH_BATCH_BYTES``): a call over
@@ -64,37 +60,6 @@ class Outbox:
     """Buffers the crawled pages and delivers them to the barrels; shared by every worker of a Downloader.
 
     Its stubs are thread-safe, and so is the buffer: the workers submit, the publisher threads deliver.
-
-    Attributes:
-        addresses (Callable[[], list[str]]): The barrels of the pool right now (the config is re-read).
-        timeout (float): Seconds a barrel may take to answer before it counts as failed.
-        max_retries (int): Failures in a row after which a barrel is expelled from the pool.
-        probe_interval (float): Seconds between the probes of an expelled barrel.
-        round_gap (float): Seconds: failures of one barrel closer together than this count as one.
-        stubs (Stubs): One BarrelStub per barrel.
-        lock (threading.Lock): Guards failures, last_failure, expelled, the buffer and the backoff. Never held while
-            calling a barrel.
-        failures (dict[str, int]): Failures counted in a row, per barrel; a barrel that commits a page starts again.
-        last_failure (dict[str, float]): time.monotonic() of the last failure counted, per barrel.
-        expelled (dict[str, float]): For each expelled barrel, time.monotonic() from which it may be probed again.
-        buffer_size (int): Pages the buffer holds before the workers stop taking URLs. A soft limit: workers that
-            checked just before it filled may each add one more.
-        publishers (int): Threads that deliver the buffered pages.
-        batch_size (int): Most pages sent to the barrels in one call.
-        batch_bytes (int): Most bytes of pages (roughly) sent in one call.
-        min_barrels (Callable[[], int]): Fewest barrels the pool must LIST right now (the config is re-read at each
-            delivery; expelled or down ones count); with fewer the pages stay
-            in the buffer and the delivery is retried. Once enough are listed, a delivery goes to the ones not expelled,
-            even if only one is left (the pages are then searchable on the live barrels only).
-        waiting (collections.deque): The pages waiting for a publisher, each a ``(page, on_delivered, size)`` tuple, oldest
-            first.
-        buffered (int): Pages in the buffer: waiting, or in a publisher's hands until delivered.
-        work (threading.Condition): On ``lock``; notified when a page is submitted or stop() is called (the publishers
-            sleep on it while the buffer is empty).
-        space (threading.Condition): On ``lock``; notified each time pages leave the buffer.
-        backoff (Backoff): The pause of the deliveries after a failure, guarded by ``lock``.
-        stopping (threading.Event): Set by stop(); the publishers deliver what is left once and end.
-        threads (list[Loop]): The publisher threads started.
     """
 
     def __init__(
@@ -115,13 +80,9 @@ class Outbox:
         """Deliver to the barrels addresses() gives at each delivery, none of them expelled; publishers start with start().
 
         Args:
-            addresses (Callable[[], list[str]]): The barrels of the pool right now (host:port).
-            timeout (float): Seconds a barrel may take to answer.
             max_retries (int): Failures in a row after which a barrel is expelled from the pool.
-            probe_interval (float): Seconds between the probes of an expelled barrel.
             round_gap (float): Seconds: failures of one barrel closer together than this count as one.
             buffer_size (int): Pages the buffer holds before the workers stop taking URLs.
-            publishers (int): Threads that deliver the buffered pages.
             barrel_wait_max (float): Seconds: longest pause between delivery tries while some barrel does not answer.
             batch_size (int): Most pages sent to the barrels in one call.
             batch_bytes (int): Most bytes of pages (roughly) sent in one call.
@@ -184,11 +145,7 @@ class Outbox:
             return self.buffered >= self.buffer_size
 
     def wait_for_room(self, timeout):
-        """Sleep until pages leave a full buffer, or ``timeout`` seconds pass (no spinning).
-
-        Args:
-            timeout (float): Most seconds to wait.
-        """
+        """Sleep until pages leave a full buffer, or ``timeout`` seconds pass (no spinning)."""
         with self.space:
             if self.buffered >= self.buffer_size:
                 self.space.wait(timeout)
@@ -200,22 +157,12 @@ class Outbox:
             self.work.notify_all()
 
     def join(self, timeout):
-        """Wait for the publishers to end, after stop().
-
-        Args:
-            timeout (float): Most seconds to wait for each publisher.
-        """
+        """Wait for the publishers to end, after stop()."""
         for publisher in self.threads:
             publisher.join(timeout=timeout)
 
     def _take_batch(self):
-        """Take the oldest buffered pages that go together in one call, waiting while the buffer is empty.
-
-        Returns:
-            list[tuple] | None: The ``(page, on_delivered, size)`` of up to ``batch_size`` pages whose sizes add up to
-            at most ``batch_bytes`` (the first one always goes, however big). None once stop() was called and
-            nothing is left.
-        """
+        """Take the oldest buffered pages that go together in one call, waiting while the buffer is empty."""
         with self.work:
             while not self.waiting:
                 if self.stopping.is_set():
@@ -230,11 +177,7 @@ class Outbox:
             return batch
 
     def _publish_step(self):
-        """Take the oldest pages of the buffer and deliver them, retrying after pauses until it works.
-
-        Returns:
-            bool: False once stop() was called and the buffer is empty, otherwise True.
-        """
+        """Take the oldest pages of the buffer and deliver them, retrying after pauses until it works."""
         batch = self._take_batch()  # blocks while the buffer is empty
         if batch is None:
             return False
@@ -260,14 +203,7 @@ class Outbox:
         return True
 
     def _deliver_until_done(self, pages):
-        """Deliver pages, pausing (Backoff) after each failure and trying again.
-
-        Args:
-            pages (list[dict]): The pages.
-
-        Returns:
-            bool: True once they were delivered. False if stop() was called and the last try failed.
-        """
+        """Deliver pages, pausing (Backoff) after each failure and trying again."""
         while True:
             if not self.stopping.is_set():
                 with self.lock:
@@ -288,9 +224,6 @@ class Outbox:
 
         Args:
             page (dict): {url, title, snippet, words, links}, as web.parse returns it.
-
-        Returns:
-            bool: See deliver_many.
         """
         return self.deliver_many([page])
 
@@ -330,18 +263,7 @@ class Outbox:
         return len(failed) == 0
 
     def _call_all(self, addresses, method, request, warning, urls):
-        """Call a method on every barrel at the same time, and count a failure for each one that did not answer.
-
-        Args:
-            addresses (list[str]): The barrels to call.
-            method (str): The BarrelStub method, e.g. "IndexPages".
-            request (google.protobuf.message.Message): Its request.
-            warning (str): What to log for a barrel that failed.
-            urls (list[str]): The URLs of the pages, for the log.
-
-        Returns:
-            list[str]: The barrels that failed (unreachable, or answered with an error: no ACK either way).
-        """
+        """Call a method on every barrel at the same time, and count a failure for each one that did not answer."""
         errors = {}
         threads = []
         if len(addresses) == 1:
@@ -365,14 +287,7 @@ class Outbox:
         return failed
 
     def _call_one(self, address, method, request, errors):
-        """Call a method on one barrel and record how it went (it runs in a thread of _call_all).
-
-        Args:
-            address (str): The barrel's host:port.
-            method (str): The BarrelStub method.
-            request (google.protobuf.message.Message): Its request.
-            errors (dict[str, Exception | None]): Where to record the outcome: None, or the exception raised.
-        """
+        """Call a method on one barrel and record how it went (it runs in a thread of _call_all)."""
         try:
             getattr(self.stubs.get(address), method)(request, timeout=self.timeout)
             errors[address] = None
@@ -380,15 +295,7 @@ class Outbox:
             errors[address] = e
 
     def _active(self, listed):
-        """Return the barrels of the pool that take part in a delivery now.
-
-        Args:
-            listed (list[str]): The barrels of the pool right now (host:port).
-
-        Returns:
-            list[str]: The pool without the expelled barrels. An expelled barrel that is due for a probe is
-            probed first and stays in the list if it answered.
-        """
+        """Return the barrels of the pool that take part in a delivery now."""
         active = []
         for address in listed:
             if self._is_active(address):
@@ -399,12 +306,6 @@ class Outbox:
         """Tell whether a barrel takes part in deliveries, probing it if it is expelled and due.
 
         Only one caller probes at a time: it books the next probe before calling the barrel, and the others skip it.
-
-        Args:
-            address (str): The barrel's host:port.
-
-        Returns:
-            bool: True if it is not expelled, or answered the probe (it is back in the pool).
         """
         with self.lock:
             if address not in self.expelled:
@@ -428,9 +329,6 @@ class Outbox:
         """Count a failure of a barrel, and expel it when it reaches max_retries in a row.
 
         Failures less than ``round_gap`` seconds after the last counted one are not counted again.
-
-        Args:
-            address (str): The barrel's host:port.
         """
         with self.lock:
             now = time.monotonic()
@@ -446,11 +344,7 @@ class Outbox:
         log.warning("barrel expelled from the pool", extra={"barrel": address, "failures": count})
 
     def _succeeded(self, address):
-        """Forget the failures of a barrel that just committed pages.
-
-        Args:
-            address (str): The barrel's host:port.
-        """
+        """Forget the failures of a barrel that just committed pages."""
         with self.lock:
             self.failures.pop(address, None)
             self.last_failure.pop(address, None)

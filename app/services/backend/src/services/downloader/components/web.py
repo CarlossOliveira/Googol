@@ -21,7 +21,7 @@ from services.common.url.is_safe_url import MAX_URL_LENGTH, is_safe_url
 MAX_TITLE = 200
 #: Most characters of a page's snippet that are kept.
 MAX_SNIPPET = 200
-# shortcut: only the first MAX_WORDS words of a page are searchable (keeps a Page far below gRPC's 4 MB);
+# ponytail: only the first MAX_WORDS words of a page are searchable (keeps a Page far below gRPC's 4 MB);
 # send the unique words instead of the whole text if long pages must be searchable to the end
 #: Most words of a page that are kept (and searchable).
 MAX_WORDS = 20000
@@ -54,13 +54,9 @@ def fetch(
     the calling worker thread, which has nothing else to do with this URL anyway.
 
     Args:
-        url (str): An http(s) URL.
-        timeout (float): Seconds the server may take to answer.
         retry_pauses (tuple[float, ...] | None): Pauses in seconds between the tries; none means RETRY_PAUSES (read
             at each call, so a test can shorten it).
         retry_codes (tuple[int, ...]): HTTP error codes that are tried again; every other error is final.
-        user_agent (str): The User-Agent sent to the web server.
-        max_url_length (int): Longest URL accepted, in characters.
 
     Returns:
         str | None: The HTML, or None if the page is not HTML.
@@ -89,11 +85,6 @@ def fetch_robots(site, timeout, user_agent=USER_AGENT):
     At most ``MAX_ROBOTS_BYTES`` are read. An error answer is a result, not an exception: the worker publishes it, because
     "this site has no robots.txt" (404) is something the other Downloaders should know too.
 
-    Args:
-        site (str): ``scheme://host:port`` of the site, as site_of gives it.
-        timeout (float): Seconds the server may take to answer.
-        user_agent (str): The User-Agent sent to the web server.
-
     Returns:
         tuple[int, str]: The HTTP status of ``site``/robots.txt, and its body (empty unless the status is 2xx).
 
@@ -117,16 +108,8 @@ def _download(url, timeout, user_agent):
 
     Characters outside ASCII in the URL (e.g. ".../Página%20principal") are percent-encoded for the request, because
     HTTP/1.1 request lines are ASCII; the URL kept and indexed is the one given. Existing "%XX" escapes are left alone.
-
-    Args:
-        url (str): An http(s) URL.
-        timeout (float): Seconds the server may take to answer.
-        user_agent (str): The User-Agent sent to the web server.
-
-    Returns:
-        str | None: The HTML, or None if the page is not HTML.
     """
-    # shortcut: a non-ASCII host name (IDN) is not converted to punycode, so such a URL fails as a dead link
+    # ponytail: a non-ASCII host name (IDN) is not converted to punycode, so such a URL fails as a dead link
     request_url = quote(url, safe=ASCII_PUNCTUATION)
     with urlopen(Request(request_url, headers={"User-Agent": user_agent}), timeout=timeout) as r:
         if "html" not in r.headers.get("Content-Type", ""):
@@ -139,14 +122,6 @@ def parse(url, html, max_words=MAX_WORDS, max_title=MAX_TITLE, max_snippet=MAX_S
 
     Scripts and styles are dropped. Links are made absolute and lose their fragment; links to the page itself
     ("#anchor", its own URL) are dropped, because only links from OTHER pages count as inbound links.
-
-    Args:
-        url (str): The page's URL (base of its relative links).
-        html (str): Its HTML.
-        max_words (int): Most words of the page that are kept.
-        max_title (int): Most characters of the title that are kept.
-        max_snippet (int): Most characters of the snippet that are kept.
-        max_url_length (int): Longest link accepted, in characters.
 
     Returns:
         dict: The page, as googol.proto's Page:

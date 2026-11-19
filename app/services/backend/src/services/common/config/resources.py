@@ -11,18 +11,10 @@ the next call, with nothing restarted.
 
 
 class Resources:
-    """The Gateways and Barrels listed in a Config.
-
-    Attributes:
-        config (Config): Where they are read from, at every call.
-    """
+    """The Gateways and Barrels listed in a Config."""
 
     def __init__(self, config):
-        """Read instances from config.
-
-        Args:
-            config (Config): The configuration.
-        """
+        """Read instances from config."""
         self.config = config
 
     def every(self, kind):
@@ -30,9 +22,6 @@ class Resources:
 
         Args:
             kind (str): "gateways" or "barrels" (read from the key in capitals).
-
-        Returns:
-            list[str]: Their host:port, repeats dropped, in the config's order.
 
         Raises:
             KeyError: The kind's list is missing.

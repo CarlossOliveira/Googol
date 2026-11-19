@@ -9,23 +9,10 @@ import threading
 
 
 class SearchStats:
-    """The queries a barrel served, how many times each, and the total time of its searches. Thread-safe.
-
-    Attributes:
-        lock (threading.Lock): Guards every field below.
-        counts (dict[str, int]): For each query (its words joined by a space), how many times it was served.
-        seconds (float): Total time the searches took.
-        searches (int): How many searches that is.
-    """
+    """The queries a barrel served, how many times each, and the total time of its searches. Thread-safe."""
 
     def __init__(self, counts=None, seconds=0.0, searches=0):
-        """Start from what an earlier run saved, or empty.
-
-        Args:
-            counts (dict[str, int] | None): Query counts already known.
-            seconds (float): Total search time already known.
-            searches (int): Searches already counted in seconds.
-        """
+        """Start from what an earlier run saved, or empty."""
         self.lock = threading.Lock()
         self.counts = {}
         if counts is not None:
@@ -38,7 +25,6 @@ class SearchStats:
 
         Args:
             query (str): The words of the search joined by a space.
-            seconds (float): How long the barrel took to answer it.
         """
         with self.lock:
             self.counts[query] = self.counts.get(query, 0) + 1
@@ -47,9 +33,6 @@ class SearchStats:
 
     def top(self, limit):
         """Return the most common queries.
-
-        Args:
-            limit (int): How many to return at most.
 
         Returns:
             list[tuple[str, int]]: (query, count), most common first; equal counts in alphabetical order.
@@ -65,11 +48,7 @@ class SearchStats:
         return best
 
     def totals(self):
-        """Return the total search time and how many searches it covers.
-
-        Returns:
-            tuple[float, int]: Seconds and searches, read together.
-        """
+        """Return the total search time and how many searches it covers."""
         with self.lock:
             return self.seconds, self.searches
 

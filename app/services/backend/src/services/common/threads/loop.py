@@ -10,18 +10,10 @@ class Loop(threading.Thread):
     """A daemon thread that calls step() again and again until it returns False.
 
     An exception in step() ends the thread, so a step that must never stop catches its own exceptions.
-
-    Attributes:
-        step (Callable[[], bool]): One round; returns False to end the thread.
     """
 
     def __init__(self, name, step):
-        """Create the thread; start() runs it.
-
-        Args:
-            name (str): Thread name, shown in logs.
-            step (Callable[[], bool]): One round; returns False to end the thread.
-        """
+        """Create the thread; start() runs it."""
         super().__init__(name=name, daemon=True)
         self.step = step
 

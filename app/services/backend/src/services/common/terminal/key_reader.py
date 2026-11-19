@@ -25,19 +25,12 @@ ESCAPE_WAIT = 0.05
 
 
 class KeyReader:
-    """Read single key presses, without waiting for Enter. Not thread-safe: one thread reads.
-
-    Attributes:
-        fd (int): File descriptor keys are read from (0, the standard input, unless a test gives another).
-        escape_wait (float): Seconds to wait after ESC for the rest of an arrow sequence; if nothing comes, it was the
-            Esc key.
-    """
+    """Read single key presses, without waiting for Enter. Not thread-safe: one thread reads."""
 
     def __init__(self, fd=0, escape_wait=ESCAPE_WAIT):
         """Remember where keys are read from.
 
         Args:
-            fd (int): File descriptor of the terminal input.
             escape_wait (float): Seconds to wait after ESC for the rest of an arrow sequence.
         """
         self.fd = fd
@@ -71,9 +64,6 @@ class KeyReader:
         """Read one key with the terminal in cbreak mode (no line wait, no echo, Ctrl+C still works).
 
         The terminal settings are put back before returning.
-
-        Returns:
-            str: The key, as read() describes.
         """
         import termios
         import tty
@@ -91,11 +81,7 @@ class KeyReader:
             termios.tcsetattr(self.fd, termios.TCSADRAIN, saved)
 
     def _read_escape(self):
-        """Read what follows an ESC: the rest of an arrow sequence, or nothing if the user pressed Esc.
-
-        Returns:
-            str: "esc", or the arrow or "other".
-        """
+        """Read what follows an ESC: the rest of an arrow sequence, or nothing if the user pressed Esc."""
         import select
 
         ready, _, _ = select.select([self.fd], [], [], self.escape_wait)
@@ -106,9 +92,6 @@ class KeyReader:
 
     def _read_windows(self):
         """Read one key from the Windows console.
-
-        Returns:
-            str: The key, as read() describes.
 
         Raises:
             KeyboardInterrupt: Ctrl+C was pressed (``msvcrt`` hands it over as a character).
@@ -123,14 +106,7 @@ class KeyReader:
         return self._name(char)
 
     def _name(self, char):
-        """Give a name to the keys that are not plain characters.
-
-        Args:
-            char (str): One character read from the terminal.
-
-        Returns:
-            str: "enter", "esc", "" (end of input), or char itself.
-        """
+        """Give a name to the keys that are not plain characters."""
         if char in ("\r", "\n"):
             return "enter"
         if char == "\x1b":

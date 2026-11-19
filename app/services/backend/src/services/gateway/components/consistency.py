@@ -14,15 +14,7 @@ import time
 
 
 class Consistency:
-    """The state of the last checks of the barrels' fingerprints. Thread-safe.
-
-    Attributes:
-        interval (float): Least seconds between two checks (0: every call checks).
-        lock (threading.Lock): Guards the fields below.
-        checked_at (float): time.monotonic() of the last check (-inf before the first).
-        differed (bool): Whether the last check found the barrels different.
-        recovering_now (bool): Whether the last two checks both found them different.
-    """
+    """The state of the last checks of the barrels' fingerprints. Thread-safe."""
 
     def __init__(self, interval):
         """Start with no check made.
@@ -75,15 +67,12 @@ class Consistency:
         Args:
             prints (dict[str, list[int]]): The fingerprints of each barrel that answered the last check.
             sizes (dict[str, int]): The number of pages of each barrel to judge.
-
-        Returns:
-            set[str]: The barrels of ``sizes`` that are in sync.
         """
         with self.lock:
             recovering = self.recovering_now
         if not recovering:
             return set(sizes)
-        # shortcut: two barrels of the same size with different pages: the first one counts as the reference
+        # ponytail: two barrels of the same size with different pages: the first one counts as the reference
         reference = None
         for address, size in sizes.items():
             if address in prints and (reference is None or size > sizes[reference]):

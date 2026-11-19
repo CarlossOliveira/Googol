@@ -18,10 +18,6 @@ def is_safe_url(url, max_length=MAX_URL_LENGTH):
     other than http/https (file:, javascript:, gopher:...), no host, a user:password@ part (it hides the real host
     in links) or an invalid port. Characters outside ASCII are fine: the Downloader percent-encodes them.
 
-    Args:
-        url (str): The URL, as received.
-        max_length (int): Longest URL accepted, in characters.
-
     Returns:
         bool: True if it passes every check.
     """

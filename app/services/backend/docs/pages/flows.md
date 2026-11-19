@@ -7,11 +7,16 @@ entre Barrels, a entrada e saída de Barrels e o failover.
 
 As palavras de uma página e de uma pesquisa são separadas da mesma forma (letras, dígitos e `_`, em minúsculas). Uma pesquisa devolve as páginas que têm **todas** as palavras, em qualquer ordem e em qualquer sítio: `carlos OLIVEIRA` devolve páginas com `carlos` e `oliveira`, seguidas ou não. O índice invertido dá essas páginas pela interseção dos conjuntos de cada palavra (só contam as primeiras 20 000 palavras da página). Os resultados vêm ordenados pelo número de ligações recebidas de outras páginas, 10 por página.
 
-Para haver menos chamadas, um pedido `Search` pode trazer várias páginas de uma vez (`page_count`) ou todas a partir de uma (`all`), numa lista só e com um único RPC ao Barrel; a Gateway corta o pedido a `MAX_SEARCH_PAGES` páginas, para a resposta ficar longe dos 4 MB do gRPC. O cliente pede `SEARCH_FETCH_PAGES` páginas de cada vez e guarda-as em memória: as setas só voltam a chamar a Gateway quando chegam a uma página que não tem.
+Um pedido `Search` pode trazer várias páginas (`page_count`) ou todas a partir de uma (`all`), numa lista só e com um único RPC ao Barrel. A Gateway corta o pedido a `MAX_SEARCH_PAGES` páginas, para a resposta ficar longe dos 4 MB do gRPC.
+
+O cliente pede `SEARCH_FETCH_PAGES` páginas de cada vez e guarda-as em memória. As setas só chamam a Gateway ao chegar a uma página que o cliente não tem.
 
 ## Fila de URLs e workers
 
-- Os URLs pedidos pelos clientes (`IndexUrl`) e os links encontrados pelos workers (`AddUrls`) vão para o fim da mesma fila, se a Gateway ainda não os conhece: nem no `Seen` (os últimos `MAX_SEEN` URLs aceites; o mais antigo é esquecido quando enche) nem num Barrel (`Known`: um URL esquecido que já está indexado não volta à fila). Sem Barrel utilizável aceita-se tudo, porque um URL repetido é ignorado pelos Barrels. A fila entrega cada URL a um só worker. Tem um limite (`MAX_QUEUE`): cheia, os links encontrados são descartados (e esquecidos, por isso podem voltar a ser aceites mais tarde) e o `IndexUrl` de um cliente responde `RESOURCE_EXHAUSTED`.
+- Os URLs pedidos pelos clientes (`IndexUrl`) e os links dos workers (`AddUrls`) vão para o fim da mesma fila. Só entram se a Gateway ainda não os conhece: nem no `Seen` (os últimos `MAX_SEEN` URLs aceites) nem num Barrel (`Known`).
+- Sem Barrel utilizável, a Gateway aceita tudo, porque os Barrels ignoram um URL repetido.
+- A fila entrega cada URL a um só worker.
+- A fila tem um limite (`MAX_QUEUE`). Cheia, a Gateway descarta e esquece os links encontrados, por isso podem voltar mais tarde. O `IndexUrl` de um cliente responde `RESOURCE_EXHAUSTED`.
 - `NextUrl` **bloqueia** na Gateway enquanto a fila está vazia (sem espera ativa) e responde `""` ao fim de `NEXT_URL_WAIT` segundos, para o worker voltar a pedir.
 - Um worker nunca morre por causa de um URL: um link morto ou um erro é registado e o worker passa ao seguinte.
 
@@ -24,9 +29,18 @@ Cada página passa por dois passos, enviados pelo worker a **todos** os Barrels 
 
 Os Barrels são chamados ao mesmo tempo em cada passo (a entrega demora o tempo do mais lento, não a soma) e cada chamada leva até `PUBLISH_BATCH` páginas (e `PUBLISH_BATCH_BYTES`), o que poupa idas à rede e escritas no disco.
 
-Se faltar um ACK (ou um commit), o estado é inconsistente e nada de novo fica pesquisável. A página fica no buffer da `Outbox` (partilhado pelos workers do Downloader) e as suas threads `PUBLISHERS` tentam outra vez, com pausas crescentes (1 s, 2 s, 4 s… até 30 s) que todas respeitam. Entretanto os workers continuam a descarregar para o buffer; quando enche (`BUFFER_SIZE` por worker), deixam de pedir URLs e dormem até uma página sair. Com os Barrels saudáveis o buffer também deixa os workers descarregar enquanto os ACKs chegam. Um lote que falha repete-se inteiro. Os dois passos podem ser repetidos sem efeito (uma página é identificada pelo seu URL), por isso tentar de novo é sempre seguro.
+Se faltar um ACK ou um commit, o estado é inconsistente e nada de novo fica pesquisável. A página fica no buffer da `Outbox`, partilhado pelos workers do Downloader. As threads `PUBLISHERS` tentam outra vez, com pausas crescentes (1 s, 2 s, 4 s… até 30 s) que todas respeitam.
 
-**Um Barrel em baixo pára a indexação dos Downloaders** (as pesquisas continuam, sobre o que já tem commit), mas só durante algum tempo: ao fim de `MAX_RETRIES` falhas seguidas (no máximo uma contada por `ROUND_GAP`, para os workers que falham juntos contarem como uma) o Downloader **expulsa** o Barrel e a indexação continua com os restantes. A cada `PROBE_INTERVAL` segundos pergunta-lhe o tamanho (`Size`) e, quando responde, o Barrel volta a receber páginas. Também se pode tirar o endereço de `BARRELS` à mão, com o sistema a correr. As páginas que o Barrel perdeu entretanto chegam-lhe pelo PeerSync.
+Entretanto os workers continuam a descarregar para o buffer. Quando enche (`BUFFER_SIZE` por worker), deixam de pedir URLs e dormem até uma página sair. Com os Barrels saudáveis, o buffer deixa os workers descarregar enquanto os ACKs chegam.
+
+Um lote que falha repete-se inteiro. Repetir é seguro, porque o URL identifica a página e os dois passos são idempotentes.
+
+**Um Barrel em baixo pára a indexação dos Downloaders**, mas só durante algum tempo. As pesquisas continuam, sobre o que já tem commit.
+
+- Ao fim de `MAX_RETRIES` falhas seguidas, o Downloader **expulsa** o Barrel e a indexação continua com os outros. Conta-se no máximo uma falha por `ROUND_GAP`, porque os workers falham juntos.
+- A cada `PROBE_INTERVAL` segundos, o Downloader chama `Size` ao Barrel expulso. Quando ele responde, volta a receber páginas.
+- Também podes tirar o endereço de `BARRELS` à mão, com o sistema a correr.
+- As páginas que o Barrel perdeu chegam-lhe pelo PeerSync.
 
 ## Recuperação e sincronização entre Barrels (PeerSync)
 

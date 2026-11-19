@@ -29,27 +29,13 @@ ROBOTS_LOCAL_TTL = 300
 
 
 class RobotsCheck:
-    """The Downloader's side of the robots.txt caches. Thread-safe: one per Downloader, shared by its workers.
-
-    Attributes:
-        fetch_timeout (float): Seconds a web server may take to send its robots.txt.
-        rpc_timeout (float): Seconds for a Gateway call.
-        user_agent (str): The User-Agent sent to the web servers, which the rules are read for.
-        local_ttl (float): Seconds the Downloader keeps the rules of a site.
-        lock (threading.Lock): Guards rules and site_locks. Never held while calling the Gateway or a web server.
-        rules (dict[str, tuple[RobotFileParser, float]]): For each site (``scheme://host:port``), its rules and the
-            ``time.monotonic()`` instant they expire.
-        site_locks (dict[str, threading.Lock]): For each site, the lock held while its rules are being loaded, so
-            only one worker loads them.
-    """
+    """The Downloader's side of the robots.txt caches. Thread-safe: one per Downloader, shared by its workers."""
 
     def __init__(self, fetch_timeout, rpc_timeout, user_agent=USER_AGENT, local_ttl=ROBOTS_LOCAL_TTL):
         """Start with no rules.
 
         Args:
             fetch_timeout (float): Seconds a web server may take to send its robots.txt.
-            rpc_timeout (float): Seconds for a Gateway call.
-            user_agent (str): The User-Agent sent to the web servers.
             local_ttl (float): Seconds the Downloader keeps the rules of a site.
         """
         self.fetch_timeout = fetch_timeout
@@ -57,7 +43,7 @@ class RobotsCheck:
         self.user_agent = user_agent
         self.local_ttl = local_ttl
         self.lock = threading.Lock()
-        # shortcut: one entry per site, never evicted (rules are small); a size-limited cache for millions of sites
+        # ponytail: one entry per site, never evicted (rules are small); a size-limited cache for millions of sites
         self.rules = {}
         self.site_locks = {}
 
@@ -69,7 +55,6 @@ class RobotsCheck:
 
         Args:
             stub (googol_pb2_grpc.GatewayStub): The Gateway the URL came from, whose cache is used.
-            url (str): An http(s) URL.
 
         Returns:
             bool: True if it may be downloaded.
@@ -89,14 +74,7 @@ class RobotsCheck:
         return rules.can_fetch(self.user_agent, url)
 
     def _cached(self, site):
-        """Return the rules kept for a site, if they have not expired.
-
-        Args:
-            site (str): ``scheme://host:port``.
-
-        Returns:
-            RobotFileParser | None: The rules, or None if the Downloader does not have them (or they expired).
-        """
+        """Return the rules kept for a site, if they have not expired."""
         with self.lock:
             cached = self.rules.get(site)
         if cached is not None and cached[1] > time.monotonic():
@@ -104,30 +82,15 @@ class RobotsCheck:
         return None
 
     def _site_lock(self, site):
-        """Return the lock that serialises the loading of a site's rules, creating it the first time.
-
-        Args:
-            site (str): ``scheme://host:port``.
-
-        Returns:
-            threading.Lock: The site's lock.
-        """
+        """Return the lock that serialises the loading of a site's rules, creating it the first time."""
         with self.lock:
             if site not in self.site_locks:
-                # shortcut: one lock per site, never evicted, like the rules
+                # ponytail: one lock per site, never evicted, like the rules
                 self.site_locks[site] = threading.Lock()
             return self.site_locks[site]
 
     def _load(self, stub, site, url):
         """Get a site's rules from the Gateway, or download and publish its robots.txt, and keep them.
-
-        Args:
-            stub (googol_pb2_grpc.GatewayStub): The Gateway the URL came from.
-            site (str): ``scheme://host:port``.
-            url (str): The URL being checked (the Gateway looks its site up).
-
-        Returns:
-            RobotFileParser | None: The rules; None if the robots.txt cannot be read (nothing is kept or published).
 
         Raises:
             grpc.RpcError: The Gateway did not answer.
@@ -152,16 +115,7 @@ class RobotsCheck:
         return rules
 
     def _rules_from(self, status, text):
-        """Read what a site's robots.txt answered.
-
-        Args:
-            status (int): HTTP status of the site's /robots.txt.
-            text (str): Its body.
-
-        Returns:
-            RobotFileParser: The rules: 2xx gives those in ``text``, 401 and 403 close the site, any other client
-            error (404...) leaves it open, and anything else is treated as closed.
-        """
+        """Read what a site's robots.txt answered."""
         rules = RobotFileParser()
         if 200 <= status < 300:
             rules.parse(text.splitlines())

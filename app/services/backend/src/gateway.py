@@ -30,11 +30,7 @@ resources = Resources(config)
 
 
 def barrels():
-    """Return the barrels this Gateway searches right now (re-read from the config when it changes).
-
-    Returns:
-        list[str]: host:port of every barrel.
-    """
+    """Return the barrels this Gateway searches right now (re-read from the config when it changes)."""
     return resources.every("barrels")
 
 

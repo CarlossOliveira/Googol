@@ -22,31 +22,18 @@ class Robots:
     """The robots.txt that the workers published, by site.
 
     Thread-safe: every call of the Gateway shares one.
-
-    Attributes:
-        ttl (float): Seconds a published robots.txt is kept.
-        files (dict[str, tuple[int, str, float]]): For each site (``scheme://host:port``), the HTTP status of its
-            /robots.txt, its body and the ``time.monotonic()`` instant they expire.
-        lock (threading.Lock): Protects ``files``.
     """
 
     def __init__(self, ttl=ROBOTS_TTL):
-        """Start with nothing; the workers fill it in as they meet new sites.
-
-        Args:
-            ttl (float): Seconds a published robots.txt is kept.
-        """
+        """Start with nothing; the workers fill it in as they meet new sites."""
         self.ttl = ttl
-        # shortcut: one entry per site, never evicted (the body is at most 500 KiB, usually a few hundred bytes); a
+        # ponytail: one entry per site, never evicted (the body is at most 500 KiB, usually a few hundred bytes); a
         # size-limited cache if a crawl reaches millions of sites
         self.files = {}
         self.lock = threading.Lock()
 
     def get(self, url):
         """Return the robots.txt published for the URL's site.
-
-        Args:
-            url (str): An http(s) URL that passed is_safe_url.
 
         Returns:
             tuple[int, str] | None: The HTTP status of the site's /robots.txt and its body, or None if nothing is
@@ -63,11 +50,6 @@ class Robots:
 
         A 2xx answer has the rules in ``text``; a 4xx one (404 means the site has none, 401 and 403 close it) is kept
         with an empty body. Anything else says nothing about the site and is not kept.
-
-        Args:
-            site (str): ``scheme://host:port`` of the site.
-            status (int): HTTP status of the site's /robots.txt.
-            text (str): Its body.
 
         Returns:
             bool: True if it was kept, False for a status that is not kept (5xx and the rest).

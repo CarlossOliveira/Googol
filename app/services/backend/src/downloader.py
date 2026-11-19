@@ -27,29 +27,17 @@ resources = Resources(config)
 
 
 def barrels():
-    """Return the barrels this Downloader writes to right now (re-read from the config when it changes).
-
-    Returns:
-        list[str]: host:port of every barrel.
-    """
+    """Return the barrels this Downloader writes to right now (re-read from the config when it changes)."""
     return resources.every("barrels")
 
 
 def min_barrels():
-    """Return the fewest barrels the pool must list for a delivery (``MIN_BARRELS``, re-read from the config).
-
-    Returns:
-        int: The minimum.
-    """
+    """Return the fewest barrels the pool must list for a delivery (``MIN_BARRELS``, re-read from the config)."""
     return int(config.get("MIN_BARRELS"))
 
 
 def gateways():
-    """Return the Gateways this Downloader takes URLs from right now.
-
-    Returns:
-        list[str]: host:port of every Gateway.
-    """
+    """Return the Gateways this Downloader takes URLs from right now."""
     return resources.every("gateways")
 
 

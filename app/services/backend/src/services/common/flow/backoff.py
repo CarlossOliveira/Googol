@@ -7,20 +7,10 @@ import time
 
 
 class Backoff:
-    """The pause before the next try. Not thread-safe: one thread uses it, or its owner guards it.
-
-    Attributes:
-        maximum (float): Seconds: the longest pause.
-        wait (float): Seconds of the current pause (doubles at each failure); 0 means no pause.
-        retry_at (float): time.monotonic() before which nothing should be tried.
-    """
+    """The pause before the next try. Not thread-safe: one thread uses it, or its owner guards it."""
 
     def __init__(self, maximum):
-        """Start without a pause.
-
-        Args:
-            maximum (float): Seconds: the longest pause.
-        """
+        """Start without a pause."""
         self.maximum = maximum
         self.wait = 0
         self.retry_at = 0.0
