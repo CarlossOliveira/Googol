@@ -6,7 +6,7 @@ Guia para agentes e sessões futuras. Para instalação e execução ver [instal
 
 **Googol**: motor de pesquisa de páginas Web (Sistemas Distribuídos 2026/27, Meta 1). Crawler + índice invertido + pesquisa ordenada pelo número de ligações recebidas por cada página. Comunicação entre componentes por **RPC** (gRPC, contrato em `app/services/backend/src/stubs/proto/googol.proto`, à semelhança do tutorial `python/search` das aulas), com redundância e failover.
 
-Estado: **Gateway**, **Downloaders** (só workers), **Index Storage Barrels** (ZODB + reliable multicast com ACK de todos + PeerSync) e **cliente** (menu de texto) feitos; a Gateway balanceia as pesquisas pelos Barrels. **Faltam**: stop words distribuídas (só grupos de 3), relatório (~1200 palavras) e o ZIP de entrega. A Meta 2 (Web em HTML/Spring + API REST externa) virá depois e vai usar a API gRPC da Gateway.
+Estado: **Gateway**, **Downloaders** (só workers), **Index Storage Barrels** (ZODB + reliable multicast com ACK de todos + PeerSync) e **cliente** (menu de texto) feitos; a Gateway balanceia as pesquisas pelos Barrels. **Faltam**: stop words distribuídas (só grupos de 3), relatório (~1200 palavras) e o ZIP de entrega. A Meta 2 (frontend Web, em `app/services/frontend/`, ver "Frontend (Meta 2)") usa a API gRPC da Gateway.
 
 ## Princípios de desenho (obrigatórios em todo o código novo)
 
@@ -103,6 +103,17 @@ Cliente --gRPC--> Gateway (fila única de URLs + Seen, em RAM) --gRPC Search, Kn
   - **O URL é a identidade da página** (cada URL é descarregado uma vez): os passos ignoram um URL que já existe, por isso são idempotentes e a ordem não importa. Não há números de sequência.
   - **Heartbeat:** `RegisterBarrel` a cada uma das suas Gateways (`<host:port>.gateways`, ou todas), a cada `HEARTBEAT_INTERVAL` s, **só depois da primeira ronda do PeerSync completa** (`Barrel.ready`; logo a seguir sai um à pressa), para a Gateway não pesquisar um Barrel incompleto. **Pertença:** o `BARRELS` é a verdade sobre quem faz parte do sistema: um Barrel cujo endereço não está lá (nunca listado, ou tirado com o processo a correr) fica parado, sem heartbeats nem sync (`Barrel._is_listed`, relido a cada passo e a cada heartbeat; `ready` é limpo, por isso ao ser listado outra vez tem de completar uma ronda antes dos heartbeats). A Gateway, os Downloaders e os outros Barrels já deixam de o usar sozinhos porque releem a mesma lista (`tests/config_removal.test.py`). A comparação é do texto exato do endereço; uma lista `BARRELS` ilegível (`KeyError`) conta como listado. As tarefas periódicas apanham `Exception` (uma exceção num `Loop` mata a thread).
   - `IndexPage`/`Commit` (e `IndexPages`/`CommitPages`, para cada página) com URL inválido são aceites e descartados (um erro faria o worker repeti-lo para sempre).
+
+## Frontend (Meta 2)
+
+`app/services/frontend/` (FastAPI, Python): servidor Web que é cliente da Gateway por gRPC. Decisões do autor: **HTML estático + JavaScript + API JSON** (sem templates no servidor), WebSocket para as estatísticas, REST escrito à mão (`urllib`) para o GitHub (OAuth 2.0) e a IA (*chat completions*). Specs com requisitos, desenho e resultados dos testes em `docs/specs/` (00 a 06; o `docs/specs/.gitignore` do autor esconde-os, por isso adicionam-se com `git add -f`). README do frontend: instalação, deploy em duas máquinas, *troubleshooting*.
+
+- **Camadas** (dependências só para baixo, verificadas por `tests/arch.test.py`): `src/web/common/` (REST, OAuth, sessões) → `types/` e `components/` → `controllers/` e `app.py`. A *view* é `src/web/static/`. O pacote chama-se `web` e o ponto de entrada `src/webserver.py host:port` (um `web.py` colidiria com o pacote). Reutiliza do backend `Config`, `Resources`, `Stubs`, `GatewayClient` e `is_safe_url` (`PYTHONPATH=src:../backend/src`).
+- **API JSON** sob `/api`; erro = `{"error": {"code", "message"}}`. Páginas: `/` (indexar), `/search`, `/inlinks`, `/stats`; WebSocket `/ws/stats` (um `StatsHub` segue o `WatchStats` e serve todos os browsers); `/healthz`.
+- **JavaScript**: nunca lê texto do servidor como HTML (`textContent`; sem `innerHTML`, `eval`, `<script>` inline ou `onclick`, verificado por teste); a lógica pura está em módulos que o Node testa (`tests/js/`).
+- **Config**: `app/services/frontend/resources/googol.properties` (modelo `.example`), tudo lá, incluindo `HTTPS_ENABLED` e os caminhos `SSL_CERT`/`SSL_KEY` (certificado e chave em `data/secrets/`, fora do git), o GitHub (`GITHUB_*`) e a IA (`AI_*`). Segredos nunca vão para o browser.
+- **Limite conhecido**: o Downloader do backend só indexa `text/html` (`web.py`, `_download`); os ficheiros *raw* do GitHub são `text/plain` e são descartados. Decisão do autor por tomar.
+- **Testes**: `sh app/services/frontend/tests/run_all.sh` (Python com Barrels, Gateway e Downloader reais em `tests/stack.py`, mais `node --test`); CI no job `frontend`. Verificações: `ruff` e `mypy --strict` a partir de `app/services/frontend/`.
 
 ## Docstrings (padrão global: PEP 257 com secções Google)
 
