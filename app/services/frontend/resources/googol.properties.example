@@ -6,6 +6,11 @@
 # GATEWAYS is re-read at every request: adding, removing or moving a Gateway counts without a restart.
 # Everything else is read when the process starts.
 #
+# This file can be split: a line "include=<path>" reads another .properties file at that point (the path is relative to
+# this file; the lines after the include override what it gave, and a change in either file is re-read while running).
+# It is off here: remove the "#" and write the path of the file to include, e.g. one with only what differs per machine.
+#   include=machine.properties
+#
 # Sections: Instances, Limits, Logging.
 
 

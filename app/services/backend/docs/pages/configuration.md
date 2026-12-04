@@ -2,6 +2,8 @@
 
 O ficheiro é local e não vai para o git. O modelo é `googol.properties.example`, na mesma pasta; o `setup.sh` copia-o se o ficheiro faltar.
 
+Cada serviço tem o seu `googol.properties` (o do backend aqui; o do servidor Web em `app/services/frontend/resources/`). Um ficheiro pode importar outro com `include=<caminho>` (relativo ao ficheiro): as linhas depois do `include` sobrepõem o que ele deu, e uma mudança em qualquer ficheiro da cadeia conta sem reiniciar. Serve para separar a configuração em vários ficheiros.
+
 O modelo traz valores que funcionam numa só máquina (`localhost`). Noutras máquinas, muda `GATEWAYS` e `BARRELS`. O formato é `chave=valor`, com comentários `#` ou `!`.
 
 O sistema relê o ficheiro enquanto corre, por isso acrescentar, tirar ou mudar uma instância de sítio conta sem reiniciar nada. As definições dos limites e da recuperação são lidas quando cada processo arranca.
