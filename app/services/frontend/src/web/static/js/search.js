@@ -2,6 +2,8 @@
 // Every text from the server goes in with textContent, so a title such as "<script>" stays text.
 
 import { sendJson } from "./api.js";
+import { initAnalysis } from "./analysis.js";
+import { initGithub } from "./github.js";
 import { announce, showMessage } from "./page.js";
 import { apiSearchPath, errorText, inlinksPath, pagerTargets, readParams, safeHref } from "./results.js";
 
@@ -86,6 +88,10 @@ async function load() {
   }
   draw(answer.data, params);
   summary.focus();
+  initGithub(params.q);
+  if (answer.data.results.length > 0) {
+    initAnalysis(params.q, params.page);
+  }
 }
 
 load();

@@ -14,7 +14,7 @@ SRC = Path(__file__).parent.parent / "src"
 
 #: The layers of ``web``, from the bottom: a module may import only from the ones listed for its folder.
 ALLOWED = {
-    "common": (),
+    "common": ("common",),
     "types": ("common",),
     "components": ("common", "types"),
     "controllers": ("common", "types", "components"),

@@ -3,6 +3,8 @@
 Layer 2 (component). Each function returns the clean value or raises an ApiError with the message to show.
 """
 
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
 from services.common.url.is_safe_url import is_safe_url
 from web.types.api_error import ApiError
 
@@ -56,3 +58,26 @@ def clean_page(text: str, max_page: int) -> int:
     if not text.isdecimal() or int(text) > max_page:
         raise ApiError(400, "invalid_page", "Número de página inválido.")
     return int(text)
+
+
+def clean_next(text: str) -> str:
+    """Return where to go back to after signing in: a path of this site, or ``/search``.
+
+    Only a path that starts with one ``/`` is accepted (not ``//host``, not a full address), so the sign-in cannot be
+    used to send the user to another site.
+    """
+    if text.startswith("/") and not text.startswith("//") and len(text) <= 2000:
+        if "\\" not in text and all(character.isprintable() for character in text):
+            return text
+    return "/search"
+
+
+def add_param(path: str, name: str, value: str) -> str:
+    """Return a path of this site with one query parameter set (replacing it if it was there)."""
+    parts = urlsplit(path)
+    pairs = []
+    for key, old in parse_qsl(parts.query, keep_blank_values=True):
+        if key != name:
+            pairs.append((key, old))
+    pairs.append((name, value))
+    return parts.path + "?" + urlencode(pairs)

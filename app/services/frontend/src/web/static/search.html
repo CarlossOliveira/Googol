@@ -27,9 +27,19 @@
       <button type="submit">Pesquisar</button>
     </form>
     <p id="message" class="message" hidden></p>
+    <section id="analysis" aria-labelledby="analysis-title" hidden>
+      <h2 id="analysis-title">Análise (gerada por IA)</h2>
+      <p id="analysis-text" class="analysis"></p>
+    </section>
     <h2 id="summary" tabindex="-1" hidden></h2>
     <ol id="results" class="results" aria-live="polite"></ol>
     <nav id="pager" class="pager" aria-label="Páginas de resultados"></nav>
+    <section id="github" aria-labelledby="github-title" hidden>
+      <h2 id="github-title">Indexar ficheiros do GitHub</h2>
+      <p>Procura estes termos em ficheiros de repositórios do GitHub e indexa até 5. Pede sessão no GitHub (OAuth 2.0).</p>
+      <button id="github-button" type="button">Indexar ficheiros do GitHub</button>
+      <p id="github-message" class="message" hidden></p>
+    </section>
   </main>
   <div id="status" class="visually-hidden" role="status" aria-live="polite"></div>
   <script type="module" src="/static/js/search.js"></script>

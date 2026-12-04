@@ -49,6 +49,58 @@ WS_MAX_CLIENTS=100
 
 
 # ======================================================================================================================
+# Sessions
+# ======================================================================================================================
+
+# Seconds a browser's session lives without being used, and the most sessions kept (the oldest unused go first).
+# The session holds the GitHub token on the server: the browser only has an opaque cookie
+SESSION_TTL=3600
+SESSION_MAX=1000
+
+
+# ======================================================================================================================
+# GitHub (OAuth 2.0 and the REST API)
+# ======================================================================================================================
+# Register an OAuth App at https://github.com/settings/developers with GITHUB_REDIRECT_URI as its callback.
+# The integration is off while the client id or the secret is empty. The secret stays in this file (git-ignored)
+
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+GITHUB_REDIRECT_URI=http://localhost:8000/auth/github/callback
+GITHUB_AUTH_URL=https://github.com/login/oauth/authorize
+GITHUB_TOKEN_URL=https://github.com/login/oauth/access_token
+GITHUB_API_URL=https://api.github.com
+GITHUB_API_VERSION=2026-03-10
+
+# Where the raw text of a file is read from (the files found are indexed from here)
+GITHUB_RAW_URL=https://raw.githubusercontent.com
+
+# Files indexed after a search, and seconds before a call to GitHub counts as failed
+GITHUB_FILES=5
+GITHUB_TIMEOUT=10
+
+
+# ======================================================================================================================
+# AI analysis (a chat completions REST API)
+# ======================================================================================================================
+# Any service with the OpenAI chat completions format: OpenAI, Ollama (http://localhost:11434/v1/chat/completions, no
+# key), Gemini's compatible endpoint... Off while AI_ENABLED is not true. The key stays in this file (git-ignored)
+
+AI_ENABLED=false
+AI_API_URL=https://api.openai.com/v1/chat/completions
+AI_API_KEY=
+AI_MODEL=gpt-4o-mini
+
+# Most tokens of the answer, seconds before a call counts as failed
+AI_MAX_TOKENS=300
+AI_TIMEOUT=30
+
+# How many results are sent to the AI and how many characters of each quote
+AI_MAX_RESULTS=5
+AI_MAX_SNIPPET=300
+
+
+# ======================================================================================================================
 # Logging
 # ======================================================================================================================
 

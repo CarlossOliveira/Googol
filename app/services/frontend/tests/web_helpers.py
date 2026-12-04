@@ -10,12 +10,16 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+import grpc
+import helpers
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
 
 from services.common.config.config import Config
+from stubs.proto import googol_pb2, googol_pb2_grpc
 from web.app import create_app
+from web.components.gateway_api import GatewayApi
 
 #: The example file, which every default setting comes from.
 EXAMPLE = Path(__file__).parent.parent / "resources" / "googol.properties.example"
@@ -90,3 +94,44 @@ class Listener:
             if accepts(message):
                 return message
         return None
+
+
+class FakeGateway(googol_pb2_grpc.GatewayStub):
+    """A GatewayStub for the tests of the REST integrations: records the URLs sent to be indexed and answers searches.
+
+    Attributes:
+        indexed (list[str]): The URLs IndexUrl received, in order.
+        known (set[str]): URLs IndexUrl answers ``ALREADY_EXISTS`` for.
+        failure (grpc.StatusCode | None): A status every call fails with, when set.
+        results (list[googol_pb2.Result]): What Search answers.
+    """
+
+    def __init__(self) -> None:
+        """Start with nothing known and no failure."""
+        self.indexed: list[str] = []
+        self.known: set[str] = set()
+        self.failure: grpc.StatusCode | None = None
+        self.results: list[googol_pb2.Result] = []
+
+    def IndexUrl(self, request: googol_pb2.UrlRequest, timeout: float | None = None) -> googol_pb2.IndexUrlResponse:  # noqa: N802
+        """Record the URL and accept it, unless it is known or the Gateway is set to fail.
+
+        Raises:
+            grpc.RpcError: ``ALREADY_EXISTS`` for a known URL, or the ``failure`` status.
+        """
+        self.indexed.append(request.url)
+        if self.failure is not None:
+            raise helpers.FakeRpcError(self.failure)
+        if request.url in self.known:
+            raise helpers.FakeRpcError(grpc.StatusCode.ALREADY_EXISTS)
+        return googol_pb2.IndexUrlResponse(is_new=True)
+
+    def Search(self, request: googol_pb2.SearchRequest, timeout: float | None = None) -> googol_pb2.SearchResponse:  # noqa: N802
+        """Answer the scripted results."""
+        return googol_pb2.SearchResponse(results=self.results)
+
+
+def use_fake_gateway(app: FastAPI, fake: FakeGateway) -> None:
+    """Put a fake Gateway behind the application, at the address ``g1``."""
+    api: GatewayApi = app.state.api
+    api.client.stubs = helpers.FakeStubs({"g1": fake})

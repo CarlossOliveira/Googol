@@ -208,6 +208,14 @@ button[disabled],
   color: var(--muted);
 }
 
+.analysis {
+  white-space: pre-wrap;
+}
+
+section {
+  margin-top: 1.5rem;
+}
+
 .table-wrap {
   overflow-x: auto;
 }

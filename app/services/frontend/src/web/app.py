@@ -17,15 +17,24 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from services.client.components.gateway_client import GatewayClient
 from services.common.config.config import Config
 from services.common.config.resources import Resources
+from web.common.oauth.oauth_client import OAuthClient
+from web.common.rest.rest_client import RestClient
+from web.common.session.session_store import SessionStore
+from web.components.ai_analysis import AiAnalysis
 from web.components.gateway_api import GatewayApi
+from web.components.github_files import GithubFiles
 from web.components.stats_format import views
 from web.components.stats_hub import StatsHub
+from web.controllers.analysis import analysis_router
+from web.controllers.github import github_router
 from web.controllers.health import health_router
 from web.controllers.indexing import indexing_router
 from web.controllers.pages import pages_router
 from web.controllers.search import search_router
 from web.controllers.stats import stats_router
+from web.types.ai_settings import AiSettings
 from web.types.api_error import ApiError
+from web.types.github_settings import GithubSettings
 from web.types.settings import Settings
 from web.types.stats_view import StatsView
 
@@ -74,7 +83,23 @@ def create_app(config: Config) -> FastAPI:
         return views(api.watch_stats())
 
     hub = StatsHub(stats_stream, settings.stats_retry, settings.ws_max_clients)
+    github = GithubSettings.from_config(config)
+    ai = AiSettings.from_config(config)
+    sessions = SessionStore(settings.session_ttl, settings.session_max)
+    oauth: OAuthClient | None = None
+    if github.enabled:
+        oauth = OAuthClient(
+            RestClient(github.timeout),
+            github.client_id,
+            github.client_secret,
+            github.authorize_url,
+            github.token_url,
+            github.redirect_uri,
+        )
+    files = GithubFiles(RestClient(github.timeout), github)
+    analysis = AiAnalysis(RestClient(ai.timeout), ai)
     app.state.settings = settings
+    app.state.sessions = sessions
     app.state.config = config
     app.state.api = api
     app.state.hub = hub
@@ -84,10 +109,14 @@ def create_app(config: Config) -> FastAPI:
     app.include_router(indexing_router(api, settings.max_url_length))
     app.include_router(search_router(api, settings))
     app.include_router(stats_router(hub))
+    app.include_router(github_router(sessions, oauth, files, api, settings, github))
+    app.include_router(analysis_router(api, analysis, settings))
 
     @app.exception_handler(ApiError)
     def api_error(request: Request, error: ApiError) -> Response:
         """Answer an error a component raised, as JSON."""
+        if not request.url.path.startswith("/api/"):
+            return error_answer(request, error.status)  # a page the browser navigated to: the site's own error page
         body = {"error": {"code": error.code, "message": error.message}}
         return JSONResponse(body, status_code=error.status)
 
