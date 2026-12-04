@@ -1,0 +1,39 @@
+"""Settings: the values of googol.properties that the Web server reads when it starts.
+
+Layer 2 (type). Every value is in the file (nothing has a default here); a missing key is a ``KeyError`` at start-up.
+"""
+
+from dataclasses import dataclass
+
+from services.common.config.config import Config
+
+
+@dataclass(frozen=True)
+class Settings:
+    """The limits and timeouts of the Web server."""
+
+    gateway_timeout: float
+    gateway_rounds: int
+    gateway_pause_max: float
+    reconnect_backoff: float
+    page_size: int
+    max_query_length: int
+    max_url_length: int
+
+    @classmethod
+    def from_config(cls, config: Config) -> "Settings":
+        """Read every setting from config.
+
+        Raises:
+            KeyError: A key is missing from the file.
+            ValueError: A value is not a number.
+        """
+        return cls(
+            gateway_timeout=float(config.get("GATEWAY_TIMEOUT")),
+            gateway_rounds=int(config.get("GATEWAY_ROUNDS")),
+            gateway_pause_max=float(config.get("GATEWAY_PAUSE_MAX")),
+            reconnect_backoff=float(config.get("RECONNECT_BACKOFF")),
+            page_size=int(config.get("PAGE_SIZE")),
+            max_query_length=int(config.get("MAX_QUERY_LENGTH")),
+            max_url_length=int(config.get("MAX_URL_LENGTH")),
+        )

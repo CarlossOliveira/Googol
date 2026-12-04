@@ -1,0 +1,6 @@
+# Not needed to run the Web server: the checks of CI and of the author, and the test client (httpx).
+httpx==0.29.0
+ruff==0.17.6
+mypy==2.4.1
+types-grpcio==1.85.0.20261122
+types-protobuf==7.35.1.20261122

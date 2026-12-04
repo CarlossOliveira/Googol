@@ -1,0 +1,49 @@
+# Template of googol.properties for the Web server (git-ignored). Copy it next to this file and edit GATEWAYS:
+#   cp googol.properties.example googol.properties   (scripts/setup.sh does it when the file is missing)
+#
+# Read by src/webserver.py. This is the frontend's own file: the backend has its own googol.properties, with the same
+# format and the same names for the values both use (GATEWAYS, PAGE_SIZE, MAX_QUERY_LENGTH, MAX_URL_LENGTH...).
+# GATEWAYS is re-read at every request: adding, removing or moving a Gateway counts without a restart.
+# Everything else is read when the process starts.
+#
+# Sections: Instances, Limits, Logging.
+
+
+# ======================================================================================================================
+# Instances
+# ======================================================================================================================
+# The Web server uses every Gateway listed (host:port, comma separated) and goes on to the next one when one is down.
+
+GATEWAYS=localhost:10000
+
+
+# ======================================================================================================================
+# Limits
+# ======================================================================================================================
+
+# Seconds before a call to a Gateway counts as failed
+GATEWAY_TIMEOUT=10
+
+# Rounds over every Gateway before a call fails, and the longest pause between two rounds (it doubles from 1 s)
+GATEWAY_ROUNDS=3
+GATEWAY_PAUSE_MAX=4
+
+# Seconds between two tries to reconnect to a Gateway that is down (see the backend's googol.properties)
+RECONNECT_BACKOFF=1
+
+# Results per page of a search. The Gateways and the Web server must use the same value
+PAGE_SIZE=10
+
+# Longest search text and longest URL accepted, in characters. They match the Gateway's limits
+MAX_QUERY_LENGTH=200
+MAX_URL_LENGTH=2048
+
+
+# ======================================================================================================================
+# Logging
+# ======================================================================================================================
+
+# Folder of the log files (relative to the frontend folder), the size of each file in bytes and how many old ones to keep
+LOG_DIR=data/logs
+LOG_MAX_BYTES=5242880
+LOG_BACKUPS=3
