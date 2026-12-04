@@ -129,6 +129,21 @@ class IncludeTest(unittest.TestCase):
         config = Config(self.service)
         self.assertEqual((config.get("DEEP"), config.get("A")), ("1", "base"))
 
+    def test_several_includes_are_read_in_order(self) -> None:
+        """A file can have many ``include`` lines: each is read where it is, so a later file overrides an earlier one."""
+        root = Path(self.directory.name)
+        helpers.write_config(root / "shared" / "one.properties", "A=one\nONLY_ONE=1\n")
+        helpers.write_config(root / "shared" / "two.properties", "A=two\nONLY_TWO=2\n")
+        helpers.write_config(
+            self.service, "include=../shared/one.properties\ninclude=../shared/two.properties\nC=service\n"
+        )
+        config = Config(self.service)
+        self.assertEqual((config.get("A"), config.get("ONLY_ONE"), config.get("ONLY_TWO")), ("two", "1", "2"))
+        helpers.write_config(
+            self.service, "include=../shared/two.properties\ninclude=../shared/one.properties\nC=service\n"
+        )
+        self.assertEqual(config.get("A"), "one")
+
     def test_the_included_file_missing_for_a_moment_keeps_the_last_version(self) -> None:
         """While an editor replaces the shared file, the last version read is used."""
         config = Config(self.service)
