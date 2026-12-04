@@ -24,14 +24,18 @@ def analysis_router(api: GatewayApi, analysis: AiAnalysis, settings: Settings) -
 
     @router.get("/api/analysis")
     def analyse(q: str = "", page: str = "0") -> dict[str, str | bool]:
-        """Analyse a page of results: ``text`` empty and ``empty`` true when there is nothing to analyse."""
+        """Analyse a page of results.
+
+        ``enabled`` is false when the analysis is off (a normal answer, so the browser console stays clean), and
+        ``empty`` is true when there is nothing to analyse; ``text`` is empty in both cases.
+        """
         query = clean_query(q, settings.max_query_length)
         number = clean_page(page, settings.max_page)
         if not analysis.settings.enabled:
-            analysis.analyse(query, [])  # raises the 503 ai_disabled
+            return {"query": query, "text": "", "empty": True, "enabled": False}
         results = api.search(query, number, settings.page_size)["results"]
         if not results:
-            return {"query": query, "text": "", "empty": True}
-        return {"query": query, "text": analysis.analyse(query, results), "empty": False}
+            return {"query": query, "text": "", "empty": True, "enabled": True}
+        return {"query": query, "text": analysis.analyse(query, results), "empty": False, "enabled": True}
 
     return router

@@ -22,9 +22,18 @@ async function run(query) {
   showMessage(message, shown.text, shown.kind);
 }
 
-/** Show the block for a query and handle the way back from GitHub (``?github=ready`` runs the indexing). */
-export function initGithub(query) {
+/**
+ * Show the block for a query and handle the way back from GitHub (``?github=ready`` runs the indexing).
+ * With the integration off it only says so and disables the button, instead of letting a click fail.
+ */
+export async function initGithub(query) {
   section.hidden = false;
+  const state = await sendJson("GET", "/api/github/session");
+  if (state.status === 200 && state.data && state.data.enabled === false) {
+    button.disabled = true;
+    showMessage(message, "A integração com o GitHub está desligada.", "warn");
+    return;
+  }
   button.addEventListener("click", () => run(query));
   const flow = flowResult(window.location.search);
   if (flow.notice !== null) {

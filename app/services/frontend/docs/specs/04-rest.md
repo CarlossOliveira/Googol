@@ -17,7 +17,7 @@ Secção 6 do enunciado (10 + 10 pontos). O enunciado pede para **evitar bibliot
 | RF-GH-07 | Sem sessão: 401 `github_login_required` e o GitHub não é chamado. Sem `GITHUB_CLIENT_ID` e `GITHUB_CLIENT_SECRET`: integração desligada (503 `github_disabled`). |
 | RF-GH-08 | Erros do GitHub: 401 → pedir novo login; 403 sem pedidos restantes e 429 → `github_rate_limited`; 422 → `github_bad_query`; 5xx, falha de rede ou resposta inválida → `github_unavailable` (502). Nunca um 500 nosso. |
 | RF-GH-09 | Um *token* recusado ou revogado é apagado da sessão. |
-| RF-GH-10 | O *browser* volta à pesquisa com `?github=ready` e o JavaScript conclui a indexação; `denied`, `error` e `disabled` mostram aviso. O parâmetro é retirado do endereço. |
+| RF-GH-10 | O *browser* volta à pesquisa com `?github=ready` e o JavaScript conclui a indexação; `denied`, `error` e `disabled` mostram aviso. O parâmetro é retirado do endereço. Com a integração desligada, o bloco diz-o e o botão fica desativado (nenhum pedido falha). |
 | RNF-GH-01 | `next` (para onde voltar) só aceita um caminho deste site: `//host`, endereços completos e `javascript:` viram `/search`. |
 | RNF-GH-02 | O POST só aceita JSON: um formulário vindo de outro site é recusado. |
 
@@ -32,7 +32,7 @@ Secção 6 do enunciado (10 + 10 pontos). O enunciado pede para **evitar bibliot
 | RF-AI-05 | Resposta inválida: 502 `ai_bad_answer`. |
 | RF-AI-06 | A pesquisa nunca falha por causa da IA: é outra chamada. 401, 5xx, falha de rede e demora → 502 `ai_unavailable`; 429 → `ai_rate_limited`, sem repetir em ciclo. |
 | RF-AI-07 | Sem resultados, a IA não é chamada (`{"empty": true}`). |
-| RF-AI-08 | Com `AI_ENABLED=false`: 503 `ai_disabled`, a IA não é chamada e o resto do site funciona. A chave pode ficar vazia (Ollama). |
+| RF-AI-08 | Com `AI_ENABLED=false`: 200 com `enabled: false` (resposta normal, não um erro, para a consola do browser ficar limpa), a página mostra "A análise por IA está desligada", a IA não é chamada e o resto do site funciona. A chave pode ficar vazia (Ollama). |
 | RNF-REST-01 | O cliente REST só usa `http`/`https`, tem sempre *timeout*, lê no máximo `max_bytes` e **não segue redireções** (um `Authorization` nunca viaja para outro *host*). |
 | RNF-REST-02 | Sessões expiram ao fim de `SESSION_TTL` sem uso, há no máximo `SESSION_MAX`, e as mais antigas saem primeiro. |
 
@@ -115,8 +115,8 @@ Ficheiros: `tests/rest_client.test.py` (camada 1), `tests/github.test.py`, `test
 | R-AI-04 | RF-AI-04 | HTML na resposta sai igual (a página mostra-o como texto) | pass |
 | R-AI-05 | RF-AI-05 | Não JSON, sem `choices`, nulo, vazio, não texto: `ai_bad_answer` | pass |
 | R-AI-06 | RF-AI-06 | 401, 500, 429, demora e serviço em baixo; 429 não se repete | pass |
-| R-AI-07 | RF-AI-07 | Sem resultados: `empty` e a IA não é chamada | pass |
-| R-AI-08 | RF-AI-08 | Desligada: 503 e nada enviado; sem chave: sem cabeçalho `Authorization` | pass |
+| R-AI-07 | RF-AI-07 | Sem resultados: `empty` verdadeiro e a IA não é chamada | pass |
+| R-AI-08 | RF-AI-08 | Desligada: 200 com `enabled: false` e nada enviado; sem chave: sem cabeçalho `Authorization` | pass |
 | R-AI-09 | RF-AI-02 | A IA recebe os títulos que a Gateway deu, não texto enviado pelo browser | pass |
 | R-AI-10 | RF-AI-06 | Com a IA a falhar, `/api/search` continua 200 | pass |
 | R-AI-11 | RF-AI-06 | Consulta vazia, longa ou página inválida: 400 | pass |

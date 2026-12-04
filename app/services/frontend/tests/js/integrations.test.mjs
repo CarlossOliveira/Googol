@@ -50,7 +50,10 @@ test("U-GH-js-05: errors show the server's message; a limit is a warning; no ser
 test("U-AI-js-01: the analysis is shown as text, hidden when empty, and says when it is off", () => {
   assert.deepEqual(analysisState(200, { text: "Uma análise.", empty: false }), { kind: "text", text: "Uma análise." });
   assert.equal(analysisState(200, { text: "", empty: true }).kind, "empty");
-  assert.equal(analysisState(503, { error: { code: "ai_disabled", message: "x" } }).kind, "disabled");
+  assert.deepEqual(analysisState(200, { text: "", empty: true, enabled: false }), {
+    kind: "disabled",
+    text: "A análise por IA está desligada.",
+  });
 });
 
 test("U-AI-js-02: an AI failure is an error message, never a crash", () => {

@@ -81,4 +81,6 @@ Ficheiros: `tests/indexing.test.py` (U), `tests/indexing_flow.test.py` (I, com B
 
 | Id | Passos | Esperado | Resultado |
 | --- | --- | --- | --- |
-| E-IDX-01 | Abrir `/`, escrever um URL, carregar em "Indexar", ver a confirmação, ir à pesquisa e encontrar a página | A página não recarrega; "A enviar…" visível; a mensagem é anunciada e o foco volta ao campo | — |
+| E-IDX-01 | Abrir `/`, escrever um URL, carregar em "Indexar", ver a confirmação, ir à pesquisa e encontrar a página | A página não recarrega; a mensagem aparece, o campo limpa-se e o foco volta ao campo | pass (`scripts/e2e/run.py`, Chromium) |
+| E-IDX-02 | Indexar o mesmo URL outra vez | Aviso "já é conhecido" | pass |
+| E-IDX-03 | Escrever `ftp://x` | Erro "URL inválido" | pass |

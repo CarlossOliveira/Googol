@@ -63,14 +63,14 @@ export function githubMessage(status, data) {
 
 /** What to show for the answer of GET /api/analysis: the text, nothing to analyse, the AI being off, or an error. */
 export function analysisState(status, data) {
+  if (status === 200 && data && data.enabled === false) {
+    return { kind: "disabled", text: "A análise por IA está desligada." };
+  }
   if (status === 200 && data && data.empty === true) {
     return { kind: "empty", text: "" };
   }
   if (status === 200 && data && typeof data.text === "string" && data.text !== "") {
     return { kind: "text", text: data.text };
-  }
-  if (status === 503 && data && data.error && data.error.code === "ai_disabled") {
-    return { kind: "disabled", text: "A análise por IA está desligada." };
   }
   if (status === 0) {
     return { kind: "error", text: "Não foi possível falar com o servidor." };

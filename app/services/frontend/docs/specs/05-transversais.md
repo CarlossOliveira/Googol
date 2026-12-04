@@ -46,7 +46,7 @@ Pontos obrigatórios e extras da checklist, mais segurança, acessibilidade e CI
 | N-NFR-01 | RF-NFR-01 | Nenhuma etiqueta HTML em ficheiros `.py` | pass |
 | N-NFR-02 | RF-NFR-02 | Uso normal, entrada inválida, origem recusada, Gateway em baixo e 404 não registam `ERROR` | pass |
 | N-NFR-03 | RF-NFR-02 | 404 e 405 são páginas do site; erro inesperado é 500 JSON sem *traceback* e registado uma vez | pass |
-| N-NFR-04 | RF-NFR-02 | Consola do browser sem erros em todas as páginas | — (E2E) |
+| N-NFR-04 | RF-NFR-02 | Consola e *scripts* do browser sem erros ou avisos nas páginas do roteiro (só o 409 de um URL repetido, pedido de propósito) | pass (`scripts/e2e/run.py`; apanhou e corrigiu o 503 da IA desligada e o `favicon.ico`) |
 | N-NFR-05 | RF-NFR-03 | `ruff check`, `ruff format --check` e `mypy --strict` sem erros | pass |
 | N-NFR-06 | RF-NFR-12 | `automation.config.yml` válido com o job `frontend` | pass |
 
@@ -83,7 +83,7 @@ Pontos obrigatórios e extras da checklist, mais segurança, acessibilidade e CI
 | A-NFR-03 | RF-NFR-09 | Auditoria axe ou Lighthouse ≥ 90 em indexar, pesquisa e estatísticas | — (manual) |
 | A-NFR-04 | RF-NFR-09 | Contraste ≥ 4,5:1 em 13 pares de cores, nos temas claro e escuro | pass |
 | A-NFR-05 | RF-NFR-09 | Todo o campo tem `label`; botões e ligações têm nome; região `role="status"` em páginas com JavaScript | pass |
-| M-NFR-07 | RF-NFR-10 | Sem larguras fixas; tabelas com rolagem própria | pass (CSS); 320 a 1440 px no browser — |
+| M-NFR-07 | RF-NFR-10 | Sem larguras fixas; tabelas com rolagem própria; sem scroll horizontal | pass (CSS e, a 360 px, na pesquisa e nas estatísticas, no browser); 768 a 1440 px — |
 
 ### Extras
 

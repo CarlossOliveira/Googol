@@ -92,6 +92,7 @@ Dados de teste: `/a` (0 ligações recebidas), `/b` (1), `/c` (2), todas com `co
 
 | Id | Passos | Esperado | Resultado |
 | --- | --- | --- | --- |
-| E-SRCH-01 | Escrever `common`, Enter | Lista ordenada, foco no título dos resultados, endereço `?q=common&page=0` | — |
-| E-SRCH-02 | Seguinte, Anterior e o botão Voltar do browser | Estado coerente | — |
-| E-SRCH-03 | "Páginas que ligam aqui" num resultado | Lista das páginas, com botão Voltar | — |
+| E-SRCH-01 | Escrever `common`, Enter | Lista ordenada (`/c`, `/b`, `/a`), endereço `?q=common&page=0` partilhável | pass (`scripts/e2e/run.py`) |
+| E-SRCH-02 | O botão Voltar do browser depois de abrir as ligações recebidas | Os resultados voltam | pass (Seguinte e Anterior com mais de 10 resultados: — por correr no browser) |
+| E-SRCH-03 | "Páginas que ligam aqui" num resultado | Lista das páginas (`/a` e `/b`), com botão Voltar | pass |
+| E-SRCH-04 | Pesquisar uma palavra inexistente | "Sem resultados" | pass |

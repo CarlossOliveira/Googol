@@ -100,7 +100,9 @@ class RestFlowTest(unittest.TestCase):
         self.assertEqual(status, 202)
         self.assertTrue(self.stack.wait_for("alfa", 1))
         reply = self.client.get("/api/analysis", params={"q": "alfa gama"})
-        self.assertEqual(reply.json(), {"query": "alfa gama", "text": "Resumo dos resultados.", "empty": False})
+        self.assertEqual(
+            reply.json(), {"query": "alfa gama", "text": "Resumo dos resultados.", "empty": False, "enabled": True}
+        )
         self.assertIn("alfa gama", self.ai.calls_to("/v1/chat/completions")[0].body)
         nothing = self.client.get("/api/analysis", params={"q": "zzzxyzzz"})
         self.assertEqual(nothing.json()["empty"], True)

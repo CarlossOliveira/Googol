@@ -32,7 +32,7 @@ case "$github" in
 esac
 ai=$(curl -sk -m 30 "$base/api/analysis?q=teste")
 case "$ai" in
-    *ai_disabled*) echo "WARN  AI analysis is off (AI_ENABLED=false)" ;;
+    *'"enabled":false'*) echo "WARN  AI analysis is off (AI_ENABLED=false)" ;;
     *'"text"'*) echo "OK    AI analysis answers" ;;
     *) echo "WARN  AI analysis did not answer: $ai" ;;
 esac
