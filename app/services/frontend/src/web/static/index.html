@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Googol{% endblock %} · Googol</title>
+  <title>Googol</title>
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -11,15 +11,16 @@
   <header>
     <a class="brand" href="/">Googol</a>
     <nav aria-label="Principal">
-      <a href="/" {% if active == "index" %}aria-current="page"{% endif %}>Indexar</a>
-      <a href="/search" {% if active == "search" %}aria-current="page"{% endif %}>Pesquisar</a>
-      <a href="/stats" {% if active == "stats" %}aria-current="page"{% endif %}>Estatísticas</a>
+      <a href="/" aria-current="page">Indexar</a>
+      <a href="/search">Pesquisar</a>
+      <a href="/stats">Estatísticas</a>
     </nav>
   </header>
   <main id="content" tabindex="-1">
-    {% block content %}{% endblock %}
+    <h1>Googol</h1>
+    <p>Motor de pesquisa de páginas Web.</p>
   </main>
   <div id="status" class="visually-hidden" role="status" aria-live="polite"></div>
-  {% block scripts %}{% endblock %}
+  <script type="module" src="/static/js/page.js"></script>
 </body>
 </html>

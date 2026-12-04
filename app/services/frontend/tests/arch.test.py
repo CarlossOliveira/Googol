@@ -54,10 +54,16 @@ class HealthTest(unittest.TestCase):
         self.assertNotIn("Traceback", reply.text)
 
     def test_wrong_method_is_the_sites_405(self) -> None:
-        """U-ARQ-05: a wrong method gets the site's 405 page."""
+        """U-ARQ-05: a wrong method gets the site's own error page, with status 405."""
         reply = self.client.post("/healthz")
         self.assertEqual(reply.status_code, 405)
-        self.assertIn("Método não permitido", reply.text)
+        self.assertIn("Não foi possível concluir o pedido", reply.text)
+
+    def test_api_errors_are_json(self) -> None:
+        """U-ARQ-05: under ``/api`` an error is JSON with a stable code, never HTML."""
+        reply = self.client.get("/api/nao-existe")
+        self.assertEqual(reply.status_code, 404)
+        self.assertEqual(reply.json(), {"error": {"code": "not_found", "message": "Não existe."}})
 
     def test_api_documentation_pages_are_off(self) -> None:
         """The generated API pages (``/docs``, ``/openapi.json``) are not served."""
@@ -123,6 +129,26 @@ class StructureTest(unittest.TestCase):
             for tag in tags:
                 if tag in text:
                     found.append("%s has %s" % (path.name, tag))
+        self.assertEqual(found, [])
+
+    def test_javascript_never_parses_server_text_as_html(self) -> None:
+        """S-NFR-02: no script uses ``innerHTML``, ``outerHTML``, ``insertAdjacentHTML``, ``document.write`` or ``eval``."""
+        banned = ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function")
+        found = []
+        for path in sorted((SRC / "web" / "static").rglob("*.js")):
+            text = path.read_text(encoding="utf-8")
+            for word in banned:
+                if word in text:
+                    found.append("%s has %s" % (path.name, word))
+        self.assertEqual(found, [])
+
+    def test_pages_have_no_inline_script_or_handler(self) -> None:
+        """S-NFR-05: HTML pages only load scripts by ``src`` and have no ``onclick``-style handlers (strict CSP)."""
+        found = []
+        for path in sorted((SRC / "web" / "static").glob("*.html")):
+            text = path.read_text(encoding="utf-8")
+            if "<script>" in text or " onclick=" in text or " onload=" in text or " onsubmit=" in text:
+                found.append(path.name)
         self.assertEqual(found, [])
 
     def test_no_print_in_the_server_code(self) -> None:

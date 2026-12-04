@@ -1,6 +1,7 @@
 """create_app: builds the FastAPI application and wires the controllers to the pieces they use.
 
-Layer 3 (wiring): no logic of its own beyond the error pages and the shared objects.
+Layer 3 (wiring): no logic of its own beyond the error answers and the shared objects. The pages are static HTML; the
+browser's JavaScript talks to the JSON API under ``/api``.
 """
 
 import logging
@@ -8,27 +9,26 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from services.common.config.config import Config
 from web.controllers.health import health_router
+from web.controllers.pages import pages_router
 from web.types.settings import Settings
 
 log = logging.getLogger(__name__)
 
-#: The templates (the views) and the static files, next to this module.
-VIEWS = Path(__file__).parent / "views"
+#: The static files (HTML pages, CSS, JavaScript), next to this module.
 STATIC = Path(__file__).parent / "static"
 
-#: The title and message of the error pages, by status. Other statuses use the last one.
-ERROR_TEXTS = {
-    400: ("Pedido inválido", "O pedido tem dados que o site não aceita."),
-    404: ("Página não encontrada", "Esta página não existe."),
-    405: ("Método não permitido", "Esta página não aceita esse tipo de pedido."),
-    500: ("Erro no servidor", "Algo correu mal. Tente outra vez daqui a pouco."),
+#: The code and the message of the JSON error answers, by status. Other statuses use the last one.
+API_ERRORS = {
+    400: ("invalid_request", "O pedido tem dados que o site não aceita."),
+    404: ("not_found", "Não existe."),
+    405: ("method_not_allowed", "Este endereço não aceita esse tipo de pedido."),
+    500: ("server_error", "Algo correu mal. Tente outra vez daqui a pouco."),
 }
 
 
@@ -43,32 +43,34 @@ def create_app(config: Config) -> FastAPI:
     """
     settings = Settings.from_config(config)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)  # no API documentation pages
-    templates = Jinja2Templates(directory=VIEWS)
     app.state.settings = settings
-    app.state.templates = templates
+    app.state.config = config
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     app.include_router(health_router())
+    app.include_router(pages_router(STATIC))
 
-    def error_page(request: Request, status: int) -> HTMLResponse:
-        """Render the error page of a status, with no technical detail."""
-        title, message = ERROR_TEXTS.get(status, ERROR_TEXTS[500])
-        context = {"status": status, "title": title, "message": message, "active": ""}
-        return templates.TemplateResponse(request, "error.html", context, status_code=status)
+    def error_answer(request: Request, status: int) -> Response:
+        """Answer an error with no technical detail: JSON for the API, a static page for the rest."""
+        if request.url.path.startswith("/api/"):
+            code, message = API_ERRORS.get(status, API_ERRORS[500])
+            return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
+        page = "404.html" if status == 404 else "error.html"
+        return FileResponse(STATIC / page, status_code=status, media_type="text/html; charset=utf-8")
 
     @app.exception_handler(StarletteHTTPException)
     def http_error(request: Request, error: StarletteHTTPException) -> Response:
-        """Show the site's own page for 404, 405 and the rest."""
-        return error_page(request, error.status_code)
+        """Answer 404, 405 and the rest with the site's own answers."""
+        return error_answer(request, error.status_code)
 
     @app.exception_handler(RequestValidationError)
     def invalid_request(request: Request, error: RequestValidationError) -> Response:
         """Answer 400 (not 422) for a request whose parameters are not valid."""
-        return error_page(request, 400)
+        return error_answer(request, 400)
 
     @app.exception_handler(Exception)
     def unexpected(request: Request, error: Exception) -> Response:
-        """Log a bug and show a page without the traceback."""
+        """Log a bug and answer without the traceback."""
         log.error("unhandled error", exc_info=error, extra={"path": request.url.path})
-        return error_page(request, 500)
+        return error_answer(request, 500)
 
     return app

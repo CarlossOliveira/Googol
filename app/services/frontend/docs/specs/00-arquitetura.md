@@ -7,7 +7,7 @@ Base de todos os outros specs. Enunciado, secções 1 a 4: aplicação Web em MV
 | Decisão | Escolha | Porquê |
 | --- | --- | --- |
 | Framework | FastAPI (Python) | O enunciado aceita Spring Boot ou FastAPI. Reutiliza o `googol.proto`, os stubs gRPC e as peças da camada 1 do backend. |
-| *View* | Templates Jinja2 | MVC e HTML separado do código (−5 na checklist). Escape automático contra XSS. |
+| *View* | HTML estático + JavaScript (módulos ES) que consome uma API JSON | Escolha do autor. HTML separado do código (−5 na checklist). O servidor só devolve JSON, o escape é do JavaScript: texto do servidor entra sempre por `textContent`. |
 | Cliente RPC | `GatewayClient` do backend | Já faz failover entre Gateways, voltas com pausas e `watch` de streams. Não se reescreve. |
 | Tempo real | WebSocket do FastAPI, uma subscrição partilhada ao `WatchStats` | Um único stream para todos os browsers. Sem sondagem. |
 | Sessões | Armazém em memória, cookie opaco `HttpOnly` | O token do GitHub nunca sai do servidor. Limite: várias instâncias precisam de *sticky sessions*. |
@@ -21,7 +21,9 @@ Base de todos os outros specs. Enunciado, secções 1 a 4: aplicação Web em MV
 | RF-ARQ-02 | Fala com o sistema só por RPC à Gateway. Nunca fala com os Barrels nem com os Downloaders. |
 | RF-ARQ-03 | Usa todas as Gateways de `GATEWAYS` e relê a lista a cada pedido (princípio 1 do backend). |
 | RF-ARQ-04 | Responde `GET /healthz` com `{"status": "ok"}` sem chamar a Gateway. |
-| RNF-ARQ-01 | MVC: *model* em `types/` e `components/`, *view* em `views/` (HTML) e `static/`, *controller* em `controllers/`. Nenhum HTML em ficheiros Python. |
+| RNF-ARQ-01 | MVC: *model* em `types/` e `components/`, *view* em `static/` (HTML, CSS, JavaScript), *controller* em `controllers/` (rotas JSON e páginas). Nenhum HTML em ficheiros Python. |
+| RNF-ARQ-07 | API JSON sob `/api`. Um erro é `{"error": {"code", "message"}}` com o estado HTTP certo. Fora de `/api`, um erro é uma página estática (`404.html` ou `error.html`). |
+| RNF-ARQ-08 | JavaScript nunca lê texto do servidor como HTML (`innerHTML`, `insertAdjacentHTML`, `eval`…). Sem `<script>` nem `onclick` dentro do HTML, para a política CSP ser estrita. |
 | RNF-ARQ-02 | Camadas, dependências só para baixo: `common/` → `types/` e `components/` → `controllers/` e `app.py`. Nada importa do mesmo nível. |
 | RNF-ARQ-03 | Toda a definição ajustável está no `resources/googol.properties` (modelo `.example` versionado). Falta uma chave: `KeyError` no arranque. |
 | RNF-ARQ-04 | Tipagem forte: `mypy --strict` e `ruff` (regras `D` e `ANN`) sem erros. |
@@ -41,8 +43,7 @@ app/services/frontend/
   src/web/components/                      CAMADA 2: peças do domínio, uma coisa cada
   src/web/controllers/                     CAMADA 3: rotas FastAPI, só ligam peças
   src/web/app.py                           CAMADA 3: create_app liga tudo
-  src/web/views/                           templates Jinja2
-  src/web/static/                          CSS e JavaScript (sem código inline)
+  src/web/static/                          a view: páginas HTML, CSS e js/ (módulos ES, sem código inline)
   tests/                                   <nome>.test.py, unittest
 ```
 
@@ -63,7 +64,7 @@ Cada spec seguinte acrescenta as suas chaves ao `.example`.
 
 - `common/`: sem Googol. Cliente REST, sessões, OAuth 2.0.
 - `components/`: sabem o que é um URL, uma pesquisa, uma Gateway. Cada uma faz uma coisa.
-- `controllers/`: recebem o pedido HTTP, chamam peças, escolhem a *view*. Nenhuma lógica que caiba numa peça.
+- `controllers/`: recebem o pedido HTTP, chamam peças e devolvem JSON (ou a página estática). Nenhuma lógica que caiba numa peça.
 
 ## Critérios de aceitação
 
@@ -99,9 +100,9 @@ Cada spec seguinte acrescenta as suas chaves ao `.example`.
 - **Resultado:** pass
 
 ### U-ARQ-05 · Páginas de erro do site
-- **Requisito:** RNF-ARQ-01.
-- **Passos:** `GET /nao-existe`.
-- **Esperado:** 404 com a página de erro do site (HTML), sem *traceback*.
+- **Requisito:** RNF-ARQ-01, RNF-ARQ-07.
+- **Passos:** `GET /nao-existe`, `POST /healthz`, `GET /api/nao-existe`.
+- **Esperado:** Fora de `/api`: 404 e 405 com a página estática do site (HTML), sem *traceback*. Sob `/api`: JSON `{"error": {"code": "not_found", ...}}`.
 - **Resultado:** pass
 
 ### U-ARQ-06 · Camadas só apontam para baixo
@@ -110,10 +111,10 @@ Cada spec seguinte acrescenta as suas chaves ao `.example`.
 - **Esperado:** `common` não importa de `web`; `types` só de `common`; `components` de `common` e `types`; `controllers` de `common`, `types` e `components`. Nenhuma pasta importa da própria.
 - **Resultado:** pass
 
-### N-ARQ-01 · Sem HTML nem `print` no código Python
-- **Requisito:** RNF-ARQ-01, RNF-ARQ-06 (e N-NFR-01 do spec 05).
-- **Passos:** Procurar etiquetas HTML e `print(` nos ficheiros `.py` de `web/`.
-- **Esperado:** Nenhuma.
+### N-ARQ-01 · Sem HTML nem `print` no código Python, JavaScript sem HTML dinâmico
+- **Requisito:** RNF-ARQ-01, RNF-ARQ-06, RNF-ARQ-08 (e N-NFR-01 do spec 05).
+- **Passos:** Procurar etiquetas HTML e `print(` nos ficheiros `.py` de `web/`; procurar `innerHTML`, `insertAdjacentHTML`, `eval` nos `.js`; procurar `<script>` com corpo e `onclick` nos `.html`.
+- **Esperado:** Nenhuma ocorrência.
 - **Resultado:** pass
 
 ## Como correr
