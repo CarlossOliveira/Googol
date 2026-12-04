@@ -22,6 +22,7 @@ workflows:
       lint: { enabled: true }
       types: { enabled: true }
       tests: { enabled: true }
+      frontend: { enabled: true }
   docs:
     enabled: false
     jobs:

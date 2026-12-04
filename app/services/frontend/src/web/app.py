@@ -31,6 +31,7 @@ from web.controllers.health import health_router
 from web.controllers.indexing import indexing_router
 from web.controllers.pages import pages_router
 from web.controllers.search import search_router
+from web.controllers.security import add_security
 from web.controllers.stats import stats_router
 from web.types.ai_settings import AiSettings
 from web.types.api_error import ApiError
@@ -103,6 +104,7 @@ def create_app(config: Config) -> FastAPI:
     app.state.config = config
     app.state.api = api
     app.state.hub = hub
+    add_security(app)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     app.include_router(health_router())
     app.include_router(pages_router(STATIC))

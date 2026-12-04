@@ -53,6 +53,13 @@ class HealthTest(unittest.TestCase):
         self.assertIn("Página não encontrada", reply.text)
         self.assertNotIn("Traceback", reply.text)
 
+    def test_head_works_on_pages_and_health(self) -> None:
+        """RF-ARQ-04: a HEAD request (what health checkers send) answers 200, with no body."""
+        for path in ("/healthz", "/", "/search", "/stats"):
+            reply = self.client.head(path)
+            self.assertEqual(reply.status_code, 200, path)
+            self.assertEqual(reply.content, b"", path)
+
     def test_wrong_method_is_the_sites_405(self) -> None:
         """U-ARQ-05: a wrong method gets the site's own error page, with status 405."""
         reply = self.client.post("/healthz")
@@ -91,6 +98,14 @@ class SettingsTest(unittest.TestCase):
             self.assertIsInstance(settings.gateway_timeout, float)
             self.assertIsInstance(settings.page_size, int)
             self.assertGreater(settings.max_query_length, 0)
+
+    def test_https_is_optional_and_its_files_are_in_data_secrets(self) -> None:
+        """RF-NFR-11: HTTPS is off by default, and the example always names the certificate and key in ``data/secrets``."""
+        with tempfile.TemporaryDirectory() as directory:
+            config = web_helpers.write_config(directory)
+            self.assertEqual(config.get("HTTPS_ENABLED"), "false")
+            self.assertEqual(config.get("SSL_CERT"), "data/secrets/cert.pem")
+            self.assertEqual(config.get("SSL_KEY"), "data/secrets/key.pem")
 
     def test_gateways_are_read_again_when_the_file_changes(self) -> None:
         """U-ARQ-04: a Gateway added to the file is used at the next call, with nothing restarted."""

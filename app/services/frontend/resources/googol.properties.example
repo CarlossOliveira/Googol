@@ -49,6 +49,20 @@ WS_MAX_CLIENTS=100
 
 
 # ======================================================================================================================
+# HTTPS
+# ======================================================================================================================
+# HTTPS is optional: true serves HTTPS (the statistics then use wss:// and the session cookie is Secure), false serves
+# plain HTTP. The paths of the certificate and of its private key (PEM, relative to the frontend folder) are always here;
+# they are read only when HTTPS_ENABLED is true. data/ is git-ignored, so the key never goes to the repository.
+# A test certificate: mkdir -p data/secrets && openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=localhost \
+#     -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -keyout data/secrets/key.pem -out data/secrets/cert.pem
+
+HTTPS_ENABLED=false
+SSL_CERT=data/secrets/cert.pem
+SSL_KEY=data/secrets/key.pem
+
+
+# ======================================================================================================================
 # Sessions
 # ======================================================================================================================
 

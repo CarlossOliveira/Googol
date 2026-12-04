@@ -44,6 +44,7 @@ SHAPE: Shape = {
                 "lint": {"enabled": bool},
                 "types": {"enabled": bool},
                 "tests": {"enabled": bool},
+                "frontend": {"enabled": bool},
             },
         },
         "docs": {

@@ -27,5 +27,5 @@ def pages_router(static: Path) -> APIRouter:
     """Build the router that serves every page of PAGES from the static folder."""
     router = APIRouter()
     for route, name in PAGES.items():
-        router.add_api_route(route, serve(static / name), methods=["GET"], include_in_schema=False)
+        router.add_api_route(route, serve(static / name), methods=["GET", "HEAD"], include_in_schema=False)
     return router

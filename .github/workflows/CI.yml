@@ -70,3 +70,29 @@ jobs:
       # the gRPC code is not in git
       - run: PYTHON=python ./src/stubs/proto/generate.sh
       - run: PYTHON=python sh tests/run_all.sh
+
+  # The Web front end (app/services/frontend): ruff, mypy --strict and its tests (Python with real Barrels and a
+  # Gateway, and JavaScript with Node). It needs the backend's requirements and its generated gRPC code.
+  frontend:
+    needs: config
+    if: needs.config.outputs.enabled == 'true' && fromJSON(needs.config.outputs.jobs).frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app/services/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -r ../backend/requirements.txt -r ../backend/requirements.dev.txt -r requirements.txt -r requirements.dev.txt
+      # the generated gRPC code is not in git (the frontend reuses the backend's)
+      - run: PYTHON=python ./src/stubs/proto/generate.sh
+        working-directory: app/services/backend
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy
+      - run: PYTHON=python sh tests/run_all.sh

@@ -1,2 +1,4 @@
 .venv/
-data/
+data/logs/
+data/secrets/*
+!data/secrets/.gitkeep
