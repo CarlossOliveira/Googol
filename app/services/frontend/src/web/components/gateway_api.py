@@ -11,6 +11,7 @@ import grpc
 from services.client.components.gateway_client import GatewayClient
 from stubs.proto import googol_pb2
 from web.types.api_error import ApiError
+from web.types.search_page import Result, SearchPage
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +37,50 @@ class GatewayApi:
             self.client.call("IndexUrl", googol_pb2.UrlRequest(url=url))
         except (grpc.RpcError, RuntimeError) as error:
             raise self.translate(error) from error
+
+    def search(self, query: str, page: int, page_size: int) -> SearchPage:
+        """Search and return one page of results, best first.
+
+        It asks for this page and the next one in a single call: if the answer has more than ``page_size`` results,
+        there is a next page.
+
+        Args:
+            query (str): The words to search (already checked).
+            page (int): The page wanted, from 0.
+            page_size (int): Results per page (the Gateway's ``PAGE_SIZE``).
+
+        Raises:
+            ApiError: 400 the Gateway refuses the query, 503 no Barrel can answer (or the system is recovering),
+                504 too slow.
+        """
+        request = googol_pb2.SearchRequest(query=query, page=page, page_count=2)
+        try:
+            reply = self.client.call("Search", request)
+        except (grpc.RpcError, RuntimeError) as error:
+            raise self.translate(error) from error
+        results: list[Result] = []
+        for found in reply.results[:page_size]:
+            results.append({"url": found.url, "title": found.title, "snippet": found.snippet})
+        return {
+            "query": query,
+            "page": page,
+            "page_size": page_size,
+            "results": results,
+            "has_previous": page > 0,
+            "has_next": len(reply.results) > page_size,
+        }
+
+    def inlinks(self, url: str) -> list[str]:
+        """Return the known pages that link to a URL.
+
+        Raises:
+            ApiError: 400 the Gateway refuses the URL, 503 no Barrel can answer, 504 too slow.
+        """
+        try:
+            reply = self.client.call("Inlinks", googol_pb2.UrlRequest(url=url))
+        except (grpc.RpcError, RuntimeError) as error:
+            raise self.translate(error) from error
+        return list(reply.urls)
 
     @staticmethod
     def translate(error: Exception) -> ApiError:

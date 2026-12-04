@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Páginas que ligam aqui · Googol</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <a class="skip" href="#content">Saltar para o conteúdo</a>
+  <header>
+    <a class="brand" href="/">Googol</a>
+    <nav aria-label="Principal">
+      <a href="/">Indexar</a>
+      <a href="/search">Pesquisar</a>
+      <a href="/stats">Estatísticas</a>
+    </nav>
+  </header>
+  <main id="content" tabindex="-1">
+    <h1>Páginas que ligam aqui</h1>
+    <p id="target" class="url"></p>
+    <p id="message" class="message" hidden></p>
+    <ul id="inlinks" class="results" aria-live="polite"></ul>
+    <p><button id="back" type="button" hidden>Voltar</button></p>
+  </main>
+  <div id="status" class="visually-hidden" role="status" aria-live="polite"></div>
+  <script type="module" src="/static/js/inlinks.js"></script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pesquisar · Googol</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <a class="skip" href="#content">Saltar para o conteúdo</a>
+  <header>
+    <a class="brand" href="/">Googol</a>
+    <nav aria-label="Principal">
+      <a href="/">Indexar</a>
+      <a href="/search" aria-current="page">Pesquisar</a>
+      <a href="/stats">Estatísticas</a>
+    </nav>
+  </header>
+  <main id="content" tabindex="-1">
+    <h1>Pesquisar</h1>
+    <form id="search-form" class="row" method="get" action="/search">
+      <div>
+        <label for="q">O que procura?</label>
+        <input id="q" name="q" type="search" autocomplete="off" required>
+      </div>
+      <input type="hidden" name="page" value="0">
+      <button type="submit">Pesquisar</button>
+    </form>
+    <p id="message" class="message" hidden></p>
+    <h2 id="summary" tabindex="-1" hidden></h2>
+    <ol id="results" class="results" aria-live="polite"></ol>
+    <nav id="pager" class="pager" aria-label="Páginas de resultados"></nav>
+  </main>
+  <div id="status" class="visually-hidden" role="status" aria-live="polite"></div>
+  <script type="module" src="/static/js/search.js"></script>
+</body>
+</html>

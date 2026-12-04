@@ -74,8 +74,8 @@ class Stack:
             self.routes[path] = (200, "text/html; charset=utf-8", body.encode())
 
     def search(self, query: str) -> list[str]:
-        """Search through the Gateway and return the URLs found, best first."""
-        reply = self.client.call("Search", googol_pb2.SearchRequest(query=query))
+        """Search through the Gateway (every page of results) and return the URLs found, best first."""
+        reply = self.client.call("Search", googol_pb2.SearchRequest(query=query, all=True))
         return [result.url for result in reply.results]
 
     def wait_for(self, query: str, count: int, seconds: float = 25) -> bool:

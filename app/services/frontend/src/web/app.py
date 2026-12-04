@@ -20,6 +20,7 @@ from web.components.gateway_api import GatewayApi
 from web.controllers.health import health_router
 from web.controllers.indexing import indexing_router
 from web.controllers.pages import pages_router
+from web.controllers.search import search_router
 from web.types.api_error import ApiError
 from web.types.settings import Settings
 
@@ -69,6 +70,7 @@ def create_app(config: Config) -> FastAPI:
     app.include_router(health_router())
     app.include_router(pages_router(STATIC))
     app.include_router(indexing_router(api, settings.max_url_length))
+    app.include_router(search_router(api, settings))
 
     @app.exception_handler(ApiError)
     def api_error(request: Request, error: ApiError) -> Response:

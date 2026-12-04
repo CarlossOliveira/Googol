@@ -19,6 +19,7 @@ class Settings:
     page_size: int
     max_query_length: int
     max_url_length: int
+    max_page: int
 
     @classmethod
     def from_config(cls, config: Config) -> "Settings":
@@ -36,4 +37,5 @@ class Settings:
             page_size=int(config.get("PAGE_SIZE")),
             max_query_length=int(config.get("MAX_QUERY_LENGTH")),
             max_url_length=int(config.get("MAX_URL_LENGTH")),
+            max_page=int(config.get("MAX_PAGE")),
         )

@@ -38,6 +38,9 @@ PAGE_SIZE=10
 MAX_QUERY_LENGTH=200
 MAX_URL_LENGTH=2048
 
+# Highest page number (from 0) a search accepts: a larger one is refused before it reaches a Gateway
+MAX_PAGE=1000
+
 
 # ======================================================================================================================
 # Logging

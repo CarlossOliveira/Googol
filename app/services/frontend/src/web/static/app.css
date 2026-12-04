@@ -199,6 +199,15 @@ button[disabled],
   margin-top: 1rem;
 }
 
+.results .title {
+  font-weight: 600;
+  font-size: 1.1rem;
+}
+
+.pager [aria-disabled="true"] {
+  color: var(--muted);
+}
+
 .table-wrap {
   overflow-x: auto;
 }
