@@ -2,6 +2,8 @@
 
 O ficheiro é local e não vai para o git. O modelo é `googol.properties.example`, na mesma pasta; o `setup.sh` copia-o se o ficheiro faltar.
 
+Um valor pode usar variáveis de ambiente: `${NOME}` é a variável, `${NOME:-omissão}` é a variável ou o valor por omissão se não existir ou estiver vazia, e `$$` é um `$` literal. Uma variável que não existe e não tem valor por omissão pára o arranque e diz o nome (útil para segredos: `GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET}`).
+
 Cada serviço tem o seu `googol.properties` (o do backend aqui; o do servidor Web em `app/services/frontend/resources/`). Um ficheiro pode importar outro com `include=<caminho>` (relativo ao ficheiro): as linhas depois do `include` sobrepõem o que ele deu, e uma mudança em qualquer ficheiro da cadeia conta sem reiniciar. Serve para separar a configuração em vários ficheiros.
 
 O modelo traz valores que funcionam numa só máquina (`localhost`). Noutras máquinas, muda `GATEWAYS` e `BARRELS`. O formato é `chave=valor`, com comentários `#` ou `!`.

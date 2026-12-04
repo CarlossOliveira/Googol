@@ -14,6 +14,10 @@
 # this file; the lines after the include override what it gave, and a change in either file is re-read while running).
 # It is off here: remove the "#" and write the path of the file to include, e.g. one with only what differs per machine.
 #   include=machine.properties
+#
+# A value can use environment variables: ${NAME} is the variable, ${NAME:-default} is the variable or the default when it
+# is unset or empty, and $$ is a literal $. A variable that is not set and has no default stops the start with its name.
+# For a secret, for example:   GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET}
 
 
 # ======================================================================================================================

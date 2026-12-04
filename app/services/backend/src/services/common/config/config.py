@@ -6,14 +6,23 @@ Config, so an instance added to (or moved in) the file is used at the next call,
 A file may include another with ``include=<path>`` (relative to the file that has the line). The lines after an include
 override what it gave, so a service's file can take the shared file and then change what differs on its machine. A
 change in any file of the chain is seen by the next call too.
+
+A value may use environment variables: ``${NAME}`` is the variable, ``${NAME:-default}`` is the variable or the default
+when it is unset or empty, and ``$$`` is a literal ``$``. A variable that is not set and has no default is an error that
+names it. The environment is read when the files are (a change of a file reads it again; a change of the environment of
+a running process cannot happen).
 """
 
 import os
+import re
 import threading
 from pathlib import Path
 
 #: The key that includes another file instead of setting a value.
 INCLUDE = "include"
+
+#: What a value can have in it that the environment fills: ``$$``, ``${NAME}`` or ``${NAME:-default}``.
+VARIABLE = re.compile(r"\$\$|\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 
 class Config:
@@ -51,7 +60,7 @@ class Config:
         Raises:
             KeyError: The files do not have the key.
             OSError: The files were never read and cannot be read now.
-            ValueError: The files include each other in a circle.
+            ValueError: The files include each other in a circle, or use an environment variable that is not set.
         """
         with self.lock:
             try:
@@ -120,7 +129,35 @@ class Config:
                 line = line.strip()
                 if line and not line.startswith(("#", "!")):
                     key, _, value = line.partition("=")
+                    value = self._expand(value.strip(), key.strip(), path)
                     if key.strip() == INCLUDE:
-                        self._read_file((path.parent / value.strip()).resolve(), values, mtimes, [*chain, path])
+                        self._read_file((path.parent / value).resolve(), values, mtimes, [*chain, path])
                     else:
-                        values[key.strip()] = value.strip()
+                        values[key.strip()] = value
+
+    @staticmethod
+    def _expand(value: str, key: str, path: Path) -> str:
+        """Fill the environment variables of a value.
+
+        Args:
+            value (str): The text after the ``=``.
+            key (str): The key (for the error message).
+            path (pathlib.Path): The file (for the error message).
+
+        Raises:
+            ValueError: A variable is not set and has no default.
+        """
+
+        def fill(found: re.Match[str]) -> str:
+            """Return what one ``$$``, ``${NAME}`` or ``${NAME:-default}`` stands for."""
+            name, default = found.group(1), found.group(2)
+            if name is None:
+                return "$"
+            text = os.environ.get(name, "")
+            if text != "":
+                return text
+            if default is not None:
+                return default
+            raise ValueError("%s: %s uses ${%s} but that environment variable is not set" % (path.name, key, name))
+
+        return VARIABLE.sub(fill, value)

@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import helpers
 
@@ -146,6 +147,81 @@ class IncludeTest(unittest.TestCase):
         helpers.write_config(self.shared, "include=../service/googol.properties\n")
         with self.assertRaises(ValueError):
             Config(self.service).get("A")
+
+
+class EnvironmentTest(unittest.TestCase):
+    """A value can take environment variables: ${NAME}, ${NAME:-default} and $$."""
+
+    def setUp(self) -> None:
+        """Make a folder for the config files."""
+        self.directory = tempfile.TemporaryDirectory()
+        self.path = Path(self.directory.name) / "googol.properties"
+
+    def tearDown(self) -> None:
+        """Remove the folder."""
+        self.directory.cleanup()
+
+    def config(self, text: str) -> Config:
+        """Write a config file with this text and return a Config on it."""
+        helpers.write_config(self.path, text)
+        return Config(self.path)
+
+    def test_a_variable_fills_the_value(self) -> None:
+        """``${NAME}`` is the variable, alone or inside the value, and several can be in one value."""
+        config = self.config("A=${GOOGOL_T_HOST}\nB=http://${GOOGOL_T_HOST}:${GOOGOL_T_PORT}/x\n")
+        with mock.patch.dict(os.environ, {"GOOGOL_T_HOST": "10.0.0.5", "GOOGOL_T_PORT": "9090"}):
+            self.assertEqual(config.get("A"), "10.0.0.5")
+            self.assertEqual(config.get("B"), "http://10.0.0.5:9090/x")
+
+    def test_the_default_is_used_when_the_variable_is_unset_or_empty(self) -> None:
+        """``${NAME:-default}`` gives the variable when it has a value, else the default (which may be empty)."""
+        config = self.config(
+            "A=${GOOGOL_T_NOPE:-fallback}\nB=${GOOGOL_T_SET:-fallback}\nC=${GOOGOL_T_EMPTY:-fallback}\nD=${GOOGOL_T_NOPE:-}\n"
+        )
+        with mock.patch.dict(os.environ, {"GOOGOL_T_SET": "real", "GOOGOL_T_EMPTY": ""}):
+            os.environ.pop("GOOGOL_T_NOPE", None)
+            self.assertEqual(config.get("A"), "fallback")
+            self.assertEqual(config.get("B"), "real")
+            self.assertEqual(config.get("C"), "fallback")
+            self.assertEqual(config.get("D"), "")
+
+    def test_a_variable_that_is_not_set_is_an_error_that_names_it(self) -> None:
+        """No silent empty value: the error says which key and which variable."""
+        config = self.config("SECRET=${GOOGOL_T_MISSING}\n")
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GOOGOL_T_MISSING", None)
+            with self.assertRaises(ValueError) as raised:
+                config.get("SECRET")
+        self.assertIn("GOOGOL_T_MISSING", str(raised.exception))
+        self.assertIn("SECRET", str(raised.exception))
+
+    def test_two_dollars_are_one_dollar_and_other_values_are_untouched(self) -> None:
+        """``$$`` is a literal ``$``; a value with no variable, or a lone ``$``, stays as it is."""
+        config = self.config("A=pa$$word\nB=$HOME\nC=plain\nD=${GOOGOL_T_X\n")
+        self.assertEqual(config.get("A"), "pa$word")
+        self.assertEqual(config.get("B"), "$HOME")
+        self.assertEqual(config.get("C"), "plain")
+        self.assertEqual(config.get("D"), "${GOOGOL_T_X")
+
+    def test_comments_are_not_expanded(self) -> None:
+        """A variable in a comment is never read, so it cannot be an error."""
+        config = self.config("# KEY=${GOOGOL_T_IN_A_COMMENT}\nA=1\n")
+        self.assertEqual(config.get("A"), "1")
+
+    def test_the_include_path_can_use_a_variable(self) -> None:
+        """``include=${DIR}/file`` works, so a deployment can say where the shared file is."""
+        helpers.write_config(Path(self.directory.name) / "shared.properties", "FROM_SHARED=yes\n")
+        config = self.config("include=${GOOGOL_T_DIR}/shared.properties\n")
+        with mock.patch.dict(os.environ, {"GOOGOL_T_DIR": self.directory.name}):
+            self.assertEqual(config.get("FROM_SHARED"), "yes")
+
+    def test_a_change_in_the_file_reads_the_variables_again(self) -> None:
+        """The values follow the file as before; the variable is read again when the file is."""
+        config = self.config("A=${GOOGOL_T_V}\n")
+        with mock.patch.dict(os.environ, {"GOOGOL_T_V": "one"}):
+            self.assertEqual(config.get("A"), "one")
+            helpers.write_config(self.path, "A=${GOOGOL_T_V}-again\n")
+            self.assertEqual(config.get("A"), "one-again")
 
 
 if __name__ == "__main__":
