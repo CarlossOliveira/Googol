@@ -4,10 +4,15 @@ The backend's own helpers (``helpers``: real Barrels, a local Web server, fake g
 """
 
 import os
+import queue
+import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.testclient import WebSocketTestSession
 
 from services.common.config.config import Config
 from web.app import create_app
@@ -55,3 +60,33 @@ def make_client(config: Config) -> tuple[FastAPI, TestClient]:
     """
     app = create_app(config)
     return app, TestClient(app, raise_server_exceptions=False)
+
+
+class Listener:
+    """Reads the messages of a WebSocket test session in a background thread, so a test can wait with a deadline."""
+
+    def __init__(self, session: WebSocketTestSession) -> None:
+        """Start reading ``session`` (the thread ends when the socket closes)."""
+        self.messages: queue.Queue[dict[str, object]] = queue.Queue()
+        self.thread = threading.Thread(target=self.read, args=(session,), daemon=True)
+        self.thread.start()
+
+    def read(self, session: WebSocketTestSession) -> None:
+        """Put every message in the queue until the session ends."""
+        try:
+            while True:
+                self.messages.put(session.receive_json())
+        except Exception:  # the socket closed: the test is over or it closed it on purpose
+            return
+
+    def wait_for(self, accepts: Callable[[dict[str, object]], bool], seconds: float = 10) -> dict[str, object] | None:
+        """Return the first message (from now on) that ``accepts`` says yes to, or None after ``seconds``."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            try:
+                message = self.messages.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if accepts(message):
+                return message
+        return None

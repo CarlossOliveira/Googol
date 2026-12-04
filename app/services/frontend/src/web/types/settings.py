@@ -20,6 +20,8 @@ class Settings:
     max_query_length: int
     max_url_length: int
     max_page: int
+    stats_retry: float
+    ws_max_clients: int
 
     @classmethod
     def from_config(cls, config: Config) -> "Settings":
@@ -38,4 +40,6 @@ class Settings:
             max_query_length=int(config.get("MAX_QUERY_LENGTH")),
             max_url_length=int(config.get("MAX_URL_LENGTH")),
             max_page=int(config.get("MAX_PAGE")),
+            stats_retry=float(config.get("STATS_RETRY")),
+            ws_max_clients=int(config.get("WS_MAX_CLIENTS")),
         )

@@ -10,7 +10,7 @@ from fastapi import APIRouter
 from fastapi.responses import FileResponse
 
 #: Each page's route and its file in the static folder.
-PAGES = {"/": "index.html", "/search": "search.html", "/inlinks": "inlinks.html"}
+PAGES = {"/": "index.html", "/search": "search.html", "/inlinks": "inlinks.html", "/stats": "stats.html"}
 
 
 def serve(path: Path) -> Callable[[], FileResponse]:

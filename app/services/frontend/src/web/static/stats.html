@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Estatísticas · Googol</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <a class="skip" href="#content">Saltar para o conteúdo</a>
+  <header>
+    <a class="brand" href="/">Googol</a>
+    <nav aria-label="Principal">
+      <a href="/">Indexar</a>
+      <a href="/search">Pesquisar</a>
+      <a href="/stats" aria-current="page">Estatísticas</a>
+    </nav>
+  </header>
+  <main id="content" tabindex="-1">
+    <h1>Estatísticas do sistema</h1>
+    <p id="connection" class="message warn">A carregar estatísticas…</p>
+
+    <h2>Páginas indexadas</h2>
+    <p id="indexed">—</p>
+
+    <h2>Pesquisas mais comuns</h2>
+    <p id="top-empty" hidden>Ainda não houve pesquisas.</p>
+    <ol id="top"></ol>
+
+    <h2>Barrels ativos</h2>
+    <p id="barrels-empty" hidden>Não há Barrels ativos.</p>
+    <div class="table-wrap">
+      <table id="barrels-table" hidden>
+        <caption class="visually-hidden">Barrels, tamanho do índice e tempo médio de resposta a pesquisas</caption>
+        <thead>
+          <tr>
+            <th scope="col">Barrel</th>
+            <th scope="col">Estado</th>
+            <th scope="col">Páginas no índice</th>
+            <th scope="col">Tempo médio (décimas de segundo)</th>
+          </tr>
+        </thead>
+        <tbody id="barrels"></tbody>
+      </table>
+    </div>
+  </main>
+  <div id="status" class="visually-hidden" role="status" aria-live="polite"></div>
+  <script type="module" src="/static/js/stats.js"></script>
+</body>
+</html>

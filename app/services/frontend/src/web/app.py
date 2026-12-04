@@ -5,6 +5,7 @@ browser's JavaScript talks to the JSON API under ``/api``.
 """
 
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -17,12 +18,16 @@ from services.client.components.gateway_client import GatewayClient
 from services.common.config.config import Config
 from services.common.config.resources import Resources
 from web.components.gateway_api import GatewayApi
+from web.components.stats_format import views
+from web.components.stats_hub import StatsHub
 from web.controllers.health import health_router
 from web.controllers.indexing import indexing_router
 from web.controllers.pages import pages_router
 from web.controllers.search import search_router
+from web.controllers.stats import stats_router
 from web.types.api_error import ApiError
 from web.types.settings import Settings
+from web.types.stats_view import StatsView
 
 log = logging.getLogger(__name__)
 
@@ -63,14 +68,22 @@ def create_app(config: Config) -> FastAPI:
         settings.reconnect_backoff,
     )
     api = GatewayApi(client)
+
+    def stats_stream() -> Iterator[StatsView]:
+        """Follow the Gateways' statistics as messages for the browsers."""
+        return views(api.watch_stats())
+
+    hub = StatsHub(stats_stream, settings.stats_retry, settings.ws_max_clients)
     app.state.settings = settings
     app.state.config = config
     app.state.api = api
+    app.state.hub = hub
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     app.include_router(health_router())
     app.include_router(pages_router(STATIC))
     app.include_router(indexing_router(api, settings.max_url_length))
     app.include_router(search_router(api, settings))
+    app.include_router(stats_router(hub))
 
     @app.exception_handler(ApiError)
     def api_error(request: Request, error: ApiError) -> Response:

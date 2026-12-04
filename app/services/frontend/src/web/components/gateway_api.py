@@ -5,8 +5,10 @@ translates what comes out: a gRPC status becomes an HTTP status, a code and a me
 """
 
 import logging
+from collections.abc import Generator
 
 import grpc
+from google.protobuf import empty_pb2
 
 from services.client.components.gateway_client import GatewayClient
 from stubs.proto import googol_pb2
@@ -81,6 +83,17 @@ class GatewayApi:
         except (grpc.RpcError, RuntimeError) as error:
             raise self.translate(error) from error
         return list(reply.urls)
+
+    def watch_stats(self) -> Generator[googol_pb2.StatsResponse]:
+        """Follow the system statistics: the current ones, then one message each time they change.
+
+        The stream has no deadline and moves to the next Gateway when one breaks (see ``GatewayClient.watch``).
+
+        Raises:
+            grpc.RpcError: No Gateway streamed.
+            RuntimeError: There is no Gateway in the config.
+        """
+        yield from self.client.watch("WatchStats", empty_pb2.Empty())
 
     @staticmethod
     def translate(error: Exception) -> ApiError:

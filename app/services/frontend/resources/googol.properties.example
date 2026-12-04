@@ -41,6 +41,12 @@ MAX_URL_LENGTH=2048
 # Highest page number (from 0) a search accepts: a larger one is refused before it reaches a Gateway
 MAX_PAGE=1000
 
+# Seconds the statistics wait before following the Gateway's stream again after it ended (no Gateway answered)
+STATS_RETRY=2
+
+# Most browsers that can have the statistics WebSocket open at the same time. More are told to try again later
+WS_MAX_CLIENTS=100
+
 
 # ======================================================================================================================
 # Logging
