@@ -5,6 +5,7 @@
 ```mermaid
 flowchart LR
     C["Cliente<br/>src/client.py<br/>menu de texto"]
+    WS["Servidor Web (Meta 2)<br/>app/services/frontend<br/>documentado à parte"]
     subgraph GW["Gateways · src/gateway.py"]
         G["Gateway<br/>fila única de URLs + Seen (FIFO com teto)<br/>cache de robots.txt (não descarrega nada)<br/>uma thread por chamada"]
     end
@@ -18,6 +19,7 @@ flowchart LR
     CFG[/"googol.properties<br/>Gateways e Barrels por host:port<br/>(relido em runtime)"/]
 
     C -- "gRPC: IndexUrl, Search,<br/>Inlinks, WatchStats" --> G
+    WS -- "gRPC: IndexUrl, Search,<br/>Inlinks, WatchStats" --> G
     G -- "gRPC: Search, Inlinks, Size, Known<br/>(o Barrel menos ocupado, failover)<br/>Fingerprints (os Barrels estão iguais?)<br/>WatchReport (stream, para as estatísticas)" --> B
     B -- "gRPC: RegisterBarrel<br/>(heartbeat)" --> G
     B -- "gRPC: Fingerprints, GroupUrls,<br/>GetPages (PeerSync)" --> B
@@ -32,6 +34,7 @@ flowchart LR
 | De → para                | Chamadas                                                          | Para quê                                                                                          |
 | ------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | Cliente → Gateway        | `IndexUrl`, `Search`, `Inlinks`, `WatchStats`             | As opções do menu; failover para a Gateway seguinte (também a meio do stream das estatísticas) |
+| Servidor Web → Gateway   | `IndexUrl`, `Search`, `Inlinks`, `WatchStats`                     | O mesmo que o cliente, para o browser; o servidor Web tem a sua documentação em `app/services/frontend/README.md` |
 | Worker → Gateway         | `NextUrl` (bloqueia com a fila vazia), `GetRobots`, `PublishRobots`, `AddUrls`, `Indexed` | Ir buscar trabalho, ler o `robots.txt` do site à Gateway (e publicá-lo se o site é novo), devolver os links encontrados, avisar que uma página ficou pesquisável |
 | Worker → Barrels         | `IndexPages` → ACK, depois `CommitPages` (várias páginas por chamada, a todos os Barrels ao mesmo tempo) | Reliable multicast: as páginas só ficam pesquisáveis com o ACK de todos                             |
 | Gateway → um Barrel      | `Search`, `Inlinks`, `Size`, `Known`                                 | Responder ao cliente: o Barrel menos ocupado primeiro, com failover para outro; `Known` diz quais dos URLs que o `Seen` esqueceu já estão indexados                                               |
@@ -39,7 +42,7 @@ flowchart LR
 | Barrel → Gateways        | `RegisterBarrel`                                                | Heartbeat (só depois do primeiro sync): sem ele durante 3 intervalos, o Barrel deixa de ser usado                               |
 | Worker → Web             | HTTP `GET`                                                      | Descarregar as páginas e, para um site novo, o seu `robots.txt`                                  |
 
-Há quatro tipos de processo, com quantas instâncias quiseres: `src/gateway.py`, `src/downloader.py`, `src/barrel.py` e `src/client.py`.
+Há quatro tipos de processo, com quantas instâncias quiseres: `src/gateway.py`, `src/downloader.py`, `src/barrel.py` e `src/client.py`. O servidor Web (`app/services/frontend`) é um serviço à parte que usa a Gateway como o cliente.
 
 | Componente | Função |
 | ---------- | ------ |

@@ -11,6 +11,7 @@
 - A Gateway tolera a primeira diferença entre Barrels (`CONSISTENCY_INTERVAL` s), por isso nesse tempo uma pesquisa ainda pode devolver resultados incompletos.
 - Cada ronda do PeerSync pede 256 impressões digitais por vizinho e uma lista de URLs por grupo diferente. Num índice muito grande, uma caixa de saída por vizinho encurtaria o atraso.
 - Um vizinho vivo que demora mais de `SYNC_PROBE_TIMEOUT` a responder a `Fingerprints` é saltado nessa ronda. O Barrel pode ficar pronto sem sincronizar com ele.
+- O Downloader só indexa páginas `text/html` (`web.py`). Os ficheiros *raw* do GitHub são `text/plain` e são descartados, por isso a indexação de ficheiros do GitHub pelo frontend não chega ao índice.
 - Só as primeiras 20 000 palavras de uma página são pesquisáveis.
 
 ---

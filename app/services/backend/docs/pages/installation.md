@@ -64,6 +64,10 @@ O `host:port` é a localização do processo na rede e o nome com que a configur
 - O cliente arranca sem argumentos e usa todas as Gateways.
 - O índice de cada Barrel fica em `app/services/backend/data/`, fora do git. O Barrel recupera-o quando volta a arrancar.
 
+## Servidor Web (Meta 2)
+
+O servidor Web é um serviço à parte, com o seu `setup.sh`, a sua configuração e o seu README (`app/services/frontend/README.md`). Precisa de pelo menos uma Gateway a correr e do código gRPC deste backend (`setup.sh` acima). A configuração dele tem de listar as mesmas Gateways que a do backend.
+
 ## Gerar esta documentação
 
 O CI gera a documentação a partir das docstrings (padrão Google) e publica-a a cada push para `main`: **https://carlossoliveira.github.io/Googol/**. O site tem a API de cada módulo, o contrato gRPC, o grafo de dependências e os diagramas de classes.

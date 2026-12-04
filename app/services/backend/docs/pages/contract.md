@@ -1,6 +1,6 @@
 # Contrato gRPC
 
-Os serviços `Gateway` e `Barrel` e as suas mensagens, como estão em `src/stubs/proto/googol.proto`.
+Os serviços `Gateway` e `Barrel` e as suas mensagens, como estão em `src/stubs/proto/googol.proto`. A API da Gateway é usada pelo cliente de texto e pelo servidor Web (`app/services/frontend`).
 
 ## API da Gateway (gRPC)
 
