@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Googol</title>
+  <title>Indexar um URL · Googol</title>
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -17,10 +17,18 @@
     </nav>
   </header>
   <main id="content" tabindex="-1">
-    <h1>Googol</h1>
-    <p>Motor de pesquisa de páginas Web.</p>
+    <h1>Indexar um URL</h1>
+    <p>O endereço é visitado e as ligações que tiver também são indexadas.</p>
+    <form id="index-form" class="row">
+      <div>
+        <label for="url">URL a indexar</label>
+        <input id="url" name="url" type="text" inputmode="url" autocomplete="off" placeholder="https://exemplo.pt/" required>
+      </div>
+      <button id="send" type="submit">Indexar</button>
+    </form>
+    <p id="message" class="message" hidden></p>
   </main>
   <div id="status" class="visually-hidden" role="status" aria-live="polite"></div>
-  <script type="module" src="/static/js/page.js"></script>
+  <script type="module" src="/static/js/index.js"></script>
 </body>
 </html>

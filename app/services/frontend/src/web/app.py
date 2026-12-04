@@ -13,9 +13,14 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from services.client.components.gateway_client import GatewayClient
 from services.common.config.config import Config
+from services.common.config.resources import Resources
+from web.components.gateway_api import GatewayApi
 from web.controllers.health import health_router
+from web.controllers.indexing import indexing_router
 from web.controllers.pages import pages_router
+from web.types.api_error import ApiError
 from web.types.settings import Settings
 
 log = logging.getLogger(__name__)
@@ -43,11 +48,33 @@ def create_app(config: Config) -> FastAPI:
     """
     settings = Settings.from_config(config)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)  # no API documentation pages
+    resources = Resources(config)
+
+    def gateways() -> list[str]:
+        """Return the Gateways to use right now (re-read from the config when it changes)."""
+        return resources.every("gateways")
+
+    client = GatewayClient(
+        gateways,
+        settings.gateway_timeout,
+        settings.gateway_rounds,
+        settings.gateway_pause_max,
+        settings.reconnect_backoff,
+    )
+    api = GatewayApi(client)
     app.state.settings = settings
     app.state.config = config
+    app.state.api = api
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     app.include_router(health_router())
     app.include_router(pages_router(STATIC))
+    app.include_router(indexing_router(api, settings.max_url_length))
+
+    @app.exception_handler(ApiError)
+    def api_error(request: Request, error: ApiError) -> Response:
+        """Answer an error a component raised, as JSON."""
+        body = {"error": {"code": error.code, "message": error.message}}
+        return JSONResponse(body, status_code=error.status)
 
     def error_answer(request: Request, status: int) -> Response:
         """Answer an error with no technical detail: JSON for the API, a static page for the rest."""

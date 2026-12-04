@@ -1,4 +1,6 @@
 # Not needed to run the Web server: the checks of CI and of the author, and the test client (httpx).
+# The tests also start real Barrels and a Downloader, so they need what the backend needs.
+-r ../backend/requirements.txt
 httpx==0.29.0
 ruff==0.17.6
 mypy==2.4.1

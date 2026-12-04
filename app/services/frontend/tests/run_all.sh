@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run every tests/*.test.py, one process each, and fail if any fails.
+# Run every tests/*.test.py, one process each, then the JavaScript tests (tests/js, Node 20+), and fail if any fails.
 # Usage, from anywhere:  sh app/services/frontend/tests/run_all.sh   (PYTHON=... picks the interpreter, default app/services/frontend/.venv)
 cd "$(dirname "$0")/.." || exit 1
 python="${PYTHON:-.venv/bin/python}"
@@ -10,6 +10,8 @@ for test in tests/*.test.py; do
     echo "== $test"
     "$python" "$test" || failed=1
 done
+echo "== tests/js (node --test)"
+node --test tests/js/*.test.mjs || failed=1
 if [ "$failed" -eq 0 ]; then
     echo "ALL TESTS PASSED"
 else
