@@ -1,6 +1,6 @@
 """A small real system plus the Web server, for the browser test (``run.py``). Stop it with Ctrl+C.
 
-Run from frontend/:  PYTHONPATH=src:tests:../backend/src:../backend/tests .venv/bin/python scripts/e2e/server.py [port]
+Run from frontend/:  PYTHONPATH=src:tests:../backend/src:../backend/tests .venv/bin/python tests/e2e/server.py [port]
 It starts Barrels, a Gateway and a Downloader in this process (as the integration tests do), serves three test pages
 and the Web server on ``port`` (default 18100). It prints the address of the test pages: give it to ``run.py``.
 """

@@ -59,4 +59,4 @@ A checklist pede duas máquinas, 15 minutos de preparação e tudo a funcionar s
 | M-DEF-05 | RF-DEF-04 | Chaves do GitHub e da IA testadas no próprio dia; páginas de teste locais sem Internet | Se a IA falhar, o resto continua | — |
 | M-DEF-06 | RF-DEF-03 | `preflight.sh` nas duas máquinas, com o sistema todo a correr | `READY` | — |
 
-Os testes `E-*` (browser) correm com `scripts/e2e/`: `server.py` arranca um sistema pequeno e o servidor Web, e `run.py` percorre o roteiro num Chromium com Playwright (`pip install playwright`) e diz `PASS` ou `FAIL` por teste. Ficam por fazer à mão, com o sistema todo a funcionar: Barrel a parar no ecrã, reconexão, GitHub e IA com chaves reais, telemóvel e a auditoria (Lighthouse, axe).
+Os testes `E-*` (browser) correm com `tests/e2e/`: `server.py` arranca um sistema pequeno e o servidor Web, e `run.py` percorre o roteiro num Chromium com Playwright (`pip install playwright`) e diz `PASS` ou `FAIL` por teste. Ficam por fazer à mão, com o sistema todo a funcionar: Barrel a parar no ecrã, reconexão, GitHub e IA com chaves reais, telemóvel e a auditoria (Lighthouse, axe).

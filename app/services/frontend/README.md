@@ -63,7 +63,7 @@ Antes da demonstração: `sh scripts/preflight.sh <host:porta do servidor Web>` 
 ## Operação
 
 - Testes: `sh app/services/frontend/tests/run_all.sh` (Python, com Barrels, Gateway e Downloader reais em portas efémeras, e JavaScript).
-- Testes no browser: `scripts/e2e/server.py` e `scripts/e2e/run.py` (precisam de Playwright e de um Chromium; ver o início de cada um).
+- Testes no browser: `tests/e2e/server.py` e `tests/e2e/run.py` (precisam de Playwright e de um Chromium; ver o início de cada um).
 - Verificações: `cd app/services/frontend && .venv/bin/ruff check . && .venv/bin/mypy`.
 - Logs: `data/logs/web-<host>-<porta>.jsonl` (uma linha JSON por registo).
 - Saúde: `GET /healthz` (não chama a Gateway).
@@ -85,4 +85,4 @@ Antes da demonstração: `sh scripts/preflight.sh <host:porta do servidor Web>` 
 
 - Os ficheiros *raw* do GitHub são `text/plain` e o Downloader do backend só indexa `text/html`: o pedido é aceite mas os ficheiros não chegam ao índice. Ver o spec 04.
 - As sessões vivem em memória: um reinício desliga todos, e duas instâncias do servidor Web precisam de *sticky sessions*.
-- Os testes no browser cobrem o roteiro principal (`scripts/e2e/`); o telemóvel, o GitHub e a IA com chaves reais são manuais.
+- Os testes no browser cobrem o roteiro principal (`tests/e2e/`); o telemóvel, o GitHub e a IA com chaves reais são manuais.

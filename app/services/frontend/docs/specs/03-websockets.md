@@ -96,7 +96,7 @@ Ficheiros: `tests/stats.test.py` (hub e WebSocket com *stream* falso), `tests/st
 
 | Id | Passos | Esperado | Resultado |
 | --- | --- | --- | --- |
-| E-WS-01 | Duas janelas: estatísticas e pesquisa; pesquisar na segunda | A primeira atualiza sozinha | pass (`scripts/e2e/run.py`) |
+| E-WS-01 | Duas janelas: estatísticas e pesquisa; pesquisar na segunda | A primeira atualiza sozinha | pass (`tests/e2e/run.py`) |
 | E-WS-02 | Parar um Barrel | A linha passa a "Em baixo" sem recarregar; é anunciado | — |
 | E-WS-03 | Ver a tabela | Coluna "Tempo médio (décimas de segundo)" por Barrel; "Atualizado em tempo real" | pass |
 | E-WS-04 | Antes da primeira mensagem, sem Gateway, sem pesquisas | "A carregar", erro com nova tentativa, "Ainda não houve pesquisas" | — |

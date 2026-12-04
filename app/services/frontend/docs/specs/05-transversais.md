@@ -46,7 +46,7 @@ Pontos obrigatórios e extras da checklist, mais segurança, acessibilidade e CI
 | N-NFR-01 | RF-NFR-01 | Nenhuma etiqueta HTML em ficheiros `.py` | pass |
 | N-NFR-02 | RF-NFR-02 | Uso normal, entrada inválida, origem recusada, Gateway em baixo e 404 não registam `ERROR` | pass |
 | N-NFR-03 | RF-NFR-02 | 404 e 405 são páginas do site; erro inesperado é 500 JSON sem *traceback* e registado uma vez | pass |
-| N-NFR-04 | RF-NFR-02 | Consola e *scripts* do browser sem erros ou avisos nas páginas do roteiro (só o 409 de um URL repetido, pedido de propósito) | pass (`scripts/e2e/run.py`; apanhou e corrigiu o 503 da IA desligada e o `favicon.ico`) |
+| N-NFR-04 | RF-NFR-02 | Consola e *scripts* do browser sem erros ou avisos nas páginas do roteiro (só o 409 de um URL repetido, pedido de propósito) | pass (`tests/e2e/run.py`; apanhou e corrigiu o 503 da IA desligada e o `favicon.ico`) |
 | N-NFR-05 | RF-NFR-03 | `ruff check`, `ruff format --check` e `mypy --strict` sem erros | pass |
 | N-NFR-06 | RF-NFR-12 | `automation.config.yml` válido com o job `frontend` | pass |
 
