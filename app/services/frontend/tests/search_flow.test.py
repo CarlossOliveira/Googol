@@ -141,9 +141,11 @@ class PagingFlowTest(unittest.TestCase):
         cls.directory.cleanup()
 
     def page(self, query: str, number: int) -> dict[str, object]:
-        """Return the JSON of one page of a search."""
+        """Return the JSON of one page of a search, with the relations of its ``Link`` header under ``links``."""
         reply = self.client.get("/api/search", params={"q": query, "page": str(number)})
         body: dict[str, object] = reply.json()
+        link = reply.headers.get("link", "")
+        body["links"] = {"next": 'rel="next"' in link, "prev": 'rel="prev"' in link}
         return body
 
     def test_three_pages_without_repeats_in_the_same_order(self) -> None:
@@ -158,16 +160,16 @@ class PagingFlowTest(unittest.TestCase):
         self.assertEqual(sizes, [10, 10, 5])
         self.assertEqual(seen, sorted(set(seen)))
         self.assertEqual(len(seen), 25)
-        self.assertTrue(self.page("many", 0)["has_next"])
-        self.assertFalse(self.page("many", 2)["has_next"])
+        self.assertTrue(self.page("many", 0)["links"]["next"])  # type: ignore[index]
+        self.assertFalse(self.page("many", 2)["links"]["next"])  # type: ignore[index]
 
     def test_exactly_one_and_exactly_two_pages(self) -> None:
         """I-SRCH-09: 10 results are one page with no next; 20 are two pages and the second has no next."""
         self.assertEqual(len(self.page("ten", 0)["results"]), 10)  # type: ignore[arg-type]
-        self.assertFalse(self.page("ten", 0)["has_next"])
-        self.assertTrue(self.page("twenty", 0)["has_next"])
+        self.assertFalse(self.page("ten", 0)["links"]["next"])  # type: ignore[index]
+        self.assertTrue(self.page("twenty", 0)["links"]["next"])  # type: ignore[index]
         self.assertEqual(len(self.page("twenty", 1)["results"]), 10)  # type: ignore[arg-type]
-        self.assertFalse(self.page("twenty", 1)["has_next"])
+        self.assertFalse(self.page("twenty", 1)["links"]["next"])  # type: ignore[index]
         self.assertEqual(self.page("twenty", 2)["results"], [])
 
 
@@ -175,13 +177,14 @@ class NoBarrelsTest(unittest.TestCase):
     """I-SRCH-05: with no Barrel the search says so, clearly, and the server stays up."""
 
     def test_zero_barrels_is_a_clear_503(self) -> None:
-        """A Gateway with no Barrels answers ``no_barrels`` (503) and ``/healthz`` still works."""
+        """A Gateway with no Barrels answers 503 saying there is no Barrel, and ``/healthz`` still works."""
         stack = Stack(barrels=0, workers=0)
         directory = tempfile.TemporaryDirectory()
         try:
             client = web(stack, directory.name)
             reply = client.get("/api/search", params={"q": "common"})
-            self.assertEqual((reply.status_code, reply.json()["error"]["code"]), (503, "no_barrels"))
+            self.assertEqual(reply.status_code, 503)
+            self.assertIn("Não há nenhum Barrel ativo", reply.json()["detail"])
             self.assertEqual(client.get("/healthz").status_code, 200)
         finally:
             stack.stop()

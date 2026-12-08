@@ -14,7 +14,7 @@ export async function initAnalysis(query, page) {
   const path = "/api/analysis?" + new URLSearchParams({ q: query, page: String(page) }).toString();
   const answer = await sendJson("GET", path, undefined, 60000);
   section.removeAttribute("aria-busy");
-  const state = analysisState(answer.status, answer.data);
+  const state = analysisState(answer.status, answer.data, answer.error);
   if (state.kind === "empty") {
     section.hidden = true;
     return;

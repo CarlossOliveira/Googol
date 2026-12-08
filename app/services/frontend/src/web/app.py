@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -23,6 +23,8 @@ from web.common.session.session_store import SessionStore
 from web.components.ai_analysis import AiAnalysis
 from web.components.gateway_api import GatewayApi
 from web.components.github_files import GithubFiles
+from web.components.inputs import shorten
+from web.components.problem import problem_response
 from web.components.stats_format import views
 from web.components.stats_hub import StatsHub
 from web.controllers.analysis import analysis_router
@@ -44,12 +46,19 @@ log = logging.getLogger(__name__)
 #: The static files (HTML pages, CSS, JavaScript), next to this module.
 STATIC = Path(__file__).parent / "static"
 
-#: The code and the message of the JSON error answers, by status. Other statuses use the last one.
+#: The kind and the detail of the error answers the framework raises (not a component), by status. Other statuses use
+#: 500's. ``%s`` is filled with the path (404) or the HTTP method (405).
 API_ERRORS = {
-    400: ("invalid_request", "O pedido tem dados que o site não aceita."),
-    404: ("not_found", "Não existe."),
-    405: ("method_not_allowed", "Este endereço não aceita esse tipo de pedido."),
-    500: ("server_error", "Algo correu mal. Tente outra vez daqui a pouco."),
+    400: ("invalid_request", "O pedido tem dados que o site não aceita. Verifique o que enviou e tente outra vez."),
+    404: ("not_found", 'O endereço "%s" não existe. Confira o endereço da API.'),
+    405: (
+        "method_not_allowed",
+        "O método %s não é permitido neste endereço. Use o método indicado na documentação do site.",
+    ),
+    500: (
+        "server_error",
+        "Erro interno do servidor. Tente outra vez daqui a pouco; se continuar, avise o administrador.",
+    ),
 }
 
 
@@ -116,29 +125,62 @@ def create_app(config: Config) -> FastAPI:
 
     @app.exception_handler(ApiError)
     def api_error(request: Request, error: ApiError) -> Response:
-        """Answer an error a component raised, as JSON."""
+        """Answer an error a component raised, as a problem (RFC 9457)."""
         if not request.url.path.startswith("/api/"):
             return error_answer(request, error.status)  # a page the browser navigated to: the site's own error page
-        body = {"error": {"code": error.code, "message": error.message}}
-        return JSONResponse(body, status_code=error.status)
+        headers = {**retry_headers(error.status), **error.headers}
+        return problem_response(error.status, error.code, error.message, request.url.path, headers)
 
-    def error_answer(request: Request, status: int) -> Response:
-        """Answer an error with no technical detail: JSON for the API, a static page for the rest."""
+    def retry_headers(status: int) -> dict[str, str]:
+        """Return ``Retry-After`` for a 503 (RFC 9110): the longest pause between two rounds on the Gateways."""
+        if status == 503:
+            return {"Retry-After": str(max(1, round(settings.gateway_pause_max)))}
+        return {}
+
+    def error_answer(
+        request: Request,
+        status: int,
+        code: str | None = None,
+        message: str | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Response:
+        """Answer an error with no technical detail: a problem for the API, a static page for the rest."""
         if request.url.path.startswith("/api/"):
-            code, message = API_ERRORS.get(status, API_ERRORS[500])
-            return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
+            default_code, default_message = API_ERRORS.get(status, API_ERRORS[500])
+            if code is None:
+                code = default_code
+            if message is None:
+                message = default_message
+                if status == 404:
+                    message = message % shorten(request.url.path)
+                if status == 405:
+                    message = message % shorten(request.method)
+            return problem_response(status, code, message, request.url.path, headers)
         page = "404.html" if status == 404 else "error.html"
         return FileResponse(STATIC / page, status_code=status, media_type="text/html; charset=utf-8")
 
     @app.exception_handler(StarletteHTTPException)
     def http_error(request: Request, error: StarletteHTTPException) -> Response:
-        """Answer 404, 405 and the rest with the site's own answers."""
-        return error_answer(request, error.status_code)
+        """Answer 404, 405 and the rest with the site's own answers (a 405 keeps its ``Allow`` header, RFC 9110)."""
+        return error_answer(request, error.status_code, headers=dict(error.headers or {}))
 
     @app.exception_handler(RequestValidationError)
     def invalid_request(request: Request, error: RequestValidationError) -> Response:
-        """Answer 400 (not 422) for a request whose parameters are not valid."""
-        return error_answer(request, 400)
+        """Answer 400 (not 422) for a request whose parameters are not valid, naming the first one that is wrong."""
+        content_type = request.headers.get("content-type", "")
+        if request.method in ("POST", "PUT", "PATCH") and not content_type.startswith("application/json"):
+            return error_answer(
+                request,
+                415,
+                "unsupported_media_type",
+                "Este endereço só aceita pedidos com o tipo application/json.",
+            )
+        message = None
+        problems = error.errors()
+        if len(problems) > 0:
+            field = shorten(str(problems[0]["loc"][-1]))
+            message = 'O campo "%s" do pedido falta ou não é válido. Corrija-o e tente outra vez.' % field
+        return error_answer(request, 400, None, message)
 
     @app.exception_handler(Exception)
     def unexpected(request: Request, error: Exception) -> Response:

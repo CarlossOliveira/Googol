@@ -50,7 +50,7 @@ function drawPagerLink(text, target) {
   return link;
 }
 
-function draw(data, params) {
+function draw(data, links, params) {
   list.replaceChildren();
   pager.replaceChildren();
   if (data.results.length === 0) {
@@ -64,8 +64,10 @@ function draw(data, params) {
     summary.hidden = false;
     announce(data.results.length + " resultados na página " + (params.page + 1));
   }
-  const targets = pagerTargets(params.q, params.page, data.has_previous, data.has_next);
-  if (data.has_previous || data.has_next) {
+  const hasPrevious = links.prev !== undefined;
+  const hasNext = links.next !== undefined;
+  const targets = pagerTargets(params.q, params.page, hasPrevious, hasNext);
+  if (hasPrevious || hasNext) {
     pager.append(drawPagerLink("← Anterior", targets.previous), drawPagerLink("Seguinte →", targets.next));
   }
 }
@@ -82,11 +84,11 @@ async function load() {
   showMessage(message, "A pesquisar…", "warn");
   const answer = await sendJson("GET", apiSearchPath(params.q, params.page));
   list.removeAttribute("aria-busy");
-  if (answer.status !== 200) {
-    showMessage(message, errorText(answer.status, answer.data), "error");
+  if (answer.status !== 200 || answer.error !== null || answer.data === null) {
+    showMessage(message, errorText(answer.status, answer.error), "error");
     return;
   }
-  draw(answer.data, params);
+  draw(answer.data, answer.links, params);
   summary.focus();
   initGithub(params.q);
   if (answer.data.results.length > 0) {

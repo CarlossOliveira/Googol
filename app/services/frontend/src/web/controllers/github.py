@@ -16,7 +16,7 @@ from web.common.session.session_store import SessionStore
 from web.components.gateway_api import GatewayApi
 from web.components.github_files import GithubFiles
 from web.components.inputs import add_param, clean_next, clean_query
-from web.types.api_error import ApiError
+from web.types.api_error import LOGIN_CHALLENGE, ApiError
 from web.types.github_settings import GithubSettings
 from web.types.settings import Settings
 
@@ -97,7 +97,11 @@ def github_router(
         data = session_of(request)
         expected = data.pop("oauth_state", "") if data is not None else ""
         if data is None or expected == "" or not secrets.compare_digest(expected.encode(), state.encode()):
-            raise ApiError(400, "invalid_state", "O pedido de sessão do GitHub não é válido.")
+            raise ApiError(
+                400,
+                "invalid_state",
+                "O pedido de início de sessão do GitHub não é válido ou já expirou. Volte à pesquisa e clique outra vez em indexar ficheiros do GitHub.",
+            )
         target = clean_next(data.pop("next", "/search"))
         if oauth is None or error != "" or code == "":
             return RedirectResponse(add_param(target, "github", "denied"), status_code=302)
@@ -118,10 +122,19 @@ def github_router(
     def index(request: Request, body: GithubIndexRequest) -> dict[str, object]:
         """Index up to ``GITHUB_FILES`` files of GitHub that contain the terms (401 if the user must sign in)."""
         if not github.enabled:
-            raise ApiError(503, "github_disabled", "A integração com o GitHub está desligada.")
+            raise ApiError(
+                503,
+                "github_disabled",
+                "A integração com o GitHub está desligada neste servidor (faltam as chaves GITHUB_* no googol.properties). Peça ao administrador para a configurar.",
+            )
         data = session_of(request)
         if data is None or "github_token" not in data:
-            raise ApiError(401, "github_login_required", "Inicie sessão no GitHub para indexar ficheiros.")
+            raise ApiError(
+                401,
+                "github_login_required",
+                "Para indexar ficheiros do GitHub tem de iniciar sessão no GitHub primeiro. Clique outra vez no botão para ser reencaminhado.",
+                LOGIN_CHALLENGE,
+            )
         query = clean_query(body.q, settings.max_query_length)
         try:
             urls = files.search(data["github_token"], query)

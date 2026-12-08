@@ -14,6 +14,15 @@ class Result(TypedDict):
     snippet: str
 
 
+class SearchResults(TypedDict):
+    """The body of ``GET /api/search``: one page of results. Where the other pages are is in the ``Link`` header."""
+
+    query: str
+    page: int
+    page_size: int
+    results: list[Result]
+
+
 class SearchPage(TypedDict):
     """The results of one page of a search (``page_size`` at most) and where the neighbouring pages are."""
 

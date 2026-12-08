@@ -13,7 +13,7 @@ export function checkUrl(text) {
 }
 
 /** Turn the answer of POST /api/index into the text to show and its kind ("ok", "warn" or "error"). */
-export function messageFor(status, data) {
+export function messageFor(status, data, error) {
   if (status === 202) {
     return { text: "URL enviado para indexação: " + data.url, kind: "ok" };
   }
@@ -21,8 +21,8 @@ export function messageFor(status, data) {
     return { text: "Não foi possível falar com o servidor. Verifique a ligação.", kind: "error" };
   }
   let text = "Não foi possível indexar o URL.";
-  if (data && data.error && typeof data.error.message === "string") {
-    text = data.error.message;
+  if (typeof error === "string") {
+    text = error;
   }
   if (status === 409) {
     return { text: text, kind: "warn" };

@@ -27,9 +27,9 @@ def indexing_router(api: GatewayApi, max_url_length: int) -> APIRouter:
 
     @router.post("/api/index", status_code=202)
     def index(request: IndexRequest) -> dict[str, str]:
-        """Queue a URL: 202 with the URL as the server understood it; 400, 409, 429, 503 or 504 as an error."""
+        """Queue a URL: 202 with the URL as the server understood it; 400, 409, 503 or 504 as an error."""
         url = clean_url(request.url, max_url_length)
         api.index_url(url)
-        return {"status": "queued", "url": url}
+        return {"url": url}
 
     return router

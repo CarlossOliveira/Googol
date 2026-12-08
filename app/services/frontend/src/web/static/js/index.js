@@ -21,7 +21,7 @@ form.addEventListener("submit", async (event) => {
   button.textContent = "A enviar…";
   showMessage(message, "A enviar o URL…", "warn");
   const answer = await sendJson("POST", "/api/index", { url: input.value });
-  const shown = messageFor(answer.status, answer.data);
+  const shown = messageFor(answer.status, answer.data, answer.error);
   showMessage(message, shown.text, shown.kind);
   if (answer.status === 202) {
     input.value = "";

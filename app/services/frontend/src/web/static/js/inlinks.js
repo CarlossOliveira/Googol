@@ -21,8 +21,8 @@ async function load() {
   }
   showMessage(message, "A procurar…", "warn");
   const answer = await sendJson("GET", "/api/inlinks?" + new URLSearchParams({ url: url }).toString());
-  if (answer.status !== 200) {
-    showMessage(message, errorText(answer.status, answer.data), "error");
+  if (answer.status !== 200 || answer.error !== null || answer.data === null) {
+    showMessage(message, errorText(answer.status, answer.error), "error");
     return;
   }
   if (answer.data.urls.length === 0) {

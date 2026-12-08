@@ -48,13 +48,13 @@ export function pagerTargets(q, page, hasPrevious, hasNext) {
   return { previous: previous, next: next };
 }
 
-/** The text to show for a failed call: the server's message, or one made from the status. */
-export function errorText(status, data) {
+/** The text to show for a failed call: the server's message (``error``), or one made from the status. */
+export function errorText(status, error) {
   if (status === 0) {
     return "Não foi possível falar com o servidor. Verifique a ligação.";
   }
-  if (data && data.error && typeof data.error.message === "string") {
-    return data.error.message;
+  if (typeof error === "string") {
+    return error;
   }
   return "O pedido falhou (erro " + status + ").";
 }

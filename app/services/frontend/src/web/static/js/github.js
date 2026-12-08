@@ -13,12 +13,12 @@ async function run(query) {
   showMessage(message, "A procurar ficheiros no GitHub…", "warn");
   const answer = await sendJson("POST", "/api/github/index", { q: query });
   button.disabled = false;
-  if (answer.status === 401 && answer.data && answer.data.error.code === "github_login_required") {
+  if (answer.status === 401) {
     const back = window.location.pathname + withoutFlowParam(window.location.search);
     window.location.assign(loginPath(back));
     return;
   }
-  const shown = githubMessage(answer.status, answer.data);
+  const shown = githubMessage(answer.status, answer.data, answer.error);
   showMessage(message, shown.text, shown.kind);
 }
 

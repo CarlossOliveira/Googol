@@ -109,66 +109,81 @@ class SearchApiTest(unittest.TestCase):
         api.client.stubs = helpers.FakeStubs({"g1": fake})
         return fake
 
-    def error_code(self, path: str) -> tuple[int, str]:
-        """Call the API and return the status and the error code of the answer."""
+    def error_of(self, path: str) -> tuple[int, str]:
+        """Call the API and return the status and the error message of the answer."""
         reply = self.client.get(path)
-        return reply.status_code, reply.json()["error"]["code"]
+        self.assertTrue(reply.headers["content-type"].startswith("application/problem+json"))
+        message = reply.json()["detail"]
+        self.assertIsInstance(message, str)
+        return reply.status_code, message
 
     def test_empty_query_is_refused(self) -> None:
         """U-SRCH-01: an empty or blank query is a 400 and the Gateway is not called."""
         for query in ("", "   "):
-            self.assertEqual(self.error_code("/api/search?q=" + query), (400, "empty_query"))
+            status, message = self.error_of("/api/search?q=" + query)
+            self.assertEqual(status, 400)
+            self.assertIn("vazia", message)
         self.assertEqual(self.fake.requests, [])
 
     def test_query_length_limit(self) -> None:
-        """U-SRCH-02: 200 characters pass, 201 are a 400 ``query_too_long``."""
+        """U-SRCH-02: 200 characters pass; 201 are a 400 whose message gives the length and the limit."""
         self.assertEqual(self.client.get("/api/search", params={"q": "a" * 200}).status_code, 200)
-        self.assertEqual(self.error_code("/api/search?q=" + "a" * 201), (400, "query_too_long"))
+        status, message = self.error_of("/api/search?q=" + "a" * 201)
+        self.assertEqual(status, 400)
+        self.assertIn("201 caracteres", message)
+        self.assertIn("máximo é 200", message)
 
     def test_gateway_errors_have_their_own_messages(self) -> None:
         """U-SRCH-03: no Barrels, recovering and too slow are three different answers, with no raw gRPC text."""
         cases = [
-            (DetailedError(grpc.StatusCode.UNAVAILABLE, "no active barrels"), 503, "no_barrels"),
+            (DetailedError(grpc.StatusCode.UNAVAILABLE, "no active barrels"), 503, "Barrel"),
             (
                 DetailedError(grpc.StatusCode.UNAVAILABLE, "system recovering: the barrels are catching up"),
                 503,
-                "recovering",
+                "sincronizar",
             ),
-            (DetailedError(grpc.StatusCode.DEADLINE_EXCEEDED, "Deadline Exceeded"), 504, "timeout"),
+            (DetailedError(grpc.StatusCode.DEADLINE_EXCEEDED, "Deadline Exceeded"), 504, "demorou"),
         ]
         messages = []
-        for error, status, code in cases:
+        for error, status, word in cases:
             self.fake.error = error
             reply = self.client.get("/api/search?q=coimbra")
-            self.assertEqual((reply.status_code, reply.json()["error"]["code"]), (status, code))
-            messages.append(reply.json()["error"]["message"])
+            self.assertEqual(reply.status_code, status)
+            self.assertIn(word, reply.json()["detail"])
+            messages.append(reply.json()["detail"])
             self.assertNotIn("StatusCode", reply.text)
         self.assertEqual(len(set(messages)), 3)
 
     def test_no_results_is_not_an_error(self) -> None:
-        """U-SRCH-04: an empty list is a 200 with no results and no next page."""
+        """U-SRCH-04: an empty list is a 200 with no results and no ``Link`` (no neighbouring page)."""
         self.gateway([])
         reply = self.client.get("/api/search?q=nada")
         self.assertEqual(reply.status_code, 200)
         body = reply.json()
-        self.assertEqual((body["results"], body["has_previous"], body["has_next"]), ([], False, False))
+        self.assertEqual(body, {"query": "nada", "page": 0, "page_size": 10, "results": []})
+        self.assertNotIn("link", reply.headers)
 
     def test_pages_of_ten(self) -> None:
         """U-SRCH-05: 25 results are pages of 10, 10 and 5, and page 3 is empty; the Gateway is asked for 2 pages."""
         expected = [(10, True), (10, True), (5, False), (0, False)]
         for page, (count, has_next) in enumerate(expected):
-            body = self.client.get("/api/search?q=x&page=%d" % page).json()
-            self.assertEqual((len(body["results"]), body["has_next"]), (count, has_next), page)
-            self.assertEqual(body["page"], page)
-            self.assertEqual(body["has_previous"], page > 0)
+            reply = self.client.get("/api/search?q=x&page=%d" % page)
+            body = reply.json()
+            link = reply.headers.get("link", "")
+            self.assertEqual((len(body["results"]), 'rel="next"' in link), (count, has_next), page)
+            self.assertEqual((body["page"], body["page_size"]), (page, 10))
+            self.assertEqual('rel="prev"' in link, page > 0)
         self.assertEqual({request.page_count for request in self.fake.requests}, {2})
         first = self.client.get("/api/search?q=x&page=1").json()["results"][0]
         self.assertEqual(first, {"url": "http://site.test/10", "title": "Page 10", "snippet": "text 10"})
 
     def test_invalid_page_parameter_is_a_400_never_a_500(self) -> None:
-        """U-SRCH-06: negative, text and huge page numbers are a 400 ``invalid_page``."""
+        """U-SRCH-06: negative, text and huge page numbers are a 400 whose message quotes the value and the range."""
         for page in ("-1", "abc", "", "99999999999", "1.5", "1001"):
-            self.assertEqual(self.error_code("/api/search?q=x&page=" + page), (400, "invalid_page"), page)
+            status, message = self.error_of("/api/search?q=x&page=" + page)
+            self.assertEqual(status, 400, page)
+            self.assertIn('"%s"' % page, message)
+            self.assertIn("0 a 1000", message)
         self.assertEqual(self.client.get("/api/search?q=x&page=1000").status_code, 200)
 
     def test_the_query_is_sent_as_typed_but_trimmed(self) -> None:
@@ -184,7 +199,7 @@ class SearchApiTest(unittest.TestCase):
         self.assertEqual(self.fake.asked, [])
 
     def test_inlinks_lists_the_pages(self) -> None:
-        """RF-SRCH-06: the answer has the URL and the list the Gateway gave."""
+        """RF-SRCH-06: the answer is the resource: the URL and the list the Gateway gave."""
         self.fake.inlink_urls = ["http://a.test/", "http://b.test/"]
         reply = self.client.get("/api/inlinks", params={"url": "http://c.test/"})
         self.assertEqual(reply.status_code, 200)

@@ -34,7 +34,7 @@ export function flowResult(search) {
 }
 
 /** The text and kind ("ok", "warn" or "error") for the answer of POST /api/github/index. */
-export function githubMessage(status, data) {
+export function githubMessage(status, data, error) {
   if (status === 200) {
     if (data.files.length === 0) {
       return { text: "O GitHub não encontrou ficheiros com estes termos.", kind: "warn" };
@@ -52,8 +52,8 @@ export function githubMessage(status, data) {
     return { text: "Não foi possível falar com o servidor. Verifique a ligação.", kind: "error" };
   }
   let text = "Não foi possível indexar ficheiros do GitHub.";
-  if (data && data.error && typeof data.error.message === "string") {
-    text = data.error.message;
+  if (typeof error === "string") {
+    text = error;
   }
   if (status === 429) {
     return { text: text, kind: "warn" };
@@ -62,7 +62,7 @@ export function githubMessage(status, data) {
 }
 
 /** What to show for the answer of GET /api/analysis: the text, nothing to analyse, the AI being off, or an error. */
-export function analysisState(status, data) {
+export function analysisState(status, data, error) {
   if (status === 200 && data && data.enabled === false) {
     return { kind: "disabled", text: "A análise por IA está desligada." };
   }
@@ -75,8 +75,8 @@ export function analysisState(status, data) {
   if (status === 0) {
     return { kind: "error", text: "Não foi possível falar com o servidor." };
   }
-  if (data && data.error && typeof data.error.message === "string") {
-    return { kind: "error", text: data.error.message };
+  if (typeof error === "string") {
+    return { kind: "error", text: error };
   }
   return { kind: "error", text: "A análise não está disponível." };
 }

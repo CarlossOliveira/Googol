@@ -80,7 +80,7 @@ class RestFlowTest(unittest.TestCase):
         self.assertTrue(self.stack.wait_for("gitword", 5))
         expected = sorted(self.stack.base + "/o/r/sha/f%d.txt" % number for number in range(5))
         self.assertEqual(sorted(self.stack.search("gitword")), expected)
-        self.assertEqual(self.client.get("/api/search", params={"q": "gitword"}).json()["results"].__len__(), 5)
+        self.assertEqual(len(self.client.get("/api/search", params={"q": "gitword"}).json()["results"]), 5)
 
     def test_asking_again_finds_them_already_known(self) -> None:
         """I-GH-02: the same request again counts the five as already known and queues nothing."""
@@ -101,7 +101,8 @@ class RestFlowTest(unittest.TestCase):
         self.assertTrue(self.stack.wait_for("alfa", 1))
         reply = self.client.get("/api/analysis", params={"q": "alfa gama"})
         self.assertEqual(
-            reply.json(), {"query": "alfa gama", "text": "Resumo dos resultados.", "empty": False, "enabled": True}
+            reply.json(),
+            {"query": "alfa gama", "text": "Resumo dos resultados.", "empty": False, "enabled": True},
         )
         self.assertIn("alfa gama", self.ai.calls_to("/v1/chat/completions")[0].body)
         nothing = self.client.get("/api/analysis", params={"q": "zzzxyzzz"})

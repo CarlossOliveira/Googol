@@ -66,7 +66,8 @@ class SiteTest(unittest.TestCase):
             for path, body in (("/api/index", {"url": "https://exemplo.pt/"}), ("/api/github/index", {"q": "x"})):
                 reply = self.client.post(path, json=body, headers={"origin": origin})
                 self.assertEqual(reply.status_code, 403, (origin, path))
-                self.assertEqual(reply.json()["error"]["code"], "forbidden_origin")
+                self.assertIn("veio de outro sítio", reply.json()["detail"])
+                self.assertEqual(reply.json()["type"], "/problems/forbidden-origin")
         self.assertEqual(self.gateway.indexed, [])
 
     def test_the_sites_own_pages_and_other_clients_are_allowed(self) -> None:
@@ -100,7 +101,8 @@ class SiteTest(unittest.TestCase):
         web_helpers.use_fake_gateway(self.app, Broken())
         with self.assertLogs("web.app", level="ERROR") as logged:
             reply = self.client.get("/api/search?q=x")
-        self.assertEqual((reply.status_code, reply.json()["error"]["code"]), (500, "server_error"))
+        self.assertEqual(reply.status_code, 500)
+        self.assertIn("Erro interno do servidor", reply.json()["detail"])
         self.assertNotIn("secret internal detail", reply.text)
         self.assertNotIn("Traceback", reply.text)
         self.assertEqual(len(logged.records), 1)

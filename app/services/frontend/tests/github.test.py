@@ -252,7 +252,7 @@ class IndexFilesTest(FakeGithubSite):
         self.server.script("GET", "/search/code", Reply(200, items(7)))
 
     def index(self, query: str = "universidade coimbra") -> tuple[int, dict[str, object]]:
-        """Ask to index the files for a query; return the status and the JSON."""
+        """Ask to index the files for a query; return the status and the JSON (on an error, a problem)."""
         reply = self.client.post("/api/github/index", json={"q": query})
         body: dict[str, object] = reply.json()
         return reply.status_code, body
@@ -260,8 +260,21 @@ class IndexFilesTest(FakeGithubSite):
     def test_it_needs_a_signed_in_user(self) -> None:
         """R-GH-07: without a session the answer is 401 and GitHub is not called."""
         status, body = self.index()
-        self.assertEqual((status, body["error"]["code"]), (401, "github_login_required"))  # type: ignore[index]
+        self.assertEqual(status, 401)
+        self.assertIn("iniciar sessão no GitHub", str(body["detail"]))
+        self.assertEqual(body["type"], "/problems/github-login-required")
         self.assertEqual(self.server.calls_to("/search/code"), [])
+
+    def test_every_401_says_how_to_authenticate(self) -> None:
+        """R-GH-07: RFC 9110 says a 401 MUST carry ``WWW-Authenticate``: with no session and with a token GitHub refuses."""
+        reply = self.client.post("/api/github/index", json={"q": "x"})
+        self.assertEqual(reply.status_code, 401)
+        self.assertTrue(reply.headers["www-authenticate"].startswith("GitHub-OAuth"))
+        self.sign_in()
+        self.server.script("GET", "/search/code", Reply(401, "{}"))
+        refused = self.client.post("/api/github/index", json={"q": "x"})
+        self.assertEqual(refused.status_code, 401)
+        self.assertTrue(refused.headers["www-authenticate"].startswith("GitHub-OAuth"))
 
     def test_five_files_are_sent_to_be_indexed(self) -> None:
         """R-GH-05 and I-GH-01: the first 5 raw addresses go to the Gateway; the answer says what happened."""
@@ -296,7 +309,8 @@ class IndexFilesTest(FakeGithubSite):
         self.sign_in()
         self.server.script("GET", "/search/code", Reply(401, "{}"))
         status, body = self.index()
-        self.assertEqual((status, body["error"]["code"]), (401, "github_login_required"))  # type: ignore[index]
+        self.assertEqual(status, 401)
+        self.assertIn("iniciar sessão", str(body["detail"]))
         self.assertFalse(self.client.get("/api/github/session").json()["authenticated"])
 
     def test_rate_limit_and_unavailable(self) -> None:
@@ -312,7 +326,8 @@ class IndexFilesTest(FakeGithubSite):
         self.sign_in()
         self.gateway.failure = grpc.StatusCode.UNAVAILABLE
         status, body = self.index()
-        self.assertEqual((status, body["error"]["code"]), (503, "unavailable"))  # type: ignore[index]
+        self.assertEqual(status, 503)
+        self.assertIn("Nenhuma Gateway", str(body["detail"]))
         self.assertEqual(len(self.gateway.indexed), 1)
 
     def test_the_query_is_checked(self) -> None:
@@ -326,7 +341,8 @@ class IndexFilesTest(FakeGithubSite):
         """S-NFR-06: a form post (what another site could send) is not accepted; only JSON is."""
         self.sign_in()
         reply = self.client.post("/api/github/index", data={"q": "x"})
-        self.assertEqual(reply.status_code, 400)
+        self.assertEqual(reply.status_code, 415)
+        self.assertIn("application/json", reply.json()["detail"])
         self.assertEqual(self.server.calls_to("/search/code"), [])
 
 
@@ -336,7 +352,10 @@ class DisabledTest(FakeGithubSite):
     def test_it_says_it_is_off_and_does_nothing(self) -> None:
         """No id and secret: the session says disabled, login comes back with a notice, index is 503."""
         self.build(enabled=False)
-        self.assertEqual(self.client.get("/api/github/session").json(), {"enabled": False, "authenticated": False})
+        self.assertEqual(
+            self.client.get("/api/github/session").json(),
+            {"enabled": False, "authenticated": False},
+        )
         reply = self.client.get("/auth/github/login", params={"next": "/search?q=x"}, follow_redirects=False)
         self.assertEqual(reply.headers["location"], "/search?q=x&github=disabled")
         status = self.client.post("/api/github/index", json={"q": "x"}).status_code

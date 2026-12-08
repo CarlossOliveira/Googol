@@ -9,7 +9,9 @@ from collections.abc import Awaitable, Callable
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse
+
+from web.components.inputs import shorten
+from web.components.problem import problem_response
 
 #: What a ``Host`` header may look like before it is put in the policy (a host name or address, maybe with a port).
 HOST = re.compile(r"^[A-Za-z0-9.\-:\[\]]{1,255}$")
@@ -60,8 +62,11 @@ def add_security(app: FastAPI) -> None:
     async def secure(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         """Refuse a cross-site request that changes something; add the headers to every answer."""
         if request.method in CHANGING and not from_this_site(request):
-            body = {"error": {"code": "forbidden_origin", "message": "Pedido de outro sítio recusado."}}
-            return JSONResponse(body, status_code=403)
+            message = (
+                'Pedido recusado: veio de outro sítio ("%s") e só são aceites pedidos feitos pelas páginas deste site.'
+                % shorten(request.headers.get("origin", ""))
+            )
+            return problem_response(403, "forbidden_origin", message, request.url.path)
         response = await call_next(request)
         response.headers["Content-Security-Policy"] = policy(request.headers.get("host", ""))
         response.headers["X-Content-Type-Options"] = "nosniff"

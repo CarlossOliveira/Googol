@@ -67,10 +67,12 @@ class HealthTest(unittest.TestCase):
         self.assertIn("Não foi possível concluir o pedido", reply.text)
 
     def test_api_errors_are_json(self) -> None:
-        """U-ARQ-05: under ``/api`` an error is JSON with a stable code, never HTML."""
+        """U-ARQ-05: under ``/api`` an error is a problem (RFC 9457) as JSON, never HTML."""
         reply = self.client.get("/api/nao-existe")
         self.assertEqual(reply.status_code, 404)
-        self.assertEqual(reply.json(), {"error": {"code": "not_found", "message": "Não existe."}})
+        self.assertTrue(reply.headers["content-type"].startswith("application/problem+json"))
+        self.assertEqual(reply.json()["type"], "/problems/not-found")
+        self.assertIn('"/api/nao-existe" não existe', reply.json()["detail"])
 
     def test_api_documentation_pages_are_off(self) -> None:
         """The generated API pages (``/docs``, ``/openapi.json``) are not served."""

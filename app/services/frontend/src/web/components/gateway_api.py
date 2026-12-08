@@ -32,7 +32,7 @@ class GatewayApi:
         """Ask the Gateways to queue a URL for indexing.
 
         Raises:
-            ApiError: 400 the Gateway refuses the URL, 409 it already knows it, 429 its queue is full, 503 no
+            ApiError: 400 the Gateway refuses the URL, 409 it already knows it, 503 its queue is full or no
                 Gateway answered, 504 too slow.
         """
         try:
@@ -103,22 +103,56 @@ class GatewayApi:
             error (Exception): A gRPC error, or the RuntimeError of a config with no Gateway.
         """
         if not isinstance(error, grpc.RpcError):
-            return ApiError(503, "unavailable", "Serviço indisponível: não há nenhuma Gateway configurada.")
+            return ApiError(
+                503,
+                "unavailable",
+                "Não há nenhuma Gateway configurada (chave GATEWAYS do googol.properties). Configure uma e tente outra vez.",
+            )
         status = error.code()
         details = error.details() or ""
         if status == grpc.StatusCode.ALREADY_EXISTS:
-            return ApiError(409, "already_known", "Este URL já é conhecido.")
+            return ApiError(
+                409,
+                "already_known",
+                "Este URL já é conhecido: já foi indexado ou está na fila. Não é preciso enviá-lo outra vez.",
+            )
         if status == grpc.StatusCode.INVALID_ARGUMENT:
-            return ApiError(400, "invalid_request", "O pedido não foi aceite: %s." % details)
+            return ApiError(
+                400,
+                "invalid_request",
+                "A Gateway recusou o pedido (%s). Verifique o que escreveu e tente outra vez." % details,
+            )
         if status == grpc.StatusCode.RESOURCE_EXHAUSTED:
-            return ApiError(429, "queue_full", "A fila está cheia. Tente mais tarde.")
+            return ApiError(
+                503,
+                "queue_full",
+                "A fila de URLs por indexar está cheia. Tente outra vez dentro de alguns minutos, quando os Downloaders a esvaziarem.",
+            )
         if status == grpc.StatusCode.DEADLINE_EXCEEDED:
-            return ApiError(504, "timeout", "O sistema demorou demasiado a responder.")
+            return ApiError(
+                504,
+                "timeout",
+                "O sistema demorou demasiado a responder. Tente outra vez; se continuar, os Barrels podem estar sobrecarregados.",
+            )
         if status == grpc.StatusCode.UNAVAILABLE:
             if details.startswith(RECOVERING_PREFIX):
-                return ApiError(503, "recovering", "O sistema está a recuperar: os Barrels estão a sincronizar.")
+                return ApiError(
+                    503,
+                    "recovering",
+                    "A pesquisa está pausada porque os Barrels estão a sincronizar entre si. Tente outra vez daqui a alguns segundos.",
+                )
             if details == "no active barrels":
-                return ApiError(503, "no_barrels", "Não há Barrels ativos.")
-            return ApiError(503, "unavailable", "Serviço indisponível. Tente daqui a pouco.")
+                return ApiError(
+                    503,
+                    "no_barrels",
+                    "Não há nenhum Barrel ativo, por isso não é possível pesquisar. Arranque um Barrel e tente outra vez.",
+                )
+            return ApiError(
+                503, "unavailable", "Nenhuma Gateway respondeu. Verifique se estão a correr e tente outra vez."
+            )
         log.warning("unexpected gateway status", extra={"status": status.name, "error": details})
-        return ApiError(502, "gateway_error", "A Gateway respondeu com um erro inesperado.")
+        return ApiError(
+            502,
+            "gateway_error",
+            "A Gateway respondeu com um erro inesperado. Tente outra vez; se continuar, avise o administrador.",
+        )

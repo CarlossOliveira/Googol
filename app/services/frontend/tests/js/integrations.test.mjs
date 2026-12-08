@@ -41,10 +41,13 @@ test("U-GH-js-04: the answer of the indexing says how many files went where", ()
 });
 
 test("U-GH-js-05: errors show the server's message; a limit is a warning; no server is an error", () => {
-  const limit = { error: { code: "github_rate_limited", message: "O GitHub limitou os pedidos." } };
-  assert.deepEqual(githubMessage(429, limit), { text: "O GitHub limitou os pedidos.", kind: "warn" });
-  assert.equal(githubMessage(502, null).kind, "error");
-  assert.equal(githubMessage(0, null).kind, "error");
+  assert.deepEqual(githubMessage(429, null, "O GitHub limitou os pedidos."), {
+    text: "O GitHub limitou os pedidos.",
+    kind: "warn",
+  });
+  assert.deepEqual(githubMessage(502, null, "O GitHub não respondeu."), { text: "O GitHub não respondeu.", kind: "error" });
+  assert.equal(githubMessage(502, null, null).kind, "error");
+  assert.equal(githubMessage(0, null, null).kind, "error");
 });
 
 test("U-AI-js-01: the analysis is shown as text, hidden when empty, and says when it is off", () => {
@@ -57,11 +60,11 @@ test("U-AI-js-01: the analysis is shown as text, hidden when empty, and says whe
 });
 
 test("U-AI-js-02: an AI failure is an error message, never a crash", () => {
-  assert.deepEqual(analysisState(502, { error: { code: "ai_unavailable", message: "O serviço de IA não respondeu." } }), {
+  assert.deepEqual(analysisState(502, null, "O serviço de IA não respondeu."), {
     kind: "error",
     text: "O serviço de IA não respondeu.",
   });
-  assert.equal(analysisState(0, null).kind, "error");
-  assert.equal(analysisState(500, null).kind, "error");
+  assert.equal(analysisState(0, null, null).kind, "error");
+  assert.equal(analysisState(500, null, null).kind, "error");
   assert.equal(analysisState(200, { text: 5 }).kind, "error");
 });

@@ -10,7 +10,7 @@ import re
 from services.common.url.is_safe_url import is_safe_url
 from web.common.rest.rest_client import RestClient
 from web.common.rest.rest_error import RestError
-from web.types.api_error import ApiError
+from web.types.api_error import LOGIN_CHALLENGE, ApiError
 from web.types.github_settings import GithubSettings
 
 log = logging.getLogger(__name__)
@@ -58,16 +58,33 @@ class GithubFiles:
             answer = self.rest.request("GET", self.settings.api_url + "/search/code", headers=headers, params=params)
         except RestError as error:
             log.warning("github unreachable", extra={"error": str(error)})
-            raise ApiError(502, "github_unavailable", "O GitHub não respondeu. Tente daqui a pouco.") from error
+            raise ApiError(
+                502,
+                "github_unavailable",
+                "O GitHub não respondeu (sem ligação ou demorou demasiado). Tente outra vez daqui a pouco.",
+            ) from error
         if answer.status == 401:
-            raise ApiError(401, "github_login_required", "A sessão do GitHub terminou. Inicie sessão outra vez.")
+            raise ApiError(
+                401,
+                "github_login_required",
+                "A sessão do GitHub terminou ou foi recusada. Clique outra vez no botão para iniciar sessão no GitHub.",
+                LOGIN_CHALLENGE,
+            )
         if answer.status == 429 or (answer.status == 403 and answer.headers.get("x-ratelimit-remaining") == "0"):
-            raise ApiError(429, "github_rate_limited", "O GitHub limitou os pedidos. Tente daqui a pouco.")
+            raise ApiError(
+                429,
+                "github_rate_limited",
+                "O GitHub recusou o pedido por excesso de pedidos. Espere um minuto e tente outra vez.",
+            )
         if answer.status == 422:
-            raise ApiError(400, "github_bad_query", "O GitHub não aceitou estes termos de pesquisa.")
+            raise ApiError(
+                400,
+                "github_bad_query",
+                "O GitHub não aceitou estes termos de pesquisa. Experimente palavras mais simples, sem caracteres especiais.",
+            )
         if answer.status != 200:
             log.warning("github answered an error", extra={"status": answer.status})
-            raise ApiError(502, "github_unavailable", "O GitHub respondeu com um erro. Tente daqui a pouco.")
+            raise ApiError(502, "github_unavailable", "O GitHub respondeu com um erro. Tente outra vez daqui a pouco.")
         return self.pick(answer.text)
 
     def pick(self, text: str) -> list[str]:
@@ -75,10 +92,18 @@ class GithubFiles:
         try:
             data = json.loads(text)
         except ValueError as error:
-            raise ApiError(502, "github_unavailable", "O GitHub enviou uma resposta inválida.") from error
+            raise ApiError(
+                502,
+                "github_unavailable",
+                "O GitHub enviou uma resposta que o site não consegue ler. Tente outra vez daqui a pouco.",
+            ) from error
         items = data.get("items") if isinstance(data, dict) else None
         if not isinstance(items, list):
-            raise ApiError(502, "github_unavailable", "O GitHub enviou uma resposta inválida.")
+            raise ApiError(
+                502,
+                "github_unavailable",
+                "O GitHub enviou uma resposta que o site não consegue ler. Tente outra vez daqui a pouco.",
+            )
         urls: list[str] = []
         for item in items:
             raw = self.raw_url(item.get("html_url")) if isinstance(item, dict) else None

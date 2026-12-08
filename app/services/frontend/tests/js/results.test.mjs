@@ -43,7 +43,7 @@ test("U-SRCH-js-04: previous and next exist only where there is a page", () => {
 });
 
 test("U-SRCH-js-05: a failed call shows the server's message, or one made from the status", () => {
-  assert.equal(errorText(503, { error: { code: "no_barrels", message: "Não há Barrels ativos." } }), "Não há Barrels ativos.");
+  assert.equal(errorText(503, "Não há Barrels ativos."), "Não há Barrels ativos.");
   assert.equal(errorText(500, null), "O pedido falhou (erro 500).");
   assert.ok(errorText(0, null).includes("servidor"));
 });

@@ -22,7 +22,7 @@ def analysis_router(api: GatewayApi, analysis: AiAnalysis, settings: Settings) -
     """
     router = APIRouter()
 
-    @router.get("/api/analysis")
+    @router.api_route("/api/analysis", methods=["GET", "HEAD"])
     def analyse(q: str = "", page: str = "0") -> dict[str, str | bool]:
         """Analyse a page of results.
 

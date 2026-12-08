@@ -19,19 +19,18 @@ test("U-IDX-js-02: only http and https URLs without spaces pass", () => {
 });
 
 test("U-IDX-js-03: 202 is a success that repeats the URL", () => {
-  const shown = messageFor(202, { status: "queued", url: "https://exemplo.pt/" });
+  const shown = messageFor(202, { url: "https://exemplo.pt/" }, null);
   assert.equal(shown.kind, "ok");
   assert.ok(shown.text.includes("https://exemplo.pt/"));
 });
 
 test("U-IDX-js-04: 409 is a warning, the other errors are errors, and the server's message is used", () => {
-  const body = { error: { code: "already_known", message: "Este URL já é conhecido." } };
-  assert.deepEqual(messageFor(409, body), { text: "Este URL já é conhecido.", kind: "warn" });
-  assert.equal(messageFor(503, { error: { code: "unavailable", message: "Indisponível." } }).kind, "error");
+  assert.deepEqual(messageFor(409, null, "Este URL já é conhecido."), { text: "Este URL já é conhecido.", kind: "warn" });
+  assert.deepEqual(messageFor(503, null, "Indisponível."), { text: "Indisponível.", kind: "error" });
 });
 
 test("U-IDX-js-05: a network failure or an answer that is not JSON still gives a message", () => {
-  assert.equal(messageFor(0, null).kind, "error");
-  assert.ok(messageFor(0, null).text.length > 0);
-  assert.equal(messageFor(500, null).text, "Não foi possível indexar o URL.");
+  assert.equal(messageFor(0, null, null).kind, "error");
+  assert.ok(messageFor(0, null, null).text.length > 0);
+  assert.equal(messageFor(500, null, null).text, "Não foi possível indexar o URL.");
 });

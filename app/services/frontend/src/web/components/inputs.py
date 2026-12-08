@@ -8,6 +8,22 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 from services.common.url.is_safe_url import is_safe_url
 from web.types.api_error import ApiError
 
+#: How many characters of what the user sent a message may repeat.
+SHOWN_LENGTH = 100
+
+
+def shorten(text: str) -> str:
+    """Return text ready to be quoted in a message: cut to ``SHOWN_LENGTH`` characters, control characters as ``?``."""
+    kept = ""
+    for character in text[:SHOWN_LENGTH]:
+        if character.isprintable():
+            kept += character
+        else:
+            kept += "?"
+    if len(text) > SHOWN_LENGTH:
+        kept += "…"
+    return kept
+
 
 def clean_url(text: str, max_length: int) -> str:
     """Return a URL to index: trimmed, plain http(s), with no spaces or control characters.
@@ -21,9 +37,16 @@ def clean_url(text: str, max_length: int) -> str:
     """
     url = text.strip()
     if url == "":
-        raise ApiError(400, "empty_url", "Escreva um URL.")
+        raise ApiError(
+            400, "empty_url", "O URL está vazio. Escreva um endereço http ou https, por exemplo https://exemplo.pt."
+        )
     if not is_safe_url(url, max_length):
-        raise ApiError(400, "invalid_url", "URL inválido: só são aceites endereços http e https, sem espaços.")
+        raise ApiError(
+            400,
+            "invalid_url",
+            'O URL "%s" não é válido: só são aceites endereços http ou https com domínio, sem espaços e com no máximo '
+            "%d caracteres. Corrija o endereço e tente outra vez." % (shorten(url), max_length),
+        )
     return url
 
 
@@ -39,9 +62,14 @@ def clean_query(text: str, max_length: int) -> str:
     """
     query = text.strip()
     if query == "":
-        raise ApiError(400, "empty_query", "Escreva o que quer pesquisar.")
+        raise ApiError(400, "empty_query", "A pesquisa está vazia. Escreva uma ou mais palavras para pesquisar.")
     if len(query) > max_length:
-        raise ApiError(400, "query_too_long", "A pesquisa é demasiado longa (no máximo %d caracteres)." % max_length)
+        raise ApiError(
+            400,
+            "query_too_long",
+            "A pesquisa tem %d caracteres; o máximo é %d. Encurte os termos e tente outra vez."
+            % (len(query), max_length),
+        )
     return query
 
 
@@ -56,7 +84,11 @@ def clean_page(text: str, max_page: int) -> int:
         ApiError: 400 ``invalid_page`` for anything that is not a number from 0 to ``max_page``.
     """
     if not text.isdecimal() or int(text) > max_page:
-        raise ApiError(400, "invalid_page", "Número de página inválido.")
+        raise ApiError(
+            400,
+            "invalid_page",
+            'O número de página "%s" não é válido: use um número inteiro de 0 a %d.' % (shorten(text), max_page),
+        )
     return int(text)
 
 

@@ -58,7 +58,11 @@ class AiAnalysis:
                 status) or ``ai_bad_answer`` (an answer without the text).
         """
         if not self.settings.enabled:
-            raise ApiError(503, "ai_disabled", "A análise por IA está desligada.")
+            raise ApiError(
+                503,
+                "ai_disabled",
+                "A análise por IA está desligada neste servidor (AI_ENABLED=false no googol.properties). Peça ao administrador para a ligar.",
+            )
         headers = {"Accept": "application/json"}
         if self.settings.api_key != "":
             headers["Authorization"] = "Bearer " + self.settings.api_key
@@ -71,12 +75,24 @@ class AiAnalysis:
             answer = self.rest.request("POST", self.settings.api_url, headers=headers, json_body=body)
         except RestError as error:
             log.warning("ai service unreachable", extra={"error": str(error)})
-            raise ApiError(502, "ai_unavailable", "O serviço de IA não respondeu.") from error
+            raise ApiError(
+                502,
+                "ai_unavailable",
+                "O serviço de IA não respondeu (sem ligação ou demorou demasiado). Tente outra vez daqui a pouco.",
+            ) from error
         if answer.status == 429:
-            raise ApiError(429, "ai_rate_limited", "O serviço de IA limitou os pedidos. Tente daqui a pouco.")
+            raise ApiError(
+                429,
+                "ai_rate_limited",
+                "O serviço de IA recusou o pedido por excesso de pedidos. Espere um minuto e tente outra vez.",
+            )
         if answer.status != 200:
             log.warning("ai service answered an error", extra={"status": answer.status})
-            raise ApiError(502, "ai_unavailable", "O serviço de IA respondeu com um erro.")
+            raise ApiError(
+                502,
+                "ai_unavailable",
+                "O serviço de IA respondeu com um erro. Tente outra vez daqui a pouco; se continuar, verifique a chave e o modelo (AI_API_KEY, AI_MODEL).",
+            )
         return self.text_of(answer.text)
 
     @staticmethod
@@ -89,7 +105,15 @@ class AiAnalysis:
         try:
             text = json.loads(body)["choices"][0]["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError) as error:
-            raise ApiError(502, "ai_bad_answer", "O serviço de IA enviou uma resposta inválida.") from error
+            raise ApiError(
+                502,
+                "ai_bad_answer",
+                "O serviço de IA enviou uma resposta sem texto. Tente outra vez; se continuar, verifique o endereço e o modelo (AI_API_URL, AI_MODEL).",
+            ) from error
         if not isinstance(text, str) or text.strip() == "":
-            raise ApiError(502, "ai_bad_answer", "O serviço de IA enviou uma resposta inválida.")
+            raise ApiError(
+                502,
+                "ai_bad_answer",
+                "O serviço de IA enviou uma resposta sem texto. Tente outra vez; se continuar, verifique o endereço e o modelo (AI_API_URL, AI_MODEL).",
+            )
         return text.strip()[:MAX_ANSWER]
