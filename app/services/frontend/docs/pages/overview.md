@@ -21,12 +21,33 @@ flowchart LR
     B -- "WebSocket /ws/stats" --> C
     C --> P
     C --> S
-    P -- "gRPC: IndexUrl, Search, Inlinks, WatchStats<br/>(failover entre Gateways)" --> G
+    P -- "gRPC: IndexUrl, Search, Inlinks<br/>(failover entre Gateways)" --> G
+    P -- "gRPC: WatchStats (stream)" --> G
     P -- "REST: /search/code" --> GH
     C -- "OAuth 2.0: authorize, token" --> GH
     P -- "REST: chat completions" --> AI
     CFG -. "lido por" .-> WEB
+
+    %% cores dos fluxos (o número é a ordem da seta no texto acima)
+    linkStyle 0 stroke:#1f77b4,stroke-width:2px
+    linkStyle 1,5 stroke:#ff7f0e,stroke-width:2px
+    linkStyle 4 stroke:#2ca02c,stroke-width:2px
+    linkStyle 6,7 stroke:#d62728,stroke-width:2px
+    linkStyle 8 stroke:#9467bd,stroke-width:2px
+    linkStyle 9 stroke:#888888,stroke-width:1px,stroke-dasharray:4 3
 ```
+
+Legenda:
+
+| Cor | Fluxo | O que acontece |
+| --- | ----- | -------------- |
+| 🔵 Azul | Páginas e API JSON | O browser pede as páginas e os dados (`/api/*`) por HTTP(S) |
+| 🟢 Verde | Indexar, pesquisar e ligações | O servidor chama a Gateway por gRPC, com failover entre Gateways |
+| 🟠 Laranja | Estatísticas em tempo real | O `StatsHub` segue o `WatchStats` e empurra cada mudança ao browser por WebSocket |
+| 🔴 Vermelho | GitHub | OAuth 2.0 e REST (`/search/code`) |
+| 🟣 Roxo | Análise por IA | REST de *chat completions* |
+| ⚪ Cinzento tracejado | Configuração | O `googol.properties`, com `GATEWAYS` relido em runtime |
+| ⚫ Preto | Ligações internas | Os controladores usam as peças e as sessões |
 
 ## Partes e responsabilidades
 

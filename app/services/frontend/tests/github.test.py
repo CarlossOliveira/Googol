@@ -39,7 +39,7 @@ def settings_for(server: FakeRest, files: int = 5) -> GithubSettings:
         authorize_url=server.base + "/authorize",
         token_url=server.base + "/token",
         api_url=server.base,
-        raw_url="https://raw.test",
+        web_url="https://github.com",
         api_version="2026-03-10",
         files=files,
         timeout=1.0,
@@ -78,13 +78,15 @@ class GithubFilesTest(unittest.TestCase):
         self.assertEqual(call.headers["x-github-api-version"], "2026-03-10")
         self.assertEqual(call.query["q"], ["universidade coimbra"])
 
-    def test_at_most_five_files_and_they_are_raw_addresses(self) -> None:
-        """R-GH-05: 30 items give 5, 3 give 3, none give none; each address is the file's raw text."""
+    def test_at_most_five_files_and_they_are_page_addresses(self) -> None:
+        """R-GH-05: 30 items give 5, 3 give 3, none give none; each address is the file's page on GitHub (HTML)."""
         for count, expected in ((30, 5), (3, 3), (0, 0)):
             self.server.script("GET", "/search/code", Reply(200, items(count)))
             self.assertEqual(len(self.search()), expected, count)
         self.server.script("GET", "/search/code", Reply(200, items(2)))
-        self.assertEqual(self.search(), ["https://raw.test/o/r/sha/f0.txt", "https://raw.test/o/r/sha/f1.txt"])
+        self.assertEqual(
+            self.search(), ["https://github.com/o/r/blob/sha/f0.txt", "https://github.com/o/r/blob/sha/f1.txt"]
+        )
 
     def test_items_that_are_not_github_files_are_skipped(self) -> None:
         """R-GH-06: an address that is not a GitHub file page is dropped; the others stay; repeats count once."""
@@ -100,7 +102,7 @@ class GithubFilesTest(unittest.TestCase):
             ]
         }
         self.server.script("GET", "/search/code", Reply(200, answer))
-        self.assertEqual(self.search(), ["https://raw.test/o/r/sha/a.txt"])
+        self.assertEqual(self.search(), ["https://github.com/o/r/blob/sha/a.txt"])
 
     def test_every_github_error_has_its_own_answer(self) -> None:
         """R-GH-08: 401 sign in again, 403 with no calls left and 429 a limit, 422 bad terms, 5xx or timeout unavailable."""
@@ -136,7 +138,7 @@ class FakeGithubSite(unittest.TestCase):
             "GITHUB_AUTH_URL": self.server.base + "/authorize",
             "GITHUB_TOKEN_URL": self.server.base + "/token",
             "GITHUB_API_URL": self.server.base,
-            "GITHUB_RAW_URL": "https://raw.test",
+            "GITHUB_WEB_URL": "https://github.com",
         }
         if enabled:
             overrides["GITHUB_CLIENT_ID"] = "the-id"
@@ -277,11 +279,11 @@ class IndexFilesTest(FakeGithubSite):
         self.assertTrue(refused.headers["www-authenticate"].startswith("GitHub-OAuth"))
 
     def test_five_files_are_sent_to_be_indexed(self) -> None:
-        """R-GH-05 and I-GH-01: the first 5 raw addresses go to the Gateway; the answer says what happened."""
+        """R-GH-05 and I-GH-01: the first 5 page addresses go to the Gateway; the answer says what happened."""
         self.sign_in()
         status, body = self.index()
         self.assertEqual(status, 200)
-        expected = ["https://raw.test/o/r/sha/f%d.txt" % number for number in range(5)]
+        expected = ["https://github.com/o/r/blob/sha/f%d.txt" % number for number in range(5)]
         self.assertEqual(self.gateway.indexed, expected)
         self.assertEqual((body["queued"], body["already_known"], body["failed"]), (5, 0, 0))
         self.assertEqual([entry["status"] for entry in body["files"]], ["queued"] * 5)  # type: ignore[attr-defined]
@@ -291,7 +293,7 @@ class IndexFilesTest(FakeGithubSite):
     def test_known_files_are_counted_not_failed(self) -> None:
         """I-GH-02: a file the Gateway already knows does not fail the flow."""
         self.sign_in()
-        self.gateway.known = {"https://raw.test/o/r/sha/f1.txt", "https://raw.test/o/r/sha/f3.txt"}
+        self.gateway.known = {"https://github.com/o/r/blob/sha/f1.txt", "https://github.com/o/r/blob/sha/f3.txt"}
         status, body = self.index()
         self.assertEqual(status, 200)
         self.assertEqual((body["queued"], body["already_known"], body["failed"]), (3, 2, 0))

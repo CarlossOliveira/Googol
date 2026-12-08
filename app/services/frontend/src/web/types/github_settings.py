@@ -18,7 +18,7 @@ class GithubSettings:
     authorize_url: str
     token_url: str
     api_url: str
-    raw_url: str
+    web_url: str
     api_version: str
     files: int
     timeout: float
@@ -43,7 +43,7 @@ class GithubSettings:
             authorize_url=config.get("GITHUB_AUTH_URL"),
             token_url=config.get("GITHUB_TOKEN_URL"),
             api_url=config.get("GITHUB_API_URL").rstrip("/"),
-            raw_url=config.get("GITHUB_RAW_URL").rstrip("/"),
+            web_url=config.get("GITHUB_WEB_URL").rstrip("/"),
             api_version=config.get("GITHUB_API_VERSION"),
             files=int(config.get("GITHUB_FILES")),
             timeout=float(config.get("GITHUB_TIMEOUT")),

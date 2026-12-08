@@ -57,7 +57,7 @@ A integração fica desligada enquanto `GITHUB_CLIENT_ID` ou `GITHUB_CLIENT_SECR
 | `GITHUB_AUTH_URL`, `GITHUB_TOKEN_URL` | Os dois endereços do fluxo OAuth 2.0 | `https://github.com/login/oauth/authorize` |
 | `GITHUB_API_URL` | Endereço base da API REST | `https://api.github.com` |
 | `GITHUB_API_VERSION` | Valor do cabeçalho `X-GitHub-Api-Version` | `2026-03-10` |
-| `GITHUB_RAW_URL` | De onde se lê o texto de um ficheiro (os ficheiros encontrados indexam-se daqui) | `https://raw.githubusercontent.com` |
+| `GITHUB_WEB_URL` | O site do GitHub: só se indexam as páginas de ficheiros deste site (o `html_url` de cada resultado) | `https://github.com` |
 | `GITHUB_FILES` | Ficheiros que se indexam depois de uma pesquisa | `5` |
 | `GITHUB_TIMEOUT` | Segundos até uma chamada ao GitHub contar como falhada | `10` |
 

@@ -12,7 +12,7 @@ Secção 6 do enunciado (10 + 10 pontos). O enunciado pede para **evitar bibliot
 | RF-GH-02 | O utilizador autentica-se por OAuth 2.0, fluxo *authorization code*: `GET /auth/github/login` leva-o ao GitHub com `client_id`, `redirect_uri` e um `state` aleatório; `GET /auth/github/callback` confere o `state` (uso único) e troca o `code` pelo *token*. |
 | RF-GH-03 | O *token* fica só na sessão do servidor. O browser tem um cookie opaco `HttpOnly`, `SameSite=Lax` (`Secure` sob HTTPS). O *token*, o `client_secret` e a chave da IA nunca vão para o HTML, o JavaScript, o URL ou os logs. |
 | RF-GH-04 | `POST /api/github/index` com `{"q": "..."}` chama `GET /search/code?q=` com `Authorization: Bearer`, `Accept: application/vnd.github+json` e `X-GitHub-Api-Version`. |
-| RF-GH-05 | Escolhe até `GITHUB_FILES` (5) ficheiros e envia os endereços do texto *raw* à Gateway (`IndexUrl`). A resposta diz quantos foram `queued`, `already_known` e `failed`. Sem ficheiros: lista vazia, não erro. |
+| RF-GH-05 | Escolhe até `GITHUB_FILES` (5) ficheiros e envia os endereços das páginas dos ficheiros no GitHub (`html_url`, HTML) à Gateway (`IndexUrl`). A resposta diz quantos foram `queued`, `already_known` e `failed`. Sem ficheiros: lista vazia, não erro. |
 | RF-GH-06 | Cada endereço passa por `is_safe_url`; itens que não são ficheiros do GitHub são descartados. Se a Gateway não responde, pára ao primeiro ficheiro (503), não repete cinco vezes. |
 | RF-GH-07 | Sem sessão: 401 `github_login_required` e o GitHub não é chamado. Sem `GITHUB_CLIENT_ID` e `GITHUB_CLIENT_SECRET`: integração desligada (503 `github_disabled`). |
 | RF-GH-08 | Erros do GitHub: 401 → pedir novo login; 403 sem pedidos restantes e 429 → `github_rate_limited`; 422 → `github_bad_query`; 5xx, falha de rede ou resposta inválida → `github_unavailable` (502). Nunca um 500 nosso. |
@@ -44,20 +44,20 @@ Secção 6 do enunciado (10 + 10 pontos). O enunciado pede para **evitar bibliot
 | `OAuthClient` (`authorize_url`, `exchange_code`), `OAuthError` | `common/oauth/` | 1 |
 | `SessionStore` | `common/session/session_store.py` | 1 |
 | `GithubSettings`, `AiSettings` | `types/` | 2 |
-| `GithubFiles` (`search`, `raw_url`) | `components/github_files.py` | 2 |
+| `GithubFiles` (`search`, `page_url`) | `components/github_files.py` | 2 |
 | `AiAnalysis` (`messages`, `analyse`) | `components/ai_analysis.py` | 2 |
 | `clean_next`, `add_param` | `components/inputs.py` | 2 |
 | Login, callback, sessão e `POST /api/github/index` | `controllers/github.py` | 3 |
 | `GET /api/analysis` | `controllers/analysis.py` | 3 |
 | Blocos na página; lógica sem browser (`flowResult`, `githubMessage`, `analysisState`…) | `static/search.html`, `static/js/github.js`, `analysis.js`, `integrations.js` | *view* |
 
-Novas definições (secções "Sessions", "GitHub" e "AI" do `googol.properties`): `SESSION_TTL`, `SESSION_MAX`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_REDIRECT_URI`, `GITHUB_AUTH_URL`, `GITHUB_TOKEN_URL`, `GITHUB_API_URL`, `GITHUB_API_VERSION`, `GITHUB_RAW_URL`, `GITHUB_FILES`, `GITHUB_TIMEOUT`, `AI_ENABLED`, `AI_API_URL`, `AI_API_KEY`, `AI_MODEL`, `AI_MAX_TOKENS`, `AI_TIMEOUT`, `AI_MAX_RESULTS`, `AI_MAX_SNIPPET`.
+Novas definições (secções "Sessions", "GitHub" e "AI" do `googol.properties`): `SESSION_TTL`, `SESSION_MAX`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_REDIRECT_URI`, `GITHUB_AUTH_URL`, `GITHUB_TOKEN_URL`, `GITHUB_API_URL`, `GITHUB_API_VERSION`, `GITHUB_WEB_URL`, `GITHUB_FILES`, `GITHUB_TIMEOUT`, `AI_ENABLED`, `AI_API_URL`, `AI_API_KEY`, `AI_MODEL`, `AI_MAX_TOKENS`, `AI_TIMEOUT`, `AI_MAX_RESULTS`, `AI_MAX_SNIPPET`.
 
 Para ligar o GitHub: registar uma *OAuth App* em `https://github.com/settings/developers` com `GITHUB_REDIRECT_URI` como *callback* e pôr o id e o segredo no `googol.properties` local (fora do git).
 
 ## Limites conhecidos
 
-- **O Downloader do backend só indexa respostas `text/html`** (`web.py`, `_download`). Os ficheiros *raw* do GitHub são `text/plain`: o pedido é aceite, mas o Downloader descarta-os em silêncio. Os testes servem os ficheiros como HTML. Para o fluxo funcionar com o GitHub real, o backend tem de aceitar também `text/plain` (uma linha), ou `GITHUB_RAW_URL` tem de apontar para um serviço que devolva HTML. Decisão do autor.
+- **Os ficheiros entram pelo `html_url`**, a página do ficheiro no GitHub, porque o Downloader do backend só indexa respostas `text/html` (`web.py`, `_download`). Indexa-se o texto dessa página, e não só o conteúdo do ficheiro. `GITHUB_WEB_URL` diz de que site são as páginas aceites; os testes apontam-no para um servidor local que serve HTML.
 - As sessões vivem em memória: um reinício desliga todos e duas instâncias do servidor Web precisam de *sticky sessions*.
 - O *prompt* mitiga mas não elimina *prompt injection* vinda do texto das páginas.
 
@@ -90,7 +90,7 @@ Ficheiros: `tests/rest_client.test.py` (camada 1), `tests/github.test.py`, `test
 | R-GH-02 | RF-GH-02 | `state` errado, em falta ou repetido: 400 e o `code` não é trocado | pass |
 | R-GH-03 | RF-GH-03 | Troca do `code`; volta com `github=ready`; o *token* não aparece na resposta, na sessão nem nos cookies | pass |
 | R-GH-04 | RF-GH-04 | Caminho, `Bearer`, `Accept`, versão da API e termos codificados | pass |
-| R-GH-05 | RF-GH-05 | 30 itens → 5; 3 → 3; 0 → 0; endereços *raw* | pass |
+| R-GH-05 | RF-GH-05 | 30 itens → 5; 3 → 3; 0 → 0; endereços das páginas dos ficheiros | pass |
 | R-GH-06 | RF-GH-06 | `javascript:`, outro site, pastas, itens sem `html_url` e repetidos descartados | pass |
 | R-GH-07 | RF-GH-07 | Sem sessão: 401 e o GitHub não é chamado; desligado: 503 | pass |
 | R-GH-08 | RF-GH-08 | 401, 403 sem pedidos, 429, 422, 500, JSON inválido, sem `items` e rede em baixo: respostas certas | pass |

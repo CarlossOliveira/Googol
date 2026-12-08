@@ -85,6 +85,6 @@ Antes da demonstração: `sh scripts/preflight.sh <host:porta do servidor Web>` 
 
 ## Limites conhecidos
 
-- Os ficheiros *raw* do GitHub são `text/plain` e o Downloader do backend só indexa `text/html`: o pedido é aceite mas os ficheiros não chegam ao índice. Ver o spec 04.
+- Os ficheiros do GitHub entram pelo `html_url` (a página do ficheiro, HTML), porque o Downloader do backend só indexa `text/html`. Indexa-se o texto da página, e não só o conteúdo do ficheiro.
 - As sessões vivem em memória: um reinício desliga todos, e duas instâncias do servidor Web precisam de *sticky sessions*.
 - Os testes no browser cobrem o roteiro principal (`tests/e2e/`); o telemóvel, o GitHub e a IA com chaves reais são manuais.

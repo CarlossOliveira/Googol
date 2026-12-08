@@ -67,7 +67,7 @@ sequenceDiagram
     W->>GH: GET /search/code (Authorization: Bearer)
     GH-->>W: ficheiros que contêm os termos
     loop até GITHUB_FILES endereços
-        W->>G: IndexUrl (endereço raw do ficheiro)
+        W->>G: IndexUrl (página do ficheiro no GitHub)
     end
     W-->>B: {files, queued, already_known, failed}
 ```
@@ -76,7 +76,7 @@ sequenceDiagram
 - O **token fica só no servidor**, na sessão. O browser tem um cookie `googol_session` opaco, `HttpOnly`, `SameSite=Lax` e `Secure` em HTTPS. O segredo da aplicação só vai ao endereço do token.
 - O `next` do início de sessão só pode ser um caminho deste site (`clean_next`), para o servidor não servir de redirecionamento aberto.
 - Se o GitHub recusar o token (401), o servidor apaga-o da sessão e responde 401 com `WWW-Authenticate`, para o JavaScript reencaminhar o utilizador pelo início de sessão.
-- O `GithubFiles` pede `per_page` = 4 × `GITHUB_FILES` resultados, converte cada `html_url` de um ficheiro no endereço raw, filtra com `is_safe_url` e fica com os primeiros `GITHUB_FILES`, sem repetidos. Cada endereço vai à Gateway por `IndexUrl`.
+- O `GithubFiles` pede `per_page` = 4 × `GITHUB_FILES` resultados, guarda o `html_url` (a página do ficheiro no GitHub, que é HTML) de cada ficheiro, filtra com `is_safe_url` e fica com os primeiros `GITHUB_FILES`, sem repetidos. Cada endereço vai à Gateway por `IndexUrl`.
 - Um ficheiro que a Gateway já conhece conta como `already_known`. Outra falha conta como `failed`, e a seguinte tenta-se na mesma. Se a Gateway não responde (`STOP_CODES`), o pedido pára, porque tentar os outros ficheiros seria inútil.
 
 ## Análise por IA

@@ -13,11 +13,11 @@ from stack import Page, Stack
 TOKEN = "gho_flow_token"
 
 
-def github_items(count: int) -> dict[str, object]:
-    """Return a GitHub code search answer with ``count`` files of the repository ``o/r``."""
+def github_items(count: int, site: str) -> dict[str, object]:
+    """Return a GitHub code search answer with ``count`` files of the repository ``o/r``, on the GitHub at ``site``."""
     found = []
     for number in range(count):
-        found.append({"html_url": "https://github.com/o/r/blob/sha/f%d.txt" % number})
+        found.append({"html_url": "%s/o/r/blob/sha/f%d.txt" % (site, number)})
     return {"total_count": count, "items": found}
 
 
@@ -29,10 +29,10 @@ class RestFlowTest(unittest.TestCase):
         self.stack = Stack()
         self.github = FakeRest()
         self.ai = FakeRest()
-        # ponytail: the Downloader only indexes text/html (backend web.py), so the files are served as HTML here
+        # the file pages of GitHub are HTML, so the Downloader indexes them: the local server plays GitHub's site
         pages: dict[str, Page] = {}
         for number in range(7):
-            pages["/o/r/sha/f%d.txt" % number] = ("gitword gitfile%d" % number, [])
+            pages["/o/r/blob/sha/f%d.txt" % number] = ("gitword gitfile%d" % number, [])
         pages["/ai"] = ("alfa gama", [])
         self.stack.serve(pages)
         self.directory = tempfile.TemporaryDirectory()
@@ -46,14 +46,14 @@ class RestFlowTest(unittest.TestCase):
                 "GITHUB_AUTH_URL": self.github.base + "/authorize",
                 "GITHUB_TOKEN_URL": self.github.base + "/token",
                 "GITHUB_API_URL": self.github.base,
-                "GITHUB_RAW_URL": self.stack.base,
+                "GITHUB_WEB_URL": self.stack.base,
                 "AI_ENABLED": "true",
                 "AI_API_URL": self.ai.base + "/v1/chat/completions",
                 "AI_API_KEY": "sk-test",
             },
         )
         self.app, self.client = web_helpers.make_client(config)
-        self.github.script("GET", "/search/code", Reply(200, github_items(7)))
+        self.github.script("GET", "/search/code", Reply(200, github_items(7, self.stack.base)))
         self.github.script("POST", "/token", Reply(200, {"access_token": TOKEN}))
 
     def tearDown(self) -> None:
@@ -78,7 +78,7 @@ class RestFlowTest(unittest.TestCase):
         self.assertEqual(reply.status_code, 200)
         self.assertEqual(reply.json()["queued"], 5)
         self.assertTrue(self.stack.wait_for("gitword", 5))
-        expected = sorted(self.stack.base + "/o/r/sha/f%d.txt" % number for number in range(5))
+        expected = sorted(self.stack.base + "/o/r/blob/sha/f%d.txt" % number for number in range(5))
         self.assertEqual(sorted(self.stack.search("gitword")), expected)
         self.assertEqual(len(self.client.get("/api/search", params={"q": "gitword"}).json()["results"]), 5)
 

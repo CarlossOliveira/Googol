@@ -1,6 +1,7 @@
 """GithubFiles: finds files on GitHub that contain the search terms, through its REST API (``/search/code``).
 
-Layer 2 (component). It returns the addresses of the files' raw text, ready to be indexed.
+Layer 2 (component). It returns the addresses of the files' pages on GitHub, which are HTML, so the Downloader can
+index them.
 """
 
 import json
@@ -15,8 +16,8 @@ from web.types.github_settings import GithubSettings
 
 log = logging.getLogger(__name__)
 
-#: The address of a file's page on GitHub: owner, repository, commit or branch, and path.
-BLOB = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$")
+#: What follows the GitHub site in the address of a file's page: owner, repository, ``blob``, commit or branch, and path.
+BLOB = re.compile(r"^[^/]+/[^/]+/blob/[^/]+/.+$")
 
 
 class GithubFiles:
@@ -27,18 +28,17 @@ class GithubFiles:
         self.rest = rest
         self.settings = settings
 
-    def raw_url(self, html_url: object) -> str | None:
-        """Return the address of a file's raw text, from the address of its GitHub page, or None if it is not one."""
-        if not isinstance(html_url, str):
+    def page_url(self, html_url: object) -> str | None:
+        """Return the address of a file's page on GitHub, or None if ``html_url`` is not one (another site, a folder...)."""
+        prefix = self.settings.web_url + "/"
+        if not isinstance(html_url, str) or not html_url.startswith(prefix):
             return None
-        found = BLOB.match(html_url)
-        if found is None:
+        if BLOB.match(html_url[len(prefix) :]) is None:
             return None
-        owner, repository, reference, path = found.groups()
-        return "%s/%s/%s/%s/%s" % (self.settings.raw_url, owner, repository, reference, path)
+        return html_url
 
     def search(self, token: str, terms: str) -> list[str]:
-        """Return the raw addresses of up to ``files`` files that contain the terms.
+        """Return the addresses of the pages of up to ``files`` files that contain the terms.
 
         Args:
             token (str): The user's OAuth access token (it goes in the ``Authorization`` header only).
@@ -88,7 +88,7 @@ class GithubFiles:
         return self.pick(answer.text)
 
     def pick(self, text: str) -> list[str]:
-        """Return the first ``files`` safe raw addresses of a search answer (items that are not files are skipped)."""
+        """Return the first ``files`` safe page addresses of a search answer (items that are not files are skipped)."""
         try:
             data = json.loads(text)
         except ValueError as error:
@@ -106,9 +106,9 @@ class GithubFiles:
             )
         urls: list[str] = []
         for item in items:
-            raw = self.raw_url(item.get("html_url")) if isinstance(item, dict) else None
-            if raw is not None and is_safe_url(raw) and raw not in urls:
-                urls.append(raw)
+            page = self.page_url(item.get("html_url")) if isinstance(item, dict) else None
+            if page is not None and is_safe_url(page) and page not in urls:
+                urls.append(page)
             if len(urls) == self.settings.files:
                 break
         return urls

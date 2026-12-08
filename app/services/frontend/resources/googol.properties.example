@@ -96,8 +96,8 @@ GITHUB_TOKEN_URL=https://github.com/login/oauth/access_token
 GITHUB_API_URL=https://api.github.com
 GITHUB_API_VERSION=2026-03-10
 
-# Where the raw text of a file is read from (the files found are indexed from here)
-GITHUB_RAW_URL=https://raw.githubusercontent.com
+# The GitHub site: only the pages of files on it (the html_url of a result) are indexed
+GITHUB_WEB_URL=https://github.com
 
 # Files indexed after a search, and seconds before a call to GitHub counts as failed
 GITHUB_FILES=5

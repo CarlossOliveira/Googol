@@ -1,6 +1,6 @@
 # Limitações conhecidas
 
-- **Os ficheiros do GitHub não chegam ao índice.** O servidor envia à Gateway o endereço *raw* de cada ficheiro, que é `text/plain`, e o Downloader do backend só indexa `text/html` (`web.py`). O pedido é aceite e o URL entra na fila, mas o Downloader descarta o ficheiro. Falta decidir a alteração de uma linha no backend (aceitar `text/plain`) ou enviar o endereço da página do GitHub, que é HTML.
+- **Os ficheiros do GitHub entram como a página do GitHub, não como código.** O servidor envia à Gateway o `html_url` de cada ficheiro, que é HTML, porque o Downloader do backend só indexa `text/html`. O que se indexa é o texto dessa página (a interface do GitHub, a rodear o ficheiro), e não só o conteúdo do ficheiro, e parte dele pode vir de *scripts* que o Downloader ignora.
 - **As sessões vivem em memória.** Um reinício do servidor Web termina todas (o utilizador volta a iniciar sessão no GitHub). Com dois servidores Web, o mesmo browser tem de falar sempre com o mesmo (*sticky sessions*).
 - **A pesquisa não conta o total.** O Barrel não devolve quantos resultados há, por isso não há número de páginas: só se sabe se existe a seguinte, por pedir duas páginas à Gateway de cada vez.
 - **A paginação é limitada** por `MAX_PAGE`: uma página acima disso é recusada antes de chegar a uma Gateway.

@@ -122,6 +122,15 @@ flowchart TB
     AiAnalysis --> Rest
     Inputs --> Backend
     OAuth --> Rest
+
+    classDef l3 fill:#fde2e4,stroke:#c0392b,color:#222
+    classDef l2 fill:#fff3cd,stroke:#b8860b,color:#222
+    classDef l1 fill:#d4edda,stroke:#2e7d32,color:#222
+    classDef ext fill:#e8e8e8,stroke:#777,color:#222
+    class web,App,Ctl l3
+    class GatewayApi,StatsHub,StatsFormat,GithubFiles,AiAnalysis,Inputs,Problem,Types l2
+    class Rest,OAuth,Sessions l1
+    class Backend ext
 ```
 
 ---
