@@ -1,0 +1,67 @@
+# Instalação e execução
+
+O servidor Web é um cliente da Gateway do backend. Põe primeiro o backend a funcionar (ver a instalação do backend em `app/services/backend/docs/pages/installation.md`).
+
+## Requisitos
+
+- Python 3.14 e o backend instalado (o servidor Web usa o código gRPC gerado em `app/services/backend/src/stubs/proto/`).
+- As dependências de `app/services/frontend/requirements.txt` (as de execução): `fastapi`, `uvicorn`, `python-multipart`, `websockets`, `grpcio` e `protobuf`. O `requirements.dev.txt` traz o `httpx` (cliente dos testes), o `ruff`, o `mypy` e as dependências do backend, porque os testes arrancam Barrels, uma Gateway e um Downloader reais.
+- Node 20 ou superior, só para os testes de JavaScript.
+- Para o GitHub: uma *OAuth App* em https://github.com/settings/developers. Para a IA: uma chave de uma API *chat completions* (ou um Ollama local, sem chave). As duas integrações são opcionais.
+
+## Instalação
+
+Um só comando cria o `app/services/frontend/.venv`, instala as dependências e copia o `googol.properties` se faltar. Podes repeti-lo sem problema:
+
+```bash
+sh app/services/backend/scripts/setup.sh      # uma vez: gera o código gRPC que o servidor Web usa
+sh app/services/frontend/scripts/setup.sh     # PYTHON=/caminho/para/python escolhe o interpretador
+```
+
+Depois edita `app/services/frontend/resources/googol.properties`: pelo menos `GATEWAYS`, com as mesmas Gateways do backend (ver [Configuração](configuration.md)).
+
+## Execução
+
+A partir de `app/services/frontend/`, com o backend a correr:
+
+```bash
+PYTHONPATH=src:../backend/src .venv/bin/python src/webserver.py 0.0.0.0:8000
+```
+
+O `host:port` é onde os browsers chegam ao servidor (ele escuta nessa porta, em todas as interfaces). Abre `http://<máquina>:8000/`. Podes arrancar vários servidores Web, mas cada um tem as suas sessões (ver [Limitações conhecidas](limitations.md)).
+
+### HTTPS (opcional)
+
+Gera um certificado de teste (o comando está no `googol.properties.example`), põe `HTTPS_ENABLED=true` e reinicia. O servidor passa a servir HTTPS, as estatísticas usam `wss://` e o cookie da sessão ganha a marca `Secure`.
+
+### Em duas máquinas
+
+| Máquina | Corre | Configuração |
+| ------- | ----- | ------------ |
+| #1 | Gateway, 1 Barrel, 1 Downloader, cliente de texto | `GATEWAYS` e `BARRELS` do backend com o IP da #1 e o da #2 (nunca `localhost`) |
+| #2 | 1 Barrel, servidor Web, browser | `BARRELS` do backend igual ao da #1; `GATEWAYS` do frontend com o IP da #1 |
+
+Antes da demonstração, corre `sh app/services/frontend/scripts/preflight.sh <host:porta do servidor Web>`. Verifica o servidor, as páginas, uma pesquisa pelas Gateways e as integrações, e diz `READY` ou `NOT READY`. Uma integração desligada é um aviso, não uma falha.
+
+## Testes
+
+```bash
+sh app/services/frontend/tests/run_all.sh     # Python (com Barrels, Gateway e Downloader reais) e JavaScript (node --test)
+```
+
+Os testes no browser estão em `tests/e2e/` (Playwright e um Chromium; ver o início de cada ficheiro) e correm à mão. As verificações estáticas correm-se a partir de `app/services/frontend/`: `.venv/bin/ruff check .` e `.venv/bin/mypy`.
+
+## Gerar a documentação
+
+O site que estás a ler gera-se das docstrings e destas páginas:
+
+```bash
+sh app/services/frontend/resources/scripts/build_docs.sh
+```
+
+O script usa o `.venv` do backend por omissão (`PYTHON=` escolhe outro). Esse ambiente tem de ter o `requirements.txt` e o `requirements.dev.txt` do backend, o `requirements.txt` do frontend e o `docs/requirements.txt`. O resultado fica em `app/services/frontend/docs/_build/site/index.html`.
+
+---
+
+<!-- navegação entre páginas -->
+[← Anterior: README do frontend](https://github.com/CarlossOliveira/Googol/blob/main/app/services/frontend/README.md) · [Seguinte: Visão geral →](overview.md)

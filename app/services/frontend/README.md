@@ -2,6 +2,8 @@
 
 Interface Web do Googol, o motor de pesquisa de páginas Web de Sistemas Distribuídos 2026/27. Um servidor FastAPI serve páginas HTML estáticas com JavaScript e uma API JSON. O servidor é cliente da Gateway do backend por gRPC e empurra as estatísticas para o browser por WebSocket. Integra o GitHub (OAuth 2.0) e uma API de IA por REST.
 
+A documentação completa (visão geral, fluxos, configuração, contrato da API, estrutura do código e limitações) está em `docs/pages/`, no mesmo formato da do backend. Gera-se com `sh app/services/frontend/resources/scripts/build_docs.sh`.
+
 Funcionalidades: indexar um URL, pesquisar (páginas de 10, ordenadas por ligações recebidas), ver as páginas que ligam a um resultado, estatísticas em tempo real, indexar ficheiros do GitHub e análise dos resultados por IA.
 
 ## Arquitetura
