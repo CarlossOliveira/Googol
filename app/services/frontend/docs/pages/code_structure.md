@@ -98,16 +98,12 @@ flowchart TB
         Sessions["SessionStore"]
     end
 
-    subgraph BK["Backend reutilizado"]
-        GwClient["GatewayClient"]
-        Cfg["Config · Resources"]
-        Loop["Loop"]
-        Safe["is_safe_url"]
-        Stubs["código gRPC gerado"]
+    subgraph EXT["Backend (documentado à parte)"]
+        Backend["Gateways · GatewayClient · Config<br/>código gRPC gerado"]
     end
 
     web --> App
-    web --> Cfg
+    web --> Backend
     App --> Ctl
     App --> Types
     Ctl --> GatewayApi
@@ -118,14 +114,13 @@ flowchart TB
     Ctl --> Problem
     Ctl --> Sessions
     Ctl --> OAuth
-    GatewayApi --> GwClient
-    GatewayApi --> Stubs
-    StatsHub --> Loop
-    StatsFormat --> Stubs
+    GatewayApi --> Backend
+    StatsHub --> Backend
+    StatsFormat --> Backend
     GithubFiles --> Rest
-    GithubFiles --> Safe
+    GithubFiles --> Backend
     AiAnalysis --> Rest
-    Inputs --> Safe
+    Inputs --> Backend
     OAuth --> Rest
 ```
 

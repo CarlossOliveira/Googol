@@ -21,13 +21,15 @@ EXTERNAL = {
     "grpc": "grpc",
     "google": "google.protobuf",
 }
+#: Everything the Web server imports from the backend (services, stubs) is drawn as this one piece.
+BACKEND = "Backend (services, stubs)"
 #: The groups, left to right (higher layers first), as (id, label).
 GROUPS = [
     ("entry", "Ponto de entrada (src/webserver.py)"),
     ("layer3", "Camada 3 · controllers e app"),
     ("layer2", "Camada 2 · components e types"),
     ("layer1", "Camada 1 · common"),
-    ("backend", "Backend reutilizado (services, stubs)"),
+    ("backend", "Backend (documentado à parte)"),
     ("external", "Bibliotecas externas"),
 ]
 
@@ -39,7 +41,7 @@ def module_name(path: Path, src: Path) -> str:
 
 def group_of(name: str) -> str:
     """Return the group a module belongs to."""
-    if name.startswith(("services.", "stubs.")):
+    if name == BACKEND:
         return "backend"
     if name.startswith("web.common."):
         return "layer1"
@@ -54,8 +56,8 @@ def imports_of(path: Path) -> list[str]:
     """Return what a module imports that matters for the graph.
 
     Returns:
-        list[str]: Dotted names of the Web server and backend modules it imports, plus the labels of the third-party
-        libraries (EXTERNAL) it imports; no repeats.
+        list[str]: Dotted names of the Web server modules it imports, BACKEND if it imports anything from the backend,
+        plus the labels of the third-party libraries (EXTERNAL) it imports; no repeats.
     """
     found: list[str] = []
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -67,8 +69,10 @@ def imports_of(path: Path) -> list[str]:
                 names.append(alias.name)
         for name in names:
             top = name.split(".")[0]
-            if top in ("web", "services", "stubs"):
+            if top == "web":
                 target = name
+            elif top in ("services", "stubs"):
+                target = BACKEND
             elif top in EXTERNAL:
                 target = EXTERNAL[top]
             else:
