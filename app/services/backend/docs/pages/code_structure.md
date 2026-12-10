@@ -15,7 +15,7 @@ app/services/backend/   (dentro de app/services/; ver o README para o resto do r
 └── src/
     ├── gateway.py                        # arranque de uma Gateway
     ├── downloader.py                     # arranque de um Downloader (WORKERS threads)
-    ├── barrel.py                         # arranque de um Barrel: python src/barrel.py host:port
+    ├── barrel.py                         # arranque de um Barrel: python src/barrel.py [host:]port
     ├── client.py                         # arranque do cliente (menu de texto)
     ├── services/
     │   ├── common/                        # camada 1: componentes genéricos

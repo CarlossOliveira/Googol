@@ -7,10 +7,16 @@
   <title>Pesquisar · Googol</title>
   <link rel="stylesheet" href="/static/app.css">
 </head>
-<body>
+<body class="results-page">
   <a class="skip" href="#content">Saltar para o conteúdo</a>
   <header>
-    <a class="brand" href="/">Googol</a>
+    <a class="brand" href="/" aria-label="Googol, página inicial"><span>G</span><span>o</span><span>o</span><span>g</span><span>o</span><span>l</span></a>
+    <form id="search-form" class="box" method="get" action="/search" role="search">
+      <label class="visually-hidden" for="q">O que procura?</label>
+      <input id="q" name="q" type="search" autocomplete="off" required>
+      <input type="hidden" name="page" value="0">
+      <button type="submit" aria-label="Pesquisar">&#128269;</button>
+    </form>
     <nav aria-label="Principal">
       <a href="/">Indexar</a>
       <a href="/search" aria-current="page">Pesquisar</a>
@@ -18,15 +24,7 @@
     </nav>
   </header>
   <main id="content" tabindex="-1">
-    <h1>Pesquisar</h1>
-    <form id="search-form" class="row" method="get" action="/search">
-      <div>
-        <label for="q">O que procura?</label>
-        <input id="q" name="q" type="search" autocomplete="off" required>
-      </div>
-      <input type="hidden" name="page" value="0">
-      <button type="submit">Pesquisar</button>
-    </form>
+    <h1 class="visually-hidden">Pesquisar</h1>
     <p id="message" class="message" hidden></p>
     <section id="analysis" aria-labelledby="analysis-title" hidden>
       <h2 id="analysis-title">Análise (gerada por IA)</h2>

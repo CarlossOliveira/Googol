@@ -7,24 +7,28 @@
   <title>Indexar um URL · Googol</title>
   <link rel="stylesheet" href="/static/app.css">
 </head>
-<body>
+<body class="home">
   <a class="skip" href="#content">Saltar para o conteúdo</a>
   <header>
-    <a class="brand" href="/">Googol</a>
     <nav aria-label="Principal">
       <a href="/" aria-current="page">Indexar</a>
       <a href="/search">Pesquisar</a>
       <a href="/stats">Estatísticas</a>
     </nav>
   </header>
-  <main id="content" tabindex="-1">
-    <h1>Indexar um URL</h1>
+  <main id="content" tabindex="-1" class="home">
+    <h1 class="logo" aria-label="Googol"><span>G</span><span>o</span><span>o</span><span>g</span><span>o</span><span>l</span></h1>
+    <form class="box" method="get" action="/search" role="search">
+      <label class="visually-hidden" for="home-q">O que procura?</label>
+      <input id="home-q" name="q" type="search" autocomplete="off" required>
+      <input type="hidden" name="page" value="0">
+      <button type="submit" aria-label="Pesquisar">&#128269;</button>
+    </form>
+    <h2>Indexar um URL</h2>
     <p>O endereço é visitado e as ligações que tiver também são indexadas.</p>
-    <form id="index-form" class="row">
-      <div>
-        <label for="url">URL a indexar</label>
-        <input id="url" name="url" type="text" inputmode="url" autocomplete="off" placeholder="https://exemplo.pt/" required>
-      </div>
+    <form id="index-form" class="box">
+      <label class="visually-hidden" for="url">URL a indexar</label>
+      <input id="url" name="url" type="text" inputmode="url" autocomplete="off" placeholder="https://exemplo.pt/" required>
       <button id="send" type="submit">Indexar</button>
     </form>
     <p id="message" class="message" hidden></p>

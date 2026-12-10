@@ -35,7 +35,7 @@ app/services/backend/                (o resto do repo: deployment/docker/ (compo
   docs/                        requirements.txt e as páginas à mão (pages/); as ferramentas build_docs.sh, deps.py e api_pages.py estão em resources/scripts/ (o CI chama-as); _build, _diagrams e pages/api são gerados
   src/gateway.py               python src/gateway.py host:port: uma Gateway (servidor gRPC com ThreadPerTask: uma thread por chamada, até GATEWAY_MAX_THREADS)
   src/downloader.py            python src/downloader.py host:port: WORKERS threads Worker, uma Outbox partilhado (não escuta: o host:port só o identifica)
-  src/barrel.py                python src/barrel.py host:port: UM Barrel (índice em data/barrel-<host>-<port>.fs)
+  src/barrel.py                python src/barrel.py [host:]port: UM Barrel (índice em data/barrel-<host>-<port>.fs; só a porta = todas as interfaces, toma o endereço de `BARRELS` com essa porta nesta máquina, `common/rpc/resolve_address.py`)
   src/client.py                python src/client.py: o cliente (menu de texto; CALL_TIMEOUT = 30 s por chamada)
   (em app/shared/src/stubs/proto/googol.proto: contrato gRPC, serviços Gateway e Barrel; googol_pb2*.py são gerados por generate.sh e ignorados pelo git, ver "Código partilhado")
   src/services/common/                     CAMADA 1, componentes genéricos (não sabem o que é um URL ou um Barrel), uma classe por ficheiro, uma pasta por tema:
