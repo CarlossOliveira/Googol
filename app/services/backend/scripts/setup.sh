@@ -66,6 +66,10 @@ if ! "$venv_python" -m pip install --quiet --disable-pip-version-check -r requir
     exit 1
 fi
 
+# the shared code (app/shared/src) on the venv path, so no PYTHONPATH is needed to run the entry points
+site_packages=$("$venv_python" -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")
+(cd ../../shared/src && pwd) > "$site_packages/googol_shared.pth"
+
 # 3. the gRPC code (generate.sh uses PYTHON; Windows has its own script, like the git hooks)
 echo "setup: generating the gRPC code"
 case "$(uname -s)" in
