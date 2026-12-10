@@ -20,14 +20,14 @@ app/services/backend/   (dentro de app/services/; ver o README para o resto do r
     ├── client.py                         # arranque do cliente (menu de texto)
     ├── services/
     │   ├── common/                        # camada 1: componentes genéricos
-    │   │   ├── config/                    #   Config (lê o .properties e relê-o quando muda), Resources (as Gateways e Barrels listados)
+    │   │   ├── config/                    #   (em app/shared/src) Config (lê o .properties e relê-o quando muda), split_config_flag (a flag `--config`), Resources (as Gateways e Barrels listados)
     │   │   ├── flow/                      #   Backoff
-    │   │   ├── rpc/                       #   Stubs (um stub gRPC por endereço), channel_options (a pausa fixa de reconexão, `RECONNECT_BACKOFF`), CallContext (o contexto de uma chamada, para os servicers)
-    │   │   ├── log/                       #   JsonFormatter, start_logging
-    │   │   ├── url/                       #   is_safe_url, site_of
+    │   │   ├── rpc/                       #   (em app/shared/src) Stubs (um stub gRPC por endereço), channel_options (a pausa fixa de reconexão, `RECONNECT_BACKOFF`), CallContext (o contexto de uma chamada, para os servicers)
+    │   │   ├── log/                       #   (em app/shared/src) JsonFormatter, start_logging
+    │   │   ├── url/                       #   (em app/shared/src) is_safe_url, site_of
     │   │   ├── terminal/                  #   KeyReader (lê uma tecla, setas incluídas), LineInput (lê uma linha; ↑/↓ voltam às linhas anteriores)
     │   │   ├── text/                      #   clean_text, words (como se separa um texto em palavras), hash64 (hash de 64 bits igual em todas as máquinas)
-    │   │   ├── threads/                   #   Loop, Periodic, ThreadPerTask
+    │   │   ├── threads/                   #   (em app/shared/src) Loop, Periodic, ThreadPerTask
     │   │   └── heartbeat/                 #   Pulse, Registry
     │   ├── gateway/
     │   │   ├── gateway.py                 # camada 3: Gateway (gRPC)
@@ -42,8 +42,8 @@ app/services/backend/   (dentro de app/services/; ver o README para o resto do r
     │   │   └── components/                # camada 2: Index (ZODB), PeerSync (sincronização entre Barrels), SearchStats (estatísticas de pesquisa), clean_page
     │   └── client/
     │       ├── client.py                  # camada 3: Client (o menu)
-    │       └── components/                # camada 2: GatewayClient (failover e retry entre Gateways)
-    └── stubs/proto/                       # googol.proto, generate.sh e o código gerado (fora do git)
+    │       └── components/                # vazia aqui: o GatewayClient (failover e retry entre Gateways) está em app/shared/src
+    (o googol.proto, o generate.sh e o código gerado estão em app/shared/src/stubs/proto/; o resto de app/shared/src junta-se a esta árvore, ver CLAUDE.md)
 ```
 
 ## Camadas de abstração

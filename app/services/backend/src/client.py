@@ -1,6 +1,7 @@
 """Entry point of the Googol client: a text menu that talks to its Gateways (the next one if one fails).
 
-Run from backend/:  python src/client.py   (config comes from backend/resources/googol.properties)
+Run from backend/:  python src/client.py [--config FILE]
+The config is FILE, or backend/resources/googol.properties without the flag.
 The client uses every Gateway in the config.
 """
 
@@ -9,10 +10,13 @@ from pathlib import Path
 
 from services.client.client import Client
 from services.common.config.config import Config
+from services.common.config.config_flag import split_config_flag
 from services.common.config.resources import Resources
 
-#: The configuration, re-read when googol.properties changes.
-config = Config(Path(__file__).parent.parent / "resources" / "googol.properties")
+#: The configuration file and the other arguments of the command line (``--config FILE`` is optional).
+config_path, args = split_config_flag(sys.argv[1:], Path(__file__).parent.parent / "resources" / "googol.properties")
+#: The configuration, re-read when the file changes.
+config = Config(config_path)
 #: The instances listed in config.
 resources = Resources(config)
 
@@ -23,8 +27,8 @@ def gateways() -> list[str]:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 1:
-        print("usage: python src/client.py")
+    if len(args) != 0:
+        print("usage: python src/client.py [--config FILE]")
         sys.exit(1)
     Client(
         gateways,

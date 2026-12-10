@@ -9,23 +9,29 @@ PYTHON="${PYTHON:-.venv/bin/python}"
 export PYTHON
 export NO_MKDOCS_2_WARNING=1  # Material's notice that MkDocs 1.x is unmaintained (Zensical is its successor)
 
-./src/stubs/proto/generate.sh
+../../shared/src/stubs/proto/generate.sh
 rm -rf docs/_build docs/_diagrams docs/pages/api
 mkdir -p docs/_diagrams
 
+# The backend and the shared code (app/shared/src) are documented as one tree, so the tools below read one source root
+src=docs/_build/src
+mkdir -p "$src"
+cp -R src/. "$src"
+cp -R ../../shared/src/. "$src"
+
 # The import graph, grouped by layer (deps.py: full module names), then the class diagrams (pyreverse, as Mermaid):
 # every class, then one diagram per service
-"$PYTHON" "$tools/deps.py" src docs/_diagrams/dependencies.mmd
-"$PYTHON" -c "from pylint import run_pyreverse; run_pyreverse()" -o mmd -p googol --source-roots src -d docs/_diagrams \
-    $(find src -name '*.py' -not -path 'src/stubs/*' | sort)
+"$PYTHON" "$tools/deps.py" "$src" docs/_diagrams/dependencies.mmd
+"$PYTHON" -c "from pylint import run_pyreverse; run_pyreverse()" -o mmd -p googol --source-roots "$src" -d docs/_diagrams \
+    $(find "$src" -name '*.py' -not -path "$src/stubs/*" | sort)
 rm -f docs/_diagrams/packages_googol.mmd
 for service in gateway downloader barrel client common; do
-    "$PYTHON" -c "from pylint import run_pyreverse; run_pyreverse()" -o mmd -p "$service" --source-roots src -d docs/_diagrams \
-        $(find "src/services/$service" -name '*.py' | sort)
+    "$PYTHON" -c "from pylint import run_pyreverse; run_pyreverse()" -o mmd -p "$service" --source-roots "$src" -d docs/_diagrams \
+        $(find "$src/services/$service" -name '*.py' | sort)
     rm -f "docs/_diagrams/packages_$service.mmd"
 done
 
 # One API page per module (mkdocstrings reads the docstrings), then the site; --strict fails on any warning
-"$PYTHON" "$tools/api_pages.py" src docs/pages/api
+"$PYTHON" "$tools/api_pages.py" "$src" docs/pages/api
 "$PYTHON" -m mkdocs build --strict -f mkdocs.yml
 echo "docs in docs/_build/site/index.html"

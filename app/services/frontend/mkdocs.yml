@@ -51,7 +51,7 @@ plugins:
       handlers:
         python:
           # the Web server imports the backend's modules (services, stubs): they are read too, but have no page here
-          paths: [src, ../backend/src]
+          paths: [src, ../../shared/src, ../backend/src]
           options:
             docstring_style: google
             docstring_options:

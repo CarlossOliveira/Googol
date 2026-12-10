@@ -48,10 +48,10 @@ sh app/services/backend/scripts/setup.sh      # backend: .venv e código gRPC (u
 sh app/services/frontend/scripts/setup.sh     # frontend: .venv, dependências e googol.properties
 cd app/services/frontend
 $EDITOR resources/googol.properties           # pelo menos GATEWAYS (as mesmas Gateways do backend)
-PYTHONPATH=src:../backend/src .venv/bin/python src/webserver.py 0.0.0.0:8000
+PYTHONPATH=src:../../shared/src:../backend/src .venv/bin/python src/webserver.py 0.0.0.0:8000
 ```
 
-Abrir `http://<máquina>:8000/`. Para HTTPS, gerar o certificado de teste indicado no modelo, pôr `HTTPS_ENABLED=true` e reiniciar.
+Para usar outro ficheiro de configuração: `... src/webserver.py --config CAMINHO 0.0.0.0:8000`. Abrir `http://<máquina>:8000/`. Para HTTPS, gerar o certificado de teste indicado no modelo, pôr `HTTPS_ENABLED=true` e reiniciar.
 
 ### Em duas máquinas (defesa)
 

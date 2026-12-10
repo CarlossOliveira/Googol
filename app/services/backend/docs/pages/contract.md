@@ -1,10 +1,10 @@
 # Contrato gRPC
 
-Os serviços `Gateway` e `Barrel` e as suas mensagens, como estão em `src/stubs/proto/googol.proto`. A API da Gateway é usada pelo cliente de texto e pelo servidor Web (`app/services/frontend`).
+Os serviços `Gateway` e `Barrel` e as suas mensagens, como estão em `app/shared/src/stubs/proto/googol.proto`. A API da Gateway é usada pelo cliente de texto e pelo servidor Web (`app/services/frontend`).
 
 ## API da Gateway (gRPC)
 
-O código Python gerado (`googol_pb2*.py`) não está no git (`app/services/backend/src/stubs/proto/.gitignore`). Corre `./src/stubs/proto/generate.sh` a partir de `app/services/backend/` depois da instalação e sempre que o `.proto` mudar.
+O código Python gerado (`googol_pb2*.py`) não está no git (`app/shared/src/stubs/proto/.gitignore`). Corre `../../shared/src/stubs/proto/generate.sh` a partir de `app/services/backend/` depois da instalação e sempre que o `.proto` mudar.
 
 ```python
 import grpc

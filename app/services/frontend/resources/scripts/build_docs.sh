@@ -10,7 +10,7 @@ cd "$tools/../.."
 PYTHON="${PYTHON:-$(cd ../backend && pwd)/.venv/bin/python}"
 export NO_MKDOCS_2_WARNING=1  # Material's notice that MkDocs 1.x is unmaintained (Zensical is its successor)
 
-if [ ! -f ../backend/src/stubs/proto/googol_pb2.py ]; then
+if [ ! -f ../../shared/src/stubs/proto/googol_pb2.py ]; then
     echo "gRPC code missing: run app/services/backend/scripts/setup.sh first" >&2
     exit 1
 fi
@@ -20,7 +20,7 @@ mkdir -p docs/_diagrams
 # The import graph, grouped by layer, then the class diagram (pyreverse, as Mermaid)
 "$PYTHON" "$tools/deps.py" src docs/_diagrams/dependencies.mmd
 "$PYTHON" -c "from pylint import run_pyreverse; run_pyreverse()" -o mmd -p web \
-    --source-roots src:../backend/src -d docs/_diagrams $(find src/web -name '*.py' | sort)
+    --source-roots src:../../shared/src:../backend/src -d docs/_diagrams $(find src/web -name '*.py' | sort)
 rm -f docs/_diagrams/packages_web.mmd
 
 # One API page per module (mkdocstrings reads the docstrings), then the site; --strict fails on any warning

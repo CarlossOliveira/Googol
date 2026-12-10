@@ -19,7 +19,7 @@ Também podes fazer cada passo à mão:
 cd app/services/backend
 python -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt -r requirements.dev.txt
-./src/stubs/proto/generate.sh      # gera o código gRPC a partir de src/stubs/proto/googol.proto
+../../shared/src/stubs/proto/generate.sh      # gera o código gRPC a partir de app/shared/src/stubs/proto/googol.proto
 git config core.hooksPath .githooks   # (uma vez) gera o código gRPC depois de um pull ou commit que mude o .proto
 ```
 
@@ -59,6 +59,8 @@ A partir de `app/services/backend/`, corre cada comando no seu terminal. A ordem
 
 O `host:port` é a localização do processo na rede e o nome com que a configuração o identifica.
 
+Todos os comandos (e o do servidor Web) aceitam a flag opcional `--config FICHEIRO` (ou `--config=FICHEIRO`), por exemplo `.venv/bin/python src/gateway.py --config /etc/googol/gw.properties localhost:9090`. Sem ela usam `resources/googol.properties`. Um caminho relativo conta a partir da pasta onde corres o comando.
+
 - Gateways e Barrels escutam nessa porta em todas as interfaces e têm de estar em `GATEWAYS`/`BARRELS`.
 - Os Downloaders não escutam. O endereço só os identifica, no nome do ficheiro de logs. Podes correr vários, em várias máquinas: partilham a fila da Gateway.
 - O cliente arranca sem argumentos e usa todas as Gateways.
@@ -92,7 +94,7 @@ Configura o GitHub uma só vez: **Settings → Pages → Build and deployment �
 
 ## Docker
 
-O `Dockerfile` está em `app/services/backend/`. O `docker-compose.yaml` e o `Makefile` estão em `deployment/docker/`. Corre a partir dessa pasta:
+O `Dockerfile` está em `app/services/backend/` e o contexto do build é `app/` (junta o `src/` do backend com `app/shared/src/`). O `docker-compose.yaml` e o `Makefile` estão em `deployment/docker/`. Corre a partir dessa pasta:
 
 ```bash
 make up       # gera o googol.properties do Docker, constrói a imagem e arranca 1 Gateway, 2 Barrels e 1 Downloader

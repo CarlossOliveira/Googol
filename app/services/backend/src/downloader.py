@@ -1,6 +1,7 @@
 """Entry point of a Downloader: WORKERS independent worker threads that crawl URLs taken from the Gateways.
 
-Run from backend/:  python src/downloader.py host:port   (config comes from backend/resources/googol.properties)
+Run from backend/:  python src/downloader.py [--config FILE] host:port
+The config is FILE, or backend/resources/googol.properties without the flag.
 host:port is where this Downloader is on the network: it does not listen there, it only names the process (in its
 log file and its log lines). It takes URLs from every Gateway and writes to every Barrel in the config.
 Start as many Downloaders (on as many machines) as wanted: they share the Gateways' queue and robots.txt cache.
@@ -14,14 +15,17 @@ import sys
 from pathlib import Path
 
 from services.common.config.config import Config
+from services.common.config.config_flag import split_config_flag
 from services.common.config.resources import Resources
 from services.common.log.start_logging import start_logging
 from services.downloader.components.outbox import Outbox
 from services.downloader.components.robots_check import RobotsCheck
 from services.downloader.worker import Worker
 
-#: The configuration, re-read when googol.properties changes.
-config = Config(Path(__file__).parent.parent / "resources" / "googol.properties")
+#: The configuration file and the other arguments of the command line (``--config FILE`` is optional).
+config_path, args = split_config_flag(sys.argv[1:], Path(__file__).parent.parent / "resources" / "googol.properties")
+#: The configuration, re-read when the file changes.
+config = Config(config_path)
 #: The instances listed in config.
 resources = Resources(config)
 
@@ -42,10 +46,10 @@ def gateways() -> list[str]:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print("usage: python src/downloader.py host:port")
+    if len(args) != 1:
+        print("usage: python src/downloader.py [--config FILE] host:port")
         sys.exit(1)
-    me = sys.argv[1]
+    me = args[0]
     start_logging(
         Path(__file__).parent.parent / config.get("LOG_DIR"),
         "downloader",

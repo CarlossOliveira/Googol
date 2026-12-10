@@ -5,7 +5,8 @@
 
 x-backend: &backend
   build:
-    context: ../../app/services/backend
+    context: ../../app
+    dockerfile: services/backend/Dockerfile
   image: googol-backend
   restart: unless-stopped
   volumes:

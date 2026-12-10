@@ -1,7 +1,0 @@
-.venv/
-data/
-docs/
-tests/
-scripts/
-**/__pycache__/
-src/stubs/proto/*_pb2*.py

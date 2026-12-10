@@ -51,7 +51,7 @@ app/services/frontend/   (dentro de app/services/; reutiliza o código do backen
             └── js/                        #   um módulo por página, mais a lógica pura (*_view.js, results.js, ...)
 ```
 
-O servidor reutiliza do backend (`PYTHONPATH=src:../backend/src`): `Config`, `Resources`, `GatewayClient`, `Loop`, `start_logging`, `is_safe_url` e o código gRPC gerado (`stubs.proto`). Não copia nada.
+O servidor reutiliza o código partilhado de `app/shared/src` (`PYTHONPATH=src:../../shared/src:../backend/src`): `Config`, `Resources`, `GatewayClient`, `Loop`, `start_logging`, `is_safe_url` e o código gRPC gerado (`stubs.proto`). Não copia nada.
 
 ## Camadas de abstração
 

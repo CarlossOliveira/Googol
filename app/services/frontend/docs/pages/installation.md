@@ -4,7 +4,7 @@ O servidor Web é um cliente da Gateway do backend. Põe primeiro o backend a fu
 
 ## Requisitos
 
-- Python 3.14 e o backend instalado (o servidor Web usa o código gRPC gerado em `app/services/backend/src/stubs/proto/`).
+- Python 3.14 e o backend instalado (o servidor Web usa o código gRPC gerado em `app/shared/src/stubs/proto/`).
 - As dependências de `app/services/frontend/requirements.txt` (as de execução): `fastapi`, `uvicorn`, `python-multipart`, `websockets`, `grpcio` e `protobuf`. O `requirements.dev.txt` traz o `httpx` (cliente dos testes), o `ruff`, o `mypy` e as dependências do backend, porque os testes arrancam Barrels, uma Gateway e um Downloader reais.
 - Node 20 ou superior, só para os testes de JavaScript.
 - Para o GitHub: uma *OAuth App* em https://github.com/settings/developers. Para a IA: uma chave de uma API *chat completions* (ou um Ollama local, sem chave). As duas integrações são opcionais.
@@ -25,7 +25,7 @@ Depois edita `app/services/frontend/resources/googol.properties`: pelo menos `GA
 A partir de `app/services/frontend/`, com o backend a correr:
 
 ```bash
-PYTHONPATH=src:../backend/src .venv/bin/python src/webserver.py 0.0.0.0:8000
+PYTHONPATH=src:../../shared/src:../backend/src .venv/bin/python src/webserver.py 0.0.0.0:8000
 ```
 
 O `host:port` é onde os browsers chegam ao servidor (ele escuta nessa porta, em todas as interfaces). Abre `http://<máquina>:8000/`. Podes arrancar vários servidores Web, mas cada um tem as suas sessões (ver [Limitações conhecidas](limitations.md)).

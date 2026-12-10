@@ -1,6 +1,6 @@
 """Fakes and helpers shared by the tests (not a test itself).
 
-Tests (``tests/<name>.test.py``) run as scripts with ``PYTHONPATH=src`` (see run_all.sh), so ``src/`` is the import
+Tests (``tests/<name>.test.py``) run as scripts with ``PYTHONPATH=src:../../shared/src`` (see run_all.sh), so ``src/`` is the import
 root and this folder is on ``sys.path``: they ``import helpers``.
 Nothing here is part of the system: it replaces the network (fake stubs, a local Web server) or starts real
 Barrels on ephemeral ports.

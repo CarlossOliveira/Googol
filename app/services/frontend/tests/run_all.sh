@@ -4,7 +4,7 @@
 cd "$(dirname "$0")/.." || exit 1
 python="${PYTHON:-.venv/bin/python}"
 # the frontend's src/ and tests/, then the backend's (its common pieces and its test helpers: Barrels, Web server)
-export PYTHONPATH=src:tests:../backend/src:../backend/tests
+export PYTHONPATH=src:tests:../../shared/src:../backend/src:../backend/tests
 failed=0
 for test in tests/*.test.py; do
     echo "== $test"

@@ -1,6 +1,7 @@
 """Entry point of a Gateway: the gRPC entry point for clients and the URL queue of the Downloaders.
 
-Run from backend/:  python src/gateway.py host:port   (config comes from backend/resources/googol.properties)
+Run from backend/:  python src/gateway.py [--config FILE] host:port
+The config is FILE, or backend/resources/googol.properties without the flag.
 host:port is where the others reach it (it listens on that port on every interface). It searches every Barrel in
 the config.
 
@@ -17,14 +18,17 @@ from pathlib import Path
 import grpc
 
 from services.common.config.config import Config
+from services.common.config.config_flag import split_config_flag
 from services.common.config.resources import Resources
 from services.common.log.start_logging import start_logging
 from services.common.threads.thread_per_task import ThreadPerTask
 from services.gateway.gateway import Gateway
 from stubs.proto import googol_pb2_grpc
 
-#: The configuration, re-read when googol.properties changes.
-config = Config(Path(__file__).parent.parent / "resources" / "googol.properties")
+#: The configuration file and the other arguments of the command line (``--config FILE`` is optional).
+config_path, args = split_config_flag(sys.argv[1:], Path(__file__).parent.parent / "resources" / "googol.properties")
+#: The configuration, re-read when the file changes.
+config = Config(config_path)
 #: The instances listed in config.
 resources = Resources(config)
 
@@ -35,10 +39,10 @@ def barrels() -> list[str]:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print("usage: python src/gateway.py host:port")
+    if len(args) != 1:
+        print("usage: python src/gateway.py [--config FILE] host:port")
         sys.exit(1)
-    me = sys.argv[1]
+    me = args[0]
     start_logging(
         Path(__file__).parent.parent / config.get("LOG_DIR"),
         "gateway",

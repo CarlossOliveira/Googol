@@ -1,6 +1,7 @@
 """Entry point of an Index Storage Barrel, its index kept in data/barrel-<host>-<port>.fs.
 
-Run from backend/:  python src/barrel.py localhost:9101   (config comes from backend/resources/googol.properties)
+Run from backend/:  python src/barrel.py [--config FILE] localhost:9101
+The config is FILE, or backend/resources/googol.properties without the flag.
 The address is the one the others reach it at (it listens on that port on every interface) and how BARRELS in the
 config names it. It sends heartbeats to every Gateway in the config.
 """
@@ -14,16 +15,18 @@ import grpc
 
 from services.barrel.barrel import Barrel
 from services.common.config.config import Config
+from services.common.config.config_flag import split_config_flag
 from services.common.log.start_logging import start_logging
 from stubs.proto import googol_pb2_grpc
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print("usage: python src/barrel.py host:port")
-        sys.exit(1)
-    address = sys.argv[1]
     backend = Path(__file__).parent.parent
-    config = Config(backend / "resources" / "googol.properties")
+    config_path, args = split_config_flag(sys.argv[1:], backend / "resources" / "googol.properties")
+    if len(args) != 1:
+        print("usage: python src/barrel.py [--config FILE] host:port")
+        sys.exit(1)
+    address = args[0]
+    config = Config(config_path)
     start_logging(
         backend / config.get("LOG_DIR"),
         "barrel",
