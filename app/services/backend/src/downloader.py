@@ -1,6 +1,6 @@
 """Entry point of a Downloader: WORKERS independent worker threads that crawl URLs taken from the Gateways.
 
-Run from backend/:  python src/downloader.py [--config FILE] host:port
+Run from app/:  shared/.venv/bin/python services/backend/src/downloader.py [--config FILE] host:port
 The config is FILE, or backend/resources/googol.properties without the flag.
 host:port is where this Downloader is on the network: it does not listen there, it only names the process (in its
 log file and its log lines). It takes URLs from every Gateway and writes to every Barrel in the config.

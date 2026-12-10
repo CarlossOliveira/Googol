@@ -1,6 +1,6 @@
 """Entry point of an Index Storage Barrel, its index kept in data/barrel-<host>-<port>.fs.
 
-Run from backend/:  python src/barrel.py [--config FILE] localhost:9101
+Run from app/:  shared/.venv/bin/python services/backend/src/barrel.py [--config FILE] localhost:9101
 The config is FILE, or backend/resources/googol.properties without the flag.
 The address is the one the others reach it at (it listens on that port on every interface) and how BARRELS in the
 config names it. It sends heartbeats to every Gateway in the config.

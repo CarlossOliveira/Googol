@@ -15,7 +15,7 @@ fi
 # The interpreter that reads automation.config.yml: PYTHON, else the project's venv, else the one on the PATH.
 python=$PYTHON
 if [ -z "$python" ]; then
-    for candidate in app/services/backend/.venv/bin/python app/services/backend/.venv/Scripts/python.exe; do
+    for candidate in app/shared/.venv/bin/python app/shared/.venv/Scripts/python.exe; do
         if [ -x "$candidate" ]; then
             python=$candidate
             break
@@ -35,7 +35,7 @@ if ! "$python" -c "import yaml" >/dev/null 2>&1; then
     echo "githook: PyYAML missing, installing app/tooling/scripts/requirements.txt with $python"
     if ! "$python" -m pip install --quiet --disable-pip-version-check -r app/tooling/scripts/requirements.txt; then
         # A Python from Homebrew (macOS) or a distro refuses a global pip install (PEP 668): use the project's venv.
-        echo "githook: install failed. Create app/services/backend/.venv (see the README) and run: app/services/backend/.venv/bin/python -m pip install -r app/tooling/scripts/requirements.txt, or set PYTHON" >&2
+        echo "githook: install failed. Create app/shared/.venv (see the README) and run: app/shared/.venv/bin/python -m pip install -r app/tooling/scripts/requirements.txt, or set PYTHON" >&2
         exit 1
     fi
 fi

@@ -1,6 +1,6 @@
 # Pontos de entrada
 
-Cada processo arranca a partir de `app/services/backend/` com o seu `host:port` (a sua localização na rede e a forma como a
+Cada processo arranca a partir da pasta `app/`, com o seu `host:port` (a sua localização na rede e a forma como a
 configuração o identifica).
 
 ::: gateway

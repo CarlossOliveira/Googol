@@ -1,8 +1,8 @@
 #!/bin/sh
 # Run every tests/*.test.py and the tests of the shared code (app/shared/tests), one process each, and fail if any fails.
-# Usage, from anywhere:  sh app/services/backend/tests/run_all.sh        (PYTHON=... picks the interpreter, default app/services/backend/.venv)
+# Usage, from anywhere:  sh services/backend/tests/run_all.sh        (PYTHON=... picks the interpreter, default app/shared/.venv)
 cd "$(dirname "$0")/.." || exit 1
-python="${PYTHON:-.venv/bin/python}"
+python="${PYTHON:-$(cd ../../shared && pwd)/.venv/bin/python}"
 # the backend's src/ and tests/, then the shared code and its tests (`import helpers`, `import shared_helpers`)
 export PYTHONPATH=src:tests:../../shared/src:../../shared/tests  # run one alone with this PYTHONPATH and python <file>
 failed=0

@@ -36,7 +36,6 @@ Base de todos os outros specs. Enunciado, secções 1 a 4: aplicação Web em MV
 app/services/frontend/
   requirements.txt  requirements.dev.txt  ruff.toml  mypy.ini
   resources/googol.properties.example      modelo da configuração (googol.properties fica fora do git)
-  scripts/setup.sh                         cria o .venv e instala as dependências
   src/webserver.py                         ponto de entrada (não se chama `web.py`: colidiria com o pacote `web/`)
   src/web/common/                          CAMADA 1: genérica, não conhece o Googol
   src/web/types/                           CAMADA 2: modelos de dados (TypedDict, dataclass)
@@ -120,7 +119,7 @@ Cada spec seguinte acrescenta as suas chaves ao `.example`.
 ## Como correr
 
 ```sh
-sh app/services/frontend/scripts/setup.sh          # uma vez: .venv, dependências, googol.properties
-sh app/services/frontend/tests/run_all.sh          # os testes
-cd app/services/frontend && .venv/bin/mypy && .venv/bin/ruff check .
+sh tooling/scripts/setup.sh          # uma vez: .venv, dependências, googol.properties
+sh services/frontend/tests/run_all.sh          # os testes
+(cd services/frontend && ../../shared/.venv/bin/mypy && ../../shared/.venv/bin/ruff check .)
 ```

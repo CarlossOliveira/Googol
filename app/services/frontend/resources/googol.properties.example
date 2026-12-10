@@ -1,5 +1,5 @@
 # Template of googol.properties for the Web server (git-ignored). Copy it next to this file and edit GATEWAYS:
-#   cp googol.properties.example googol.properties   (scripts/setup.sh does it when the file is missing)
+#   cp googol.properties.example googol.properties   (app/tooling/scripts/setup.sh does it when the file is missing)
 #
 # Read by src/webserver.py. This is the frontend's own file: the backend has its own googol.properties, with the same
 # format and the same names for the values both use (GATEWAYS, PAGE_SIZE, MAX_QUERY_LENGTH, MAX_URL_LENGTH...).

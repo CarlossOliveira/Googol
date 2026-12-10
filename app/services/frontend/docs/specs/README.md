@@ -32,9 +32,9 @@ Cada spec tem: **Requisitos** (`RF-` funcionais, `RNF-` não funcionais), **Dese
 ## Como correr
 
 ```sh
-sh app/services/frontend/scripts/setup.sh      # uma vez
-sh app/services/frontend/tests/run_all.sh      # testes Python e JavaScript
-cd app/services/frontend && .venv/bin/ruff check . && .venv/bin/mypy
+sh tooling/scripts/setup.sh      # uma vez
+sh services/frontend/tests/run_all.sh      # testes Python e JavaScript
+(cd services/frontend && ../../shared/.venv/bin/ruff check . && ../../shared/.venv/bin/mypy)
 ```
 
 Os testes do CI correm no job `frontend` (`.github/workflows/CI.yml`, ligado em `automation.config.yml`).

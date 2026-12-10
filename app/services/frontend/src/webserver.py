@@ -1,6 +1,6 @@
 """Entry point of the Googol Web server: the HTTP front end of the Gateways.
 
-Run from frontend/:  python src/webserver.py [--config FILE] host:port
+Run from app/:  shared/.venv/bin/python services/frontend/src/webserver.py [--config FILE] host:port
 The config is FILE, or frontend/resources/googol.properties without the flag.
 host:port is where the browsers reach it (it listens on that port on every interface). It talks to every Gateway in
 the config. With HTTPS_ENABLED=true it serves HTTPS, with the certificate and key of SSL_CERT and SSL_KEY.

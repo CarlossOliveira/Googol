@@ -1,6 +1,6 @@
 # Pontos de entrada
 
-O servidor Web arranca a partir de `app/services/frontend/` com o `host:port` onde os browsers o alcançam. O `PYTHONPATH` inclui o `src` do frontend, o `app/shared/src` e o do backend (ver [Instalação e execução](installation.md)).
+O servidor Web arranca a partir da pasta `app/`, com o `host:port` onde os browsers o alcançam. O `googol.pth` do venv põe o `app/shared/src` e o `src` do backend no caminho (ver [Instalação e execução](installation.md)).
 
 ::: webserver
 

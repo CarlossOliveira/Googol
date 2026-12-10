@@ -1,6 +1,6 @@
 """Entry point of a Gateway: the gRPC entry point for clients and the URL queue of the Downloaders.
 
-Run from backend/:  python src/gateway.py [--config FILE] host:port
+Run from app/:  shared/.venv/bin/python services/backend/src/gateway.py [--config FILE] host:port
 The config is FILE, or backend/resources/googol.properties without the flag.
 host:port is where the others reach it (it listens on that port on every interface). It searches every Barrel in
 the config.

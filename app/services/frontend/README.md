@@ -2,7 +2,7 @@
 
 Interface Web do Googol, o motor de pesquisa de páginas Web de Sistemas Distribuídos 2026/27. Um servidor FastAPI serve páginas HTML estáticas com JavaScript e uma API JSON. O servidor é cliente da Gateway do backend por gRPC e empurra as estatísticas para o browser por WebSocket. Integra o GitHub (OAuth 2.0) e uma API de IA por REST.
 
-A documentação completa (visão geral, fluxos, configuração, contrato da API, estrutura do código e limitações) está em `docs/pages/`, no mesmo formato da do backend. Gera-se com `sh app/services/frontend/resources/scripts/build_docs.sh`.
+A documentação completa (visão geral, fluxos, configuração, contrato da API, estrutura do código e limitações) está em `docs/pages/`, no mesmo formato da do backend. Gera-se com `sh services/frontend/resources/scripts/build_docs.sh`.
 
 Funcionalidades: indexar um URL, pesquisar (páginas de 10, ordenadas por ligações recebidas), ver as páginas que ligam a um resultado, estatísticas em tempo real, indexar ficheiros do GitHub e análise dos resultados por IA.
 
@@ -44,11 +44,9 @@ Tudo está em `resources/googol.properties` (local, fora do git). O modelo versi
 ## Deploy
 
 ```sh
-sh app/services/backend/scripts/setup.sh      # backend: .venv e código gRPC (uma vez)
-sh app/services/frontend/scripts/setup.sh     # frontend: .venv, dependências e googol.properties
-cd app/services/frontend
-$EDITOR resources/googol.properties           # pelo menos GATEWAYS (as mesmas Gateways do backend)
-PYTHONPATH=src:../../shared/src:../backend/src .venv/bin/python src/webserver.py 0.0.0.0:8000
+sh tooling/scripts/setup.sh               # .venv partilhado (app/shared/.venv), dependências, código gRPC e googol.properties
+$EDITOR app/services/frontend/resources/googol.properties           # pelo menos GATEWAYS (as mesmas Gateways do backend)
+shared/.venv/bin/python services/frontend/src/webserver.py 0.0.0.0:8000
 ```
 
 Para usar outro ficheiro de configuração: `... src/webserver.py --config CAMINHO 0.0.0.0:8000`. Abrir `http://<máquina>:8000/`. Para HTTPS, gerar o certificado de teste indicado no modelo, pôr `HTTPS_ENABLED=true` e reiniciar.
@@ -64,9 +62,9 @@ Antes da demonstração: `sh scripts/preflight.sh <host:porta do servidor Web>` 
 
 ## Operação
 
-- Testes: `sh app/services/frontend/tests/run_all.sh` (Python, com Barrels, Gateway e Downloader reais em portas efémeras, e JavaScript).
+- Testes: `sh services/frontend/tests/run_all.sh` (Python, com Barrels, Gateway e Downloader reais em portas efémeras, e JavaScript).
 - Testes no browser: `tests/e2e/server.py` e `tests/e2e/run.py` (precisam de Playwright e de um Chromium; ver o início de cada um).
-- Verificações: `cd app/services/frontend && .venv/bin/ruff check . && .venv/bin/mypy`.
+- Verificações: `(cd services/frontend && ../../shared/.venv/bin/ruff check . && ../../shared/.venv/bin/mypy)`.
 - Logs: `data/logs/web-<host>-<porta>.jsonl` (uma linha JSON por registo).
 - Saúde: `GET /healthz` (não chama a Gateway).
 

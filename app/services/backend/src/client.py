@@ -1,6 +1,6 @@
 """Entry point of the Googol client: a text menu that talks to its Gateways (the next one if one fails).
 
-Run from backend/:  python src/client.py [--config FILE]
+Run from app/:  shared/.venv/bin/python services/backend/src/client.py [--config FILE]
 The config is FILE, or backend/resources/googol.properties without the flag.
 The client uses every Gateway in the config.
 """

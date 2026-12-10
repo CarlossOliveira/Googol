@@ -4,7 +4,7 @@ Os serviços `Gateway` e `Barrel` e as suas mensagens, como estão em `app/share
 
 ## API da Gateway (gRPC)
 
-O código Python gerado (`googol_pb2*.py`) não está no git (`app/shared/src/stubs/proto/.gitignore`). Corre `../../shared/src/stubs/proto/generate.sh` a partir de `app/services/backend/` depois da instalação e sempre que o `.proto` mudar.
+O código Python gerado (`googol_pb2*.py`) não está no git (`app/shared/src/stubs/proto/.gitignore`). Corre `app/shared/src/stubs/proto/generate.sh` (de qualquer pasta) depois da instalação e sempre que o `.proto` mudar.
 
 ```python
 import grpc

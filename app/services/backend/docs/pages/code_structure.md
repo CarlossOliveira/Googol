@@ -5,7 +5,6 @@ app/services/backend/   (dentro de app/services/; ver o README para o resto do r
 ├── resources/
 │   ├── googol.properties                  # configuração (relida em runtime)
 │   └── scripts/                           # build_docs.sh, deps.py, api_pages.py: geram a documentação (o CI chama-os)
-├── scripts/setup.sh                       # instalação à mão: venv, dependências, código gRPC e git hooks
 ├── mkdocs.yml                             # site da documentação (MkDocs)
 ├── docs/                                  # as páginas (pages/); as ferramentas que as geram estão em resources/scripts/
 ├── docs/entrega/                          # enunciado, checklist e relatório (PDF)

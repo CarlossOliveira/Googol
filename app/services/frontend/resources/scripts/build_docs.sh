@@ -1,17 +1,17 @@
 #!/bin/sh
 # Builds the Web server documentation site (MkDocs) from the docstrings into app/services/frontend/docs/_build/site.
-# Run from anywhere:  sh app/services/frontend/resources/scripts/build_docs.sh
-# Needs the backend's gRPC code (app/services/backend/scripts/setup.sh) and, installed in the same environment, the
+# Run from anywhere:  sh services/frontend/resources/scripts/build_docs.sh
+# Needs the backend's gRPC code (app/tooling/scripts/setup.sh) and, installed in the same environment, the
 # backend's requirements.txt and requirements.dev.txt, the frontend's requirements.txt and docs/requirements.txt.
-# PYTHON picks the interpreter (default: the backend's .venv).
+# PYTHON picks the interpreter (default: app/shared/.venv).
 set -e
 tools=$(cd "$(dirname "$0")" && pwd)
 cd "$tools/../.."
-PYTHON="${PYTHON:-$(cd ../backend && pwd)/.venv/bin/python}"
+PYTHON="${PYTHON:-$(cd ../../shared && pwd)/.venv/bin/python}"
 export NO_MKDOCS_2_WARNING=1  # Material's notice that MkDocs 1.x is unmaintained (Zensical is its successor)
 
 if [ ! -f ../../shared/src/stubs/proto/googol_pb2.py ]; then
-    echo "gRPC code missing: run app/services/backend/scripts/setup.sh first" >&2
+    echo "gRPC code missing: run app/tooling/scripts/setup.sh first" >&2
     exit 1
 fi
 rm -rf docs/_build docs/_diagrams docs/pages/api

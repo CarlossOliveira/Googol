@@ -7,19 +7,18 @@
 
 ## Instalação
 
-Um só comando cria o `app/services/backend/.venv`, instala as dependências, gera o código gRPC e liga os git hooks. Podes repeti-lo sem problema:
+Um só comando cria o `app/shared/.venv` (partilhado pelo backend e pelo servidor Web), instala as dependências dos dois, gera o código gRPC, copia os `googol.properties` que faltam e liga os git hooks. Podes repeti-lo sem problema:
 
 ```bash
-sh app/services/backend/scripts/setup.sh      # PYTHON=/caminho/para/python escolhe o interpretador
+sh tooling/scripts/setup.sh      # PYTHON=/caminho/para/python escolhe o interpretador
 ```
 
 Também podes fazer cada passo à mão:
 
 ```bash
-cd app/services/backend
-python -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt -r requirements.dev.txt
-../../shared/src/stubs/proto/generate.sh      # gera o código gRPC a partir de app/shared/src/stubs/proto/googol.proto
+python -m venv shared/.venv
+shared/.venv/bin/python -m pip install -r services/backend/requirements.txt -r services/backend/requirements.dev.txt
+shared/src/stubs/proto/generate.sh      # gera o código gRPC a partir de app/shared/src/stubs/proto/googol.proto
 git config core.hooksPath .githooks   # (uma vez) gera o código gRPC depois de um pull ou commit que mude o .proto
 ```
 
@@ -35,31 +34,31 @@ Os hooks de `.githooks/` e os workflows de `.github/workflows/` ligam-se e desli
 
 ## Execução
 
-A partir de `app/services/backend/`, corre cada comando no seu terminal. A ordem não importa:
+Corre cada comando no seu terminal, a partir da pasta `app/`. A ordem não importa:
 
 ```bash
-.venv/bin/python src/barrel.py localhost:9101
+shared/.venv/bin/python services/backend/src/barrel.py localhost:9101
 ```
 
 ```bash
-.venv/bin/python src/barrel.py localhost:9102
+shared/.venv/bin/python services/backend/src/barrel.py localhost:9102
 ```
 
 ```bash
-.venv/bin/python src/gateway.py localhost:9090
+shared/.venv/bin/python services/backend/src/gateway.py localhost:9090
 ```
 
 ```bash
-.venv/bin/python src/downloader.py localhost:9301
+shared/.venv/bin/python services/backend/src/downloader.py localhost:9301
 ```
 
 ```bash
-.venv/bin/python src/client.py
+shared/.venv/bin/python services/backend/src/client.py
 ```
 
 O `host:port` é a localização do processo na rede e o nome com que a configuração o identifica.
 
-Todos os comandos (e o do servidor Web) aceitam a flag opcional `--config FICHEIRO` (ou `--config=FICHEIRO`), por exemplo `.venv/bin/python src/gateway.py --config /etc/googol/gw.properties localhost:9090`. Sem ela usam `resources/googol.properties`. Um caminho relativo conta a partir da pasta onde corres o comando.
+Todos os comandos (e o do servidor Web) aceitam a flag opcional `--config FICHEIRO` (ou `--config=FICHEIRO`), por exemplo `shared/.venv/bin/python services/backend/src/gateway.py --config /etc/googol/gw.properties localhost:9090`. Sem ela usam `resources/googol.properties`. Um caminho relativo conta a partir da pasta onde corres o comando.
 
 - Gateways e Barrels escutam nessa porta em todas as interfaces e têm de estar em `GATEWAYS`/`BARRELS`.
 - Os Downloaders não escutam. O endereço só os identifica, no nome do ficheiro de logs. Podes correr vários, em várias máquinas: partilham a fila da Gateway.
@@ -74,17 +73,17 @@ O servidor Web é um serviço à parte, com o seu `setup.sh`, a sua configuraç�
 
 O CI gera a documentação a partir das docstrings (padrão Google) e publica-a a cada push para `main`: **https://carlossoliveira.github.io/Googol/**. O site tem a API de cada módulo, o contrato gRPC, o grafo de dependências e os diagramas de classes.
 
-Para a gerar localmente, a partir de `app/services/backend/` e com o venv do projeto:
+Para a gerar localmente, a partir da pasta `app/` e com o venv do projeto:
 
 ```bash
-.venv/bin/python -m pip install -r docs/requirements.txt
+shared/.venv/bin/python -m pip install -r services/backend/docs/requirements.txt
 ```
 
 ```bash
 sh resources/scripts/build_docs.sh
 ```
 
-O site fica em `app/services/backend/docs/_build/site/index.html`. Para ter pesquisa e navegação, serve-o com `.venv/bin/python -m http.server -d docs/_build/site`.
+O site fica em `app/services/backend/docs/_build/site/index.html`. Para ter pesquisa e navegação, serve-o com `shared/.venv/bin/python -m http.server -d services/backend/docs/_build/site`.
 
 Os scripts de `app/services/backend/resources/scripts/` (`build_docs.sh`, `deps.py`, `api_pages.py`) e o `app/services/backend/mkdocs.yml` fazem o build. O workflow `.github/workflows/docs.yml` publica o site no GitHub Pages.
 

@@ -19,9 +19,9 @@ Exceção deliberada ao princípio 2 (decisão do autor): **consistência antes 
 
 ## Stack e requisitos
 
-- Python 3.14 (venv em `app/services/backend/.venv`, ignorado pelo git).
+- Python 3.14 (um só venv para o backend e o frontend em `app/shared/.venv`, ignorado pelo git; o `googol.pth` põe `app/shared/src` e `app/services/backend/src` no caminho, por isso não é preciso `PYTHONPATH`).
 - `grpcio` (RPC; `protobuf` vem como dependência; o `grpcio-tools`, que gera o código, está em `requirements.dev.txt`), `beautifulsoup4` (parsing de HTML, equivalente ao jsoup do enunciado), `ZODB` (o índice persistente dos Barrels, com `BTrees`/`transaction`/`persistent`). Download do HTML com `urllib` da biblioteca padrão. Ver [app/services/backend/requirements.txt](../app/services/backend/requirements.txt).
-- O venv tem os scripts `pip` com um caminho antigo: usar `app/services/backend/.venv/bin/python -m pip ...`. O `ruff` não está no venv do projeto.
+- O venv tem os scripts `pip` com um caminho antigo: usar `shared/.venv/bin/python -m pip ...`.
 - Todo o código, nomes e comentários em inglês; documentação em português.
 
 ## Estrutura
@@ -30,7 +30,7 @@ Exceção deliberada ao princípio 2 (decisão do autor): **consistência antes 
 app/services/backend/                (o resto do repo: deployment/docker/ (compose e Makefile; o Dockerfile está em backend/), app/services/frontend/, app/tooling/scripts/ (leitor do automation.config.yml), .githooks/, .github/, automation.config.yml; as linhas abaixo são relativas a esta pasta)
   resources/googol.properties  configuração de tudo, local e no .gitignore (copiada de googol.properties.example, versionado; o setup.sh copia-a se faltar; relida em runtime, ver "Configuração")
   data/                        índices ZODB dos Barrels e, em data/logs/, os logs (criada em execução, no .gitignore)
-  scripts/setup.sh                       `sh app/services/backend/scripts/setup.sh`: cria o .venv, instala `requirements.txt`, `requirements.dev.txt` e `app/tooling/scripts/requirements.txt`, gera o código gRPC e liga os git hooks (idempotente; sem .git salta os hooks)
+  (o setup é global: `sh tooling/scripts/setup.sh` cria `app/shared/.venv`, instala os requirements do backend, do frontend e do tooling, escreve o `googol.pth`, gera o código gRPC, copia os `googol.properties` em falta e liga os git hooks; idempotente; sem .git salta os hooks)
   mkdocs.yml                   site da documentação (MkDocs + Material + mkdocstrings), ver "Documentação"
   docs/                        requirements.txt e as páginas à mão (pages/); as ferramentas build_docs.sh, deps.py e api_pages.py estão em resources/scripts/ (o CI chama-as); _build, _diagrams e pages/api são gerados
   src/gateway.py               python src/gateway.py host:port: uma Gateway (servidor gRPC com ThreadPerTask: uma thread por chamada, até GATEWAY_MAX_THREADS)
@@ -63,7 +63,7 @@ app/services/backend/                (o resto do repo: deployment/docker/ (compo
   docs/entrega/                enunciado, checklist e relatório (PDF)
 ```
 
-Não há `__init__.py`: `services`, `stubs` e as pastas dentro deles são *namespace packages* e `src/` é a raiz dos imports (`from services.gateway.gateway import Gateway`): arranca-se com `python src/<gateway|downloader|barrel>.py` a partir de `app/services/backend/` (o Python põe `src/` no `sys.path`; o `googol.properties` fica em `app/services/backend/resources/`).
+Não há `__init__.py`: `services`, `stubs` e as pastas dentro deles são *namespace packages* e `src/` é a raiz dos imports (`from services.gateway.gateway import Gateway`): arranca-se com `shared/.venv/bin/python services/backend/src/<gateway|downloader|barrel>.py` a partir da pasta `app/` (os caminhos do código são relativos ao ficheiro, não à pasta atual) (o Python põe `src/` no `sys.path`; o `googol.properties` fica em `app/services/backend/resources/`).
 
 ## Código partilhado (`app/shared/`)
 
@@ -123,7 +123,7 @@ Cliente --gRPC--> Gateway (fila única de URLs + Seen, em RAM) --gRPC Search, Kn
 - **JavaScript**: nunca lê texto do servidor como HTML (`textContent`; sem `innerHTML`, `eval`, `<script>` inline ou `onclick`, verificado por teste); a lógica pura está em módulos que o Node testa (`tests/js/`).
 - **Config**: `app/services/frontend/resources/googol.properties` (modelo `.example`), tudo lá, incluindo `HTTPS_ENABLED` e os caminhos `SSL_CERT`/`SSL_KEY` (certificado e chave em `data/secrets/`, fora do git), o GitHub (`GITHUB_*`) e a IA (`AI_*`). Segredos nunca vão para o browser.
 - **Limite conhecido**: o Downloader do backend só indexa `text/html` (`web.py`, `_download`), por isso o frontend envia à Gateway o `html_url` de cada ficheiro do GitHub (a página, HTML; `GITHUB_WEB_URL`) e não o endereço *raw* (`text/plain`, que seria descartado). Indexa-se o texto da página do GitHub, e não só o do ficheiro.
-- **Testes**: `sh app/services/frontend/tests/run_all.sh` (Python com Barrels, Gateway e Downloader reais em `tests/stack.py`, mais `node --test`); CI no job `frontend`. Verificações: `ruff` e `mypy --strict` a partir de `app/services/frontend/`.
+- **Testes**: `sh services/frontend/tests/run_all.sh` (Python com Barrels, Gateway e Downloader reais em `tests/stack.py`, mais `node --test`); CI no job `frontend`. Verificações: `ruff` e `mypy --strict` a partir de `app/services/frontend/`.
 
 ## Docstrings (padrão global: PEP 257 com secções Google)
 
@@ -143,7 +143,7 @@ falha se faltar uma docstring pública. A documentação gerada (MkDocs, `--stri
 - **Ferramenta:** MkDocs (decisão do autor) com o tema Material e o mkdocstrings (handler python, `docstring_style:
   google`, `returns_named_value: false` e `returns_multiple_items: false`, membros privados incluídos). Config em
   [app/services/backend/mkdocs.yml](../app/services/backend/mkdocs.yml); `site_url` = https://carlossoliveira.github.io/Googol/.
-- **Build:** `sh app/services/backend/resources/scripts/build_docs.sh` (de qualquer pasta) (`PYTHON=` escolhe o interpretador; por omissão o `.venv`):
+- **Build:** `sh services/backend/resources/scripts/build_docs.sh` (de qualquer pasta) (`PYTHON=` escolhe o interpretador; por omissão o `app/shared/.venv`):
   gera o código gRPC, o grafo de dependências (`app/services/backend/resources/scripts/deps.py`: `import`s com nomes completos, agrupados por camada,
   `flowchart LR`), os diagramas de classes (`pyreverse -o mmd`, um geral e um por serviço; o seu grafo de pacotes
   **não** se usa porque junta módulos com o mesmo nome curto, ex. `src/barrel.py` e `services/barrel/barrel.py`), uma
@@ -156,10 +156,10 @@ falha se faltar uma docstring pública. A documentação gerada (MkDocs, `--stri
   diagramas; um ponto de entrada novo em `src/` tem de ser acrescentado à mão em `docs/pages/entry_points.md`; uma
   secção nova da API (serviço novo) em `SECTIONS` de `app/services/backend/resources/scripts/api_pages.py`; uma biblioteca externa nova em `EXTERNAL`
   de `app/services/backend/resources/scripts/deps.py`.
-- **Onde escrever o quê:** o README é só uma introdução curta e o índice das páginas (sem "Estado" nem instruções: a pedido do autor); tudo o resto vai para `app/services/backend/docs/pages/`. À mão: `installation` (requisitos, `setup.sh`, execução, gerar a documentação), `overview` (resumo e diagrama completo), `flows` (os algoritmos), `configuration` (todas as definições), `contract` (API das RPC e o `.proto`), `code_structure` (pastas e camadas), `limitations`. Geradas: `architecture`, `entry_points` e `api/`. Página nova: acrescentá-la ao `nav` de `app/services/backend/mkdocs.yml`, ao índice do README e à cadeia Anterior/Seguinte (o rodapé `<!-- navegação entre páginas -->` de cada página; o "Anterior" da primeira, `installation`, é o URL do README no GitHub, porque uma ligação relativa para fora de `docs/pages` faz o `--strict` falhar). Ligações só entre páginas (uma ligação para um ficheiro fora de `docs/pages` faz o `--strict` falhar: usar texto em código). Validar com `sh app/services/backend/resources/scripts/build_docs.sh`.
+- **Onde escrever o quê:** o README é só uma introdução curta e o índice das páginas (sem "Estado" nem instruções: a pedido do autor); tudo o resto vai para `app/services/backend/docs/pages/`. À mão: `installation` (requisitos, `setup.sh`, execução, gerar a documentação), `overview` (resumo e diagrama completo), `flows` (os algoritmos), `configuration` (todas as definições), `contract` (API das RPC e o `.proto`), `code_structure` (pastas e camadas), `limitations`. Geradas: `architecture`, `entry_points` e `api/`. Página nova: acrescentá-la ao `nav` de `app/services/backend/mkdocs.yml`, ao índice do README e à cadeia Anterior/Seguinte (o rodapé `<!-- navegação entre páginas -->` de cada página; o "Anterior" da primeira, `installation`, é o URL do README no GitHub, porque uma ligação relativa para fora de `docs/pages` faz o `--strict` falhar). Ligações só entre páginas (uma ligação para um ficheiro fora de `docs/pages` faz o `--strict` falhar: usar texto em código). Validar com `sh services/backend/resources/scripts/build_docs.sh`.
 - **Armadilha:** o `build_docs.sh` regenera o código gRPC com o `PYTHON` dado. Usar sempre um ambiente com o
   `requirements.txt` e `requirements.dev.txt` instalados (as versões fixadas): um `grpcio-tools` mais recente gera código que exige um `grpcio`
-  mais recente e parte o `.venv` do projeto (voltar a correr `app/shared/src/stubs/proto/generate.sh` com o `.venv` corrige).
+  mais recente e parte o `app/shared/.venv` (voltar a correr `app/shared/src/stubs/proto/generate.sh` com o `.venv` corrige).
 - O Material avisa que o MkDocs 1.x deixou de ser mantido (sucessor: Zensical, compatível com o mesmo `mkdocs.yml`);
   o aviso está silenciado no `build_docs.sh` (`NO_MKDOCS_2_WARNING=1`).
 
@@ -182,7 +182,7 @@ Definições lidas no arranque: `BARREL_DATA` (pasta dos índices), `LOG_DIR` (p
 - Só os RPCs declarados no `.proto` ficam acessíveis. Os Downloaders **não** são servidores (só clientes da Gateway e dos Barrels): nada remoto consegue mandá-los descarregar um URL arbitrário (SSRF) a não ser pela fila da Gateway.
 - Todo o canal gRPC nasce com `channel_options(RECONNECT_BACKOFF)` (`Stubs`, e o canal da Gateway para cada Barrel): nunca `grpc.insecure_channel(address)` sem opções.
 - Canais/stubs gRPC são thread-safe: um stub por endereço (em `Gateway.barrels[addr].stub`, e via `Stubs` na `Outbox`, no `Worker` e no heartbeat do `Barrel`), partilhado pelas threads. Toda a chamada a outro processo leva `timeout`.
-- Depois de editar `googol.proto`, correr `../../shared/src/stubs/proto/generate.sh` a partir de `app/services/backend/` (funciona de qualquer pasta) (os `googol_pb2*.py` não vão para o git e o ruff ignora-os). Num clone novo é preciso corrê-lo antes de arrancar qualquer processo. Os imports gerados são `from stubs.proto import ...` (gerado com `-Isrc`).
+- Depois de editar `googol.proto`, correr `app/shared/src/stubs/proto/generate.sh` (funciona de qualquer pasta) (os `googol_pb2*.py` não vão para o git e o ruff ignora-os). Num clone novo é preciso corrê-lo antes de arrancar qualquer processo. Os imports gerados são `from stubs.proto import ...` (gerado com `-Isrc`).
 - **Código por camadas** (preferência do autor), de baixo para cima: (1) componentes genéricos em `common/` que não sabem nada do domínio (config, stubs, backoff, threads, heartbeats); (2) a peça de negócio de cada serviço em `<serviço>/components/` (`Seen`, `BarrelInfo`, `Outbox`, `web.py`, `Index`); (3) `Gateway`/`Worker`/`Barrel`/`Client`, que só ligam as peças e guardam a política. Ao acrescentar código novo: se não sabe o que é um URL ou um Barrel, vai para `common/`; se sabe, para `components/`; a camada 3 não leva lógica que caiba numa peça. Uma classe por ficheiro. As dependências só apontam para baixo (a camada 1 nunca importa as 2 e 3; o que precisa de cima recebe-o por argumento: a classe do stub em `Stubs`, as funções de listas). O diagrama de dependências está em [code_structure.md](../app/services/backend/docs/pages/code_structure.md) (o README não o tem: a pedido do autor, é só introdução e índice).
 - **Tipagem forte** (padrão global): todo o código novo é fortemente tipado: anotações de tipo em todos os parâmetros e retornos, e em atributos e variáveis quando o tipo não é óbvio; sem `Any` por preguiça (se for inevitável, `# ponytail:` com o motivo). Os `googol_pb2*.py` gerados ficam de fora. **Imposto por máquina:** o ruff com as regras `ANN` (falta de anotação; `ANN401` proíbe `Any` em parâmetros e retornos) e o `mypy --strict` (`app/services/backend/mypy.ini`, corre-se a partir de `app/services/backend/` com `mypy`; cobre `src/`, `tests/`, `resources/scripts/` e `app/tooling/scripts/`). Uma chamada dinâmica (`getattr(stub, método)`) tipa-se com `@overload` e `Literal` nos nomes dos métodos (ver `GatewayClient.call`); um `Protocol` descreve o que o código usa de um objeto grande (`CallContext`); os dicionários com forma fixa são `TypedDict` (`PageData`, `ParsedPage`, `SearchHit`); as fakes dos testes herdam da classe real (`BarrelStub`, `GatewayStub`, `Outbox`, `Robots`) em vez de a imitar. `# type: ignore[código]` só com o motivo ao lado (hoje: `msvcrt` só existe no Windows, o typeshed não tem `RobotFileParser.allow_all` e o `grpc.server` pede um `ThreadPoolExecutor`). Instalar as ferramentas: `app/services/backend/requirements.dev.txt`. Os stubs `*_pb2.pyi` são gerados pelo `generate.sh` (`--pyi_out`) e ficam fora do git.
 - **Código simples e direto** (preferência do autor): sem `lambda`s, abstrações ou truques para encurtar. Preferir `if/else`, ciclos `while` e variáveis com nome claras, mesmo que fiquem mais linhas.
