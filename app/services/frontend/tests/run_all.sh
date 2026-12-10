@@ -1,12 +1,12 @@
 #!/bin/sh
-# Run every tests/*.test.py, one process each, then the JavaScript tests (tests/js, Node 20+), and fail if any fails.
+# Run every tests/*.test.py and the tests of the shared code (app/shared/tests), one process each, then the JavaScript tests (tests/js, Node 20+), and fail if any fails.
 # Usage, from anywhere:  sh app/services/frontend/tests/run_all.sh   (PYTHON=... picks the interpreter, default app/services/frontend/.venv)
 cd "$(dirname "$0")/.." || exit 1
 python="${PYTHON:-.venv/bin/python}"
 # the frontend's src/ and tests/, then the backend's (its common pieces and its test helpers: Barrels, Web server)
-export PYTHONPATH=src:tests:../../shared/src:../backend/src:../backend/tests
+export PYTHONPATH=src:tests:../../shared/src:../../shared/tests:../backend/src:../backend/tests
 failed=0
-for test in tests/*.test.py; do
+for test in tests/*.test.py ../../shared/tests/*.test.py; do
     echo "== $test"
     "$python" "$test" || failed=1
 done

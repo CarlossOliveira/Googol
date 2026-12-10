@@ -1,6 +1,6 @@
 """Tests of the API standards: errors as RFC 9457 problems, pages in the RFC 8288 ``Link`` header, and the messages.
 
-Run: ``PYTHONPATH=src:tests:../../shared/src:../backend/src:../backend/tests python tests/envelope.test.py``.
+Run: ``PYTHONPATH=src:tests:../../shared/src:../../shared/tests:../backend/src:../backend/tests python tests/envelope.test.py``.
 """
 
 import json

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import helpers
+import shared_helpers
 
 from services.common.config.config import Config
 
@@ -27,7 +27,7 @@ class ConfigTest(unittest.TestCase):
         """Write a config file in a temporary folder."""
         self.directory = tempfile.TemporaryDirectory()
         self.path = Path(self.directory.name) / "googol.properties"
-        helpers.write_config(self.path, CONTENT)
+        shared_helpers.write_config(self.path, CONTENT)
         self.config = Config(self.path)
 
     def tearDown(self) -> None:
@@ -56,9 +56,9 @@ class ConfigTest(unittest.TestCase):
     def test_changes_are_seen_without_a_restart(self) -> None:
         """A key added or changed in the file is seen by the next get()."""
         self.assertEqual(self.config.get("A"), "1")
-        helpers.write_config(self.path, CONTENT + "NEW=localhost:9\n")
+        shared_helpers.write_config(self.path, CONTENT + "NEW=localhost:9\n")
         self.assertEqual(self.config.get("NEW"), "localhost:9")
-        helpers.write_config(self.path, "A=2\n")
+        shared_helpers.write_config(self.path, "A=2\n")
         self.assertEqual(self.config.get("A"), "2")
         self.assertFalse(self.config.has("NEW"))
 
@@ -86,8 +86,8 @@ class IncludeTest(unittest.TestCase):
         (root / "service").mkdir()
         self.shared = root / "shared" / "googol.properties"
         self.service = root / "service" / "googol.properties"
-        helpers.write_config(self.shared, "A=shared\nB=shared\nLIST=x,y\n")
-        helpers.write_config(self.service, "include=../shared/googol.properties\nB=service\nC=service\n")
+        shared_helpers.write_config(self.shared, "A=shared\nB=shared\nLIST=x,y\n")
+        shared_helpers.write_config(self.service, "include=../shared/googol.properties\nB=service\nC=service\n")
 
     def tearDown(self) -> None:
         """Remove the folder."""
@@ -103,14 +103,14 @@ class IncludeTest(unittest.TestCase):
 
     def test_a_line_before_the_include_is_overridden_by_it(self) -> None:
         """Order is the rule: an include replaces what came before it."""
-        helpers.write_config(self.service, "B=service\ninclude=../shared/googol.properties\n")
+        shared_helpers.write_config(self.service, "B=service\ninclude=../shared/googol.properties\n")
         self.assertEqual(Config(self.service).get("B"), "shared")
 
     def test_a_change_in_the_included_file_is_seen_without_a_restart(self) -> None:
         """Adding a Gateway to the shared file reaches the service at its next get()."""
         config = Config(self.service)
         self.assertEqual(config.get("A"), "shared")
-        helpers.write_config(self.shared, "A=changed\nNEW=1\n")
+        shared_helpers.write_config(self.shared, "A=changed\nNEW=1\n")
         self.assertEqual(config.get("A"), "changed")
         self.assertEqual(config.get("NEW"), "1")
 
@@ -118,28 +118,28 @@ class IncludeTest(unittest.TestCase):
         """The including file is followed as before."""
         config = Config(self.service)
         self.assertEqual(config.get("C"), "service")
-        helpers.write_config(self.service, "include=../shared/googol.properties\nC=again\n")
+        shared_helpers.write_config(self.service, "include=../shared/googol.properties\nC=again\n")
         self.assertEqual(config.get("C"), "again")
 
     def test_includes_can_be_nested(self) -> None:
         """A file included by an included file is read too."""
         base = Path(self.directory.name) / "shared" / "base.properties"
-        helpers.write_config(base, "DEEP=1\nA=base\n")
-        helpers.write_config(self.shared, "include=base.properties\nB=shared\n")
+        shared_helpers.write_config(base, "DEEP=1\nA=base\n")
+        shared_helpers.write_config(self.shared, "include=base.properties\nB=shared\n")
         config = Config(self.service)
         self.assertEqual((config.get("DEEP"), config.get("A")), ("1", "base"))
 
     def test_several_includes_are_read_in_order(self) -> None:
         """A file can have many ``include`` lines: each is read where it is, so a later file overrides an earlier one."""
         root = Path(self.directory.name)
-        helpers.write_config(root / "shared" / "one.properties", "A=one\nONLY_ONE=1\n")
-        helpers.write_config(root / "shared" / "two.properties", "A=two\nONLY_TWO=2\n")
-        helpers.write_config(
+        shared_helpers.write_config(root / "shared" / "one.properties", "A=one\nONLY_ONE=1\n")
+        shared_helpers.write_config(root / "shared" / "two.properties", "A=two\nONLY_TWO=2\n")
+        shared_helpers.write_config(
             self.service, "include=../shared/one.properties\ninclude=../shared/two.properties\nC=service\n"
         )
         config = Config(self.service)
         self.assertEqual((config.get("A"), config.get("ONLY_ONE"), config.get("ONLY_TWO")), ("two", "1", "2"))
-        helpers.write_config(
+        shared_helpers.write_config(
             self.service, "include=../shared/two.properties\ninclude=../shared/one.properties\nC=service\n"
         )
         self.assertEqual(config.get("A"), "one")
@@ -159,7 +159,7 @@ class IncludeTest(unittest.TestCase):
 
     def test_files_that_include_each_other_are_an_error(self) -> None:
         """A circle is refused with a message, not followed for ever."""
-        helpers.write_config(self.shared, "include=../service/googol.properties\n")
+        shared_helpers.write_config(self.shared, "include=../service/googol.properties\n")
         with self.assertRaises(ValueError):
             Config(self.service).get("A")
 
@@ -178,7 +178,7 @@ class EnvironmentTest(unittest.TestCase):
 
     def config(self, text: str) -> Config:
         """Write a config file with this text and return a Config on it."""
-        helpers.write_config(self.path, text)
+        shared_helpers.write_config(self.path, text)
         return Config(self.path)
 
     def test_a_variable_fills_the_value(self) -> None:
@@ -225,7 +225,7 @@ class EnvironmentTest(unittest.TestCase):
 
     def test_the_include_path_can_use_a_variable(self) -> None:
         """``include=${DIR}/file`` works, so a deployment can say where the shared file is."""
-        helpers.write_config(Path(self.directory.name) / "shared.properties", "FROM_SHARED=yes\n")
+        shared_helpers.write_config(Path(self.directory.name) / "shared.properties", "FROM_SHARED=yes\n")
         config = self.config("include=${GOOGOL_T_DIR}/shared.properties\n")
         with mock.patch.dict(os.environ, {"GOOGOL_T_DIR": self.directory.name}):
             self.assertEqual(config.get("FROM_SHARED"), "yes")
@@ -235,7 +235,7 @@ class EnvironmentTest(unittest.TestCase):
         config = self.config("A=${GOOGOL_T_V}\n")
         with mock.patch.dict(os.environ, {"GOOGOL_T_V": "one"}):
             self.assertEqual(config.get("A"), "one")
-            helpers.write_config(self.path, "A=${GOOGOL_T_V}-again\n")
+            shared_helpers.write_config(self.path, "A=${GOOGOL_T_V}-again\n")
             self.assertEqual(config.get("A"), "one-again")
 
 

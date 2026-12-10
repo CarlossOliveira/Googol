@@ -1,12 +1,11 @@
 """Fakes and helpers shared by the tests (not a test itself).
 
-Tests (``tests/<name>.test.py``) run as scripts with ``PYTHONPATH=src:../../shared/src`` (see run_all.sh), so ``src/`` is the import
+Tests (``tests/<name>.test.py``) run as scripts with the ``PYTHONPATH`` of run_all.sh, so ``src/`` is the import
 root and this folder is on ``sys.path``: they ``import helpers``.
 Nothing here is part of the system: it replaces the network (fake stubs, a local Web server) or starts real
 Barrels on ephemeral ports.
 """
 
-import os
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent import futures
@@ -15,13 +14,15 @@ from pathlib import Path
 from typing import Never
 
 import grpc
+import shared_helpers
 from google.protobuf import empty_pb2
 
 from services.barrel.barrel import Barrel
 from services.common.config.config import Config
-from services.common.rpc.stubs import Stubs
 from services.downloader.types.parsed_page import ParsedPage
 from services.gateway.components.barrel_info import BarrelInfo
+from shared_helpers import FakeRpcError as FakeRpcError  # re-exported: the tests use helpers.FakeRpcError
+from shared_helpers import FakeStubs as FakeStubs
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
 #: A page as web.parse returns it, for the tests that deliver pages.
@@ -87,66 +88,6 @@ class FakeContext:
             bool: Always True.
         """
         return True
-
-
-class FakeRpcError(grpc.RpcError):
-    """A failed call with a given status.
-
-    Attributes:
-        status (grpc.StatusCode): The status.
-    """
-
-    def __init__(self, status: grpc.StatusCode) -> None:
-        """Keep the status.
-
-        Args:
-            status (grpc.StatusCode): The status.
-        """
-        super().__init__()
-        self.status = status
-
-    def code(self) -> grpc.StatusCode:
-        """Return the status.
-
-        Returns:
-            grpc.StatusCode: The status.
-        """
-        return self.status
-
-    def details(self) -> str:
-        """Return a message.
-
-        Returns:
-            str: The status name.
-        """
-        return self.status.name
-
-
-class FakeStubs[Stub](Stubs[Stub]):
-    """Stands for ``Stubs``: a fixed stub per address.
-
-    Attributes:
-        stubs (dict[str, object]): The stub of each host:port.
-    """
-
-    def __init__(self, stubs: dict[str, Stub]) -> None:
-        """Keep the stubs.
-
-        Args:
-            stubs (dict[str, object]): The stub of each host:port.
-        """
-        self.stubs = stubs
-
-    def get(self, address: str) -> Stub:
-        """Return the stub of an address.
-
-        Args:
-            address (str): host:port.
-
-        Returns:
-            object: Its stub.
-        """
-        return self.stubs[address]
 
 
 def one() -> int:
@@ -380,20 +321,13 @@ BARREL_SETTINGS = (
 
 
 def write_config(path: str | Path, text: str) -> None:
-    """Write a .properties file so that Config sees it as changed, whatever the clock resolution.
-
-    The Barrel settings no test varies (BARREL_SETTINGS) are added after ``text``.
+    """Write a .properties file (see ``shared_helpers.write_config``) with the Barrel settings no test varies added.
 
     Args:
         path (str | pathlib.Path): The file.
         text (str): Its content.
     """
-    before = 0
-    if os.path.exists(path):
-        before = os.stat(path).st_mtime_ns
-    Path(path).write_text(text + BARREL_SETTINGS, encoding="utf-8")
-    if before:
-        os.utime(path, ns=(before + 10**9, before + 10**9))
+    shared_helpers.write_config(path, text + BARREL_SETTINGS)
 
 
 def start_barrel(directory: str, name: str, config: str | None = None) -> tuple[Barrel, grpc.Server, str]:

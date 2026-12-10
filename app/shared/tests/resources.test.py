@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import helpers
+import shared_helpers
 
 from services.common.config.config import Config
 from services.common.config.resources import Resources
@@ -21,7 +21,7 @@ class ResourcesTest(unittest.TestCase):
         """Write a config with two Gateways and three Barrels."""
         self.directory = tempfile.TemporaryDirectory()
         self.path = Path(self.directory.name) / "googol.properties"
-        helpers.write_config(self.path, CONTENT)
+        shared_helpers.write_config(self.path, CONTENT)
         self.resources = Resources(Config(self.path))
 
     def tearDown(self) -> None:
@@ -35,22 +35,22 @@ class ResourcesTest(unittest.TestCase):
 
     def test_a_repeated_instance_appears_once(self) -> None:
         """An address listed twice is one instance, in first-seen order."""
-        helpers.write_config(self.path, "GATEWAYS=localhost:1\nBARRELS=localhost:10,localhost:11,localhost:10\n")
+        shared_helpers.write_config(self.path, "GATEWAYS=localhost:1\nBARRELS=localhost:10,localhost:11,localhost:10\n")
         self.assertEqual(self.resources.every("barrels"), ["localhost:10", "localhost:11"])
 
     def test_adding_an_instance_at_runtime(self) -> None:
         """A Barrel added to the file is used by the next call, with nothing restarted."""
-        helpers.write_config(self.path, CONTENT.replace("localhost:12\n", "localhost:12,localhost:13\n", 1))
+        shared_helpers.write_config(self.path, CONTENT.replace("localhost:12\n", "localhost:12,localhost:13\n", 1))
         self.assertIn("localhost:13", self.resources.every("barrels"))
 
     def test_zero_instances(self) -> None:
         """An empty list is a valid state (the system must cope with zero Barrels)."""
-        helpers.write_config(self.path, "GATEWAYS=localhost:1\nBARRELS=\n")
+        shared_helpers.write_config(self.path, "GATEWAYS=localhost:1\nBARRELS=\n")
         self.assertEqual(self.resources.every("barrels"), [])
 
     def test_missing_list(self) -> None:
         """A kind with no key in the file raises KeyError."""
-        helpers.write_config(self.path, "GATEWAYS=localhost:1\n")
+        shared_helpers.write_config(self.path, "GATEWAYS=localhost:1\n")
         with self.assertRaises(KeyError):
             self.resources.every("barrels")
 

@@ -6,7 +6,7 @@ from collections.abc import Iterable, Iterator
 from unittest import mock
 
 import grpc
-import helpers
+import shared_helpers
 from google.protobuf import empty_pb2
 
 from services.client.components.gateway_client import GatewayClient
@@ -139,7 +139,7 @@ class GatewayClientTest(unittest.TestCase):
         """
         self.addresses = list(gateways)
         client = GatewayClient(self.gateways, 1)
-        client.stubs = helpers.FakeStubs(gateways)
+        client.stubs = shared_helpers.FakeStubs(gateways)
         return client
 
     def test_first_gateway_answers(self) -> None:
@@ -151,7 +151,7 @@ class GatewayClientTest(unittest.TestCase):
     def test_next_gateway_when_one_is_down(self) -> None:
         """A Gateway that is down, too slow, full or without Barrels is skipped."""
         for status in (UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED, grpc.StatusCode.RESOURCE_EXHAUSTED):
-            broken, good = FakeGateway([helpers.FakeRpcError(status)]), FakeGateway(["two"])
+            broken, good = FakeGateway([shared_helpers.FakeRpcError(status)]), FakeGateway(["two"])
             self.assertEqual(
                 self.client({"a:1": broken, "b:2": good}).call("Search", googol_pb2.SearchRequest()), "two", status
             )
@@ -159,7 +159,7 @@ class GatewayClientTest(unittest.TestCase):
 
     def test_other_errors_are_not_retried(self) -> None:
         """An error that is not 'down' (a bad request) is shown at once, without trying the next Gateway."""
-        bad, good = FakeGateway([helpers.FakeRpcError(grpc.StatusCode.INVALID_ARGUMENT)]), FakeGateway(["two"])
+        bad, good = FakeGateway([shared_helpers.FakeRpcError(grpc.StatusCode.INVALID_ARGUMENT)]), FakeGateway(["two"])
         with self.assertRaises(grpc.RpcError) as error:
             self.client({"a:1": bad, "b:2": good}).call("Search", googol_pb2.SearchRequest())
         self.assertEqual(error.exception.code(), grpc.StatusCode.INVALID_ARGUMENT)
@@ -167,8 +167,8 @@ class GatewayClientTest(unittest.TestCase):
 
     def test_every_gateway_is_tried_in_every_round_with_growing_pauses(self) -> None:
         """With all Gateways down: ROUNDS rounds over all of them, pausing 1 s then 2 s, then the error is raised."""
-        a = FakeGateway([helpers.FakeRpcError(UNAVAILABLE)])
-        b = FakeGateway([helpers.FakeRpcError(UNAVAILABLE)])
+        a = FakeGateway([shared_helpers.FakeRpcError(UNAVAILABLE)])
+        b = FakeGateway([shared_helpers.FakeRpcError(UNAVAILABLE)])
         with self.assertRaises(grpc.RpcError) as error:
             self.client({"a:1": a, "b:2": b}).call("Search", googol_pb2.SearchRequest())
         self.assertEqual(error.exception.code(), UNAVAILABLE)
@@ -177,20 +177,20 @@ class GatewayClientTest(unittest.TestCase):
 
     def test_pauses_double_up_to_the_maximum(self) -> None:
         """With 6 rounds and a 5 s maximum the pauses are 1, 2, 4, 5, 5: they double, then stay at the maximum."""
-        down = FakeGateway([helpers.FakeRpcError(UNAVAILABLE)])
+        down = FakeGateway([shared_helpers.FakeRpcError(UNAVAILABLE)])
         self.addresses = ["a:1"]
         client = GatewayClient(self.gateways, 1, rounds=6, pause_max=5)
-        client.stubs = helpers.FakeStubs({"a:1": down})
+        client.stubs = shared_helpers.FakeStubs({"a:1": down})
         with self.assertRaises(grpc.RpcError):
             client.call("Search", googol_pb2.SearchRequest())
         self.assertEqual([c.args[0] for c in self.sleep.call_args_list], [1, 2, 4, 5, 5])
 
     def test_number_of_rounds_is_a_setting(self) -> None:
         """With rounds=1 every Gateway is tried once and the error comes at once, with no pause."""
-        a = FakeGateway([helpers.FakeRpcError(UNAVAILABLE)])
+        a = FakeGateway([shared_helpers.FakeRpcError(UNAVAILABLE)])
         self.addresses = ["a:1"]
         client = GatewayClient(self.gateways, 1, rounds=1)
-        client.stubs = helpers.FakeStubs({"a:1": a})
+        client.stubs = shared_helpers.FakeStubs({"a:1": a})
         with self.assertRaises(grpc.RpcError):
             client.call("Search", googol_pb2.SearchRequest())
         self.assertEqual(a.calls, 1)
@@ -198,7 +198,7 @@ class GatewayClientTest(unittest.TestCase):
 
     def test_gateway_that_recovers_in_a_later_round(self) -> None:
         """A Gateway that was restarting answers in the next round: the user never sees the failure."""
-        flaky = FakeGateway([helpers.FakeRpcError(UNAVAILABLE), "back"])
+        flaky = FakeGateway([shared_helpers.FakeRpcError(UNAVAILABLE), "back"])
         self.assertEqual(self.client({"a:1": flaky}).call("Search", googol_pb2.SearchRequest()), "back")
         self.assertEqual(flaky.calls, 2)
 
@@ -209,15 +209,15 @@ class GatewayClientTest(unittest.TestCase):
 
     def test_gateways_are_read_at_every_call(self) -> None:
         """A Gateway added to the config is used by the next call, with nothing restarted."""
-        first, added = FakeGateway([helpers.FakeRpcError(UNAVAILABLE)]), FakeGateway(["added"])
+        first, added = FakeGateway([shared_helpers.FakeRpcError(UNAVAILABLE)]), FakeGateway(["added"])
         client = self.client({"a:1": first})
-        client.stubs = helpers.FakeStubs({"a:1": first, "b:2": added})
+        client.stubs = shared_helpers.FakeStubs({"a:1": first, "b:2": added})
         self.addresses = ["a:1", "b:2"]
         self.assertEqual(client.call("Search", googol_pb2.SearchRequest()), "added")
 
     def test_watch_moves_to_the_next_gateway_when_the_stream_breaks(self) -> None:
         """A Gateway dying mid stream is not noticed: the stream goes on from the next one."""
-        first = FakeGateway(streams=[(["m1"], helpers.FakeRpcError(UNAVAILABLE))])
+        first = FakeGateway(streams=[(["m1"], shared_helpers.FakeRpcError(UNAVAILABLE))])
         second = FakeGateway(streams=[(["m2", "m3"], None)])
         stream = self.client({"a:1": first, "b:2": second}).watch("WatchStats", empty_pb2.Empty())
         self.assertEqual(list(itertools.islice(stream, 3)), ["m1", "m2", "m3"])
@@ -225,15 +225,15 @@ class GatewayClientTest(unittest.TestCase):
 
     def test_watch_gives_up_after_the_rounds(self) -> None:
         """If no Gateway streams anything for ROUNDS rounds, the last error is raised."""
-        down = FakeGateway(streams=[([], helpers.FakeRpcError(UNAVAILABLE))] * ROUNDS)
+        down = FakeGateway(streams=[([], shared_helpers.FakeRpcError(UNAVAILABLE))] * ROUNDS)
         with self.assertRaises(grpc.RpcError):
             list(self.client({"a:1": down}).watch("WatchStats", empty_pb2.Empty()))
 
     def test_watch_pauses_restart_after_a_message(self) -> None:
         """The pauses of watch double while nothing streams, and start again from 1 s once a message has arrived."""
-        script: list[tuple[list[str], grpc.RpcError]] = [([], helpers.FakeRpcError(UNAVAILABLE))] * 2
-        script += [(["m"], helpers.FakeRpcError(UNAVAILABLE))]
-        script += [([], helpers.FakeRpcError(UNAVAILABLE))] * ROUNDS
+        script: list[tuple[list[str], grpc.RpcError]] = [([], shared_helpers.FakeRpcError(UNAVAILABLE))] * 2
+        script += [(["m"], shared_helpers.FakeRpcError(UNAVAILABLE))]
+        script += [([], shared_helpers.FakeRpcError(UNAVAILABLE))] * ROUNDS
         down = FakeGateway(streams=script)
         with self.assertRaises(grpc.RpcError):
             list(self.client({"a:1": down}).watch("WatchStats", empty_pb2.Empty()))
