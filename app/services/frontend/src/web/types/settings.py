@@ -22,6 +22,7 @@ class Settings:
     max_page: int
     stats_retry: float
     ws_max_clients: int
+    max_body_bytes: int
     session_ttl: float
     session_max: int
 
@@ -44,6 +45,7 @@ class Settings:
             max_page=int(config.get("MAX_PAGE")),
             stats_retry=float(config.get("STATS_RETRY")),
             ws_max_clients=int(config.get("WS_MAX_CLIENTS")),
+            max_body_bytes=int(config.get("MAX_BODY_BYTES")),
             session_ttl=float(config.get("SESSION_TTL")),
             session_max=int(config.get("SESSION_MAX")),
         )

@@ -36,12 +36,27 @@ class SiteTest(unittest.TestCase):
             self.assertEqual(headers["x-content-type-options"], "nosniff", path)
             self.assertEqual(headers["referrer-policy"], "no-referrer", path)
             self.assertEqual(headers["x-frame-options"], "DENY", path)
-            self.assertIn("default-src 'self'", headers["content-security-policy"], path)
+            self.assertIn("default-src 'none'", headers["content-security-policy"], path)
+            for name in (
+                "permissions-policy",
+                "cross-origin-opener-policy",
+                "cross-origin-embedder-policy",
+                "cross-origin-resource-policy",
+                "x-permitted-cross-domain-policies",
+            ):
+                self.assertIn(name, headers, path)
 
     def test_the_policy_is_strict(self) -> None:
         """S-NFR-05: scripts and styles only from this site, no inline code, nothing can frame the site."""
         policy = self.client.get("/").headers["content-security-policy"]
-        for part in ("script-src 'self'", "style-src 'self'", "frame-ancestors 'none'", "base-uri 'none'"):
+        for part in (
+            "script-src 'self'",
+            "style-src 'self'",
+            "frame-ancestors 'none'",
+            "base-uri 'none'",
+            "object-src 'none'",
+            "frame-src 'none'",
+        ):
             self.assertIn(part, policy)
         for part in ("unsafe-inline", "unsafe-eval", "*"):
             self.assertNotIn(part, policy)
@@ -56,7 +71,7 @@ class SiteTest(unittest.TestCase):
         """S-NFR-05: ``Strict-Transport-Security`` only on https; the API and the sign-in are never cached."""
         self.assertNotIn("strict-transport-security", self.client.get("/").headers)
         secure = TestClient(self.app, base_url="https://testserver", raise_server_exceptions=False)
-        self.assertIn("max-age", secure.get("/").headers["strict-transport-security"])
+        self.assertIn("includeSubDomains", secure.get("/").headers["strict-transport-security"])
         self.assertEqual(self.client.get("/api/search?q=x").headers["cache-control"], "no-store")
         self.assertNotIn("cache-control", self.client.get("/search").headers)
 
@@ -68,6 +83,14 @@ class SiteTest(unittest.TestCase):
                 self.assertEqual(reply.status_code, 403, (origin, path))
                 self.assertIn("veio de outro sítio", reply.json()["detail"])
                 self.assertEqual(reply.json()["type"], "/problems/forbidden-origin")
+        self.assertEqual(self.gateway.indexed, [])
+
+    def test_a_body_over_the_limit_is_refused_with_413(self) -> None:
+        """S-NFR-07: a declared body bigger than ``MAX_BODY_BYTES`` is a 413 problem and carries the headers."""
+        reply = self.client.post("/api/index", content=b"x" * 70000, headers={"content-type": "application/json"})
+        self.assertEqual(reply.status_code, 413)
+        self.assertEqual(reply.json()["type"], "/problems/payload-too-large")
+        self.assertIn("content-security-policy", reply.headers)
         self.assertEqual(self.gateway.indexed, [])
 
     def test_the_sites_own_pages_and_other_clients_are_allowed(self) -> None:
@@ -106,6 +129,7 @@ class SiteTest(unittest.TestCase):
         self.assertNotIn("secret internal detail", reply.text)
         self.assertNotIn("Traceback", reply.text)
         self.assertEqual(len(logged.records), 1)
+        self.assertEqual(reply.headers["x-content-type-options"], "nosniff")
 
     def test_normal_use_and_normal_failures_log_no_errors(self) -> None:
         """N-NFR-02: searching, indexing, bad input, a refused origin and a Gateway that is down log no ERROR."""

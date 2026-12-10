@@ -29,6 +29,7 @@ GATEWAYS=localhost:9090,localhost:9091
 | `MAX_URL_LENGTH` | Maior URL aceite, em caracteres (igual ao do backend) | `2048` |
 | `MAX_PAGE` | Maior número de página (a partir de 0) que uma pesquisa aceita; uma maior é recusada antes de chegar a uma Gateway | `1000` |
 | `STATS_RETRY` | Segundos que as estatísticas esperam antes de seguir a Gateway outra vez, depois de o stream acabar | `2` |
+| `MAX_BODY_BYTES` | Maior corpo de pedido aceite, em bytes; um pedido que declare mais recebe 413 sem ser lido | `65536` |
 | `WS_MAX_CLIENTS` | Máximo de browsers com o WebSocket das estatísticas aberto; os seguintes recebem "tente mais tarde" (1013) | `100` |
 
 ## HTTPS

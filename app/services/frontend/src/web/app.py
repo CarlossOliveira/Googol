@@ -33,7 +33,7 @@ from web.controllers.health import health_router
 from web.controllers.indexing import indexing_router
 from web.controllers.pages import pages_router
 from web.controllers.search import search_router
-from web.controllers.security import add_security
+from web.controllers.security import add_security, add_security_headers
 from web.controllers.stats import stats_router
 from web.types.ai_settings import AiSettings
 from web.types.api_error import ApiError
@@ -113,7 +113,7 @@ def create_app(config: Config) -> FastAPI:
     app.state.config = config
     app.state.api = api
     app.state.hub = hub
-    add_security(app)
+    add_security(app, settings.max_body_bytes)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     app.include_router(health_router())
     app.include_router(pages_router(STATIC))
@@ -186,6 +186,8 @@ def create_app(config: Config) -> FastAPI:
     def unexpected(request: Request, error: Exception) -> Response:
         """Log a bug and answer without the traceback."""
         log.error("unhandled error", exc_info=error, extra={"path": request.url.path})
-        return error_answer(request, 500)
+        response = error_answer(request, 500)
+        add_security_headers(request, response)  # this handler runs outside the middleware
+        return response
 
     return app

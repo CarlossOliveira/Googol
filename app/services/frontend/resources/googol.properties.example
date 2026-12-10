@@ -57,6 +57,9 @@ STATS_RETRY=2
 # Most browsers that can have the statistics WebSocket open at the same time. More are told to try again later
 WS_MAX_CLIENTS=100
 
+# Largest request body in bytes. A request that declares more is refused with 413 before it is read
+MAX_BODY_BYTES=65536
+
 
 # ======================================================================================================================
 # HTTPS

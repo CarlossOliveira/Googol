@@ -43,7 +43,8 @@ if __name__ == "__main__":
                 print("HTTPS_ENABLED is true but %s does not exist (see googol.properties.example)" % path)
                 sys.exit(1)
         uvicorn.run(
-            create_app(config), host="0.0.0.0", port=port, log_config=None, ssl_certfile=certificate, ssl_keyfile=key
+            create_app(config), host="0.0.0.0", port=port, log_config=None, ssl_certfile=certificate, ssl_keyfile=key,
+            server_header=False,
         )
     else:
-        uvicorn.run(create_app(config), host="0.0.0.0", port=port, log_config=None)
+        uvicorn.run(create_app(config), host="0.0.0.0", port=port, log_config=None, server_header=False)
