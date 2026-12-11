@@ -2,8 +2,8 @@
 
 Run from app/:  shared/.venv/bin/python services/frontend/src/webserver.py [--config FILE] host:port
 The config is FILE, or frontend/resources/googol.properties without the flag.
-host:port is where the browsers reach it (it listens on that port on every interface). It talks to every Gateway in
-the config. With HTTPS_ENABLED=true it serves HTTPS, with the certificate and key of SSL_CERT and SSL_KEY, and
+host:port is where the browsers reach it: it listens on that host (only a port, like 8080, = every interface).
+It talks to every Gateway in the config. With HTTPS_ENABLED=true it serves HTTPS, with the certificate and key of SSL_CERT and SSL_KEY, and
 a second plain-HTTP port (HTTP_REDIRECT_PORT, 0 = none) redirects to it.
 """
 
@@ -37,6 +37,7 @@ if __name__ == "__main__":
         int(config.get("LOG_BACKUPS")),
     )
     port = int(me.rpartition(":")[2])
+    host = me.rpartition(":")[0] or "0.0.0.0"
     if config.get("HTTPS_ENABLED").lower() == "true":
         # HTTPS: the browser then also uses wss:// for the statistics and the session cookie gets the Secure flag
         certificate = Path(__file__).parent.parent / config.get("SSL_CERT")
@@ -50,13 +51,13 @@ if __name__ == "__main__":
             # ponytail: read at start only; a second uvicorn server in a daemon thread, no signal handling of its own
             redirect_server = uvicorn.Server(
                 uvicorn.Config(
-                    create_redirect_app(port), host="0.0.0.0", port=redirect_port, log_config=None, server_header=False
+                    create_redirect_app(port), host=host, port=redirect_port, log_config=None, server_header=False
                 )
             )
             threading.Thread(target=redirect_server.run, name="http-redirect", daemon=True).start()
         uvicorn.run(
             create_app(config),
-            host="0.0.0.0",
+            host=host,
             port=port,
             log_config=None,
             ssl_certfile=certificate,
@@ -64,4 +65,4 @@ if __name__ == "__main__":
             server_header=False,
         )
     else:
-        uvicorn.run(create_app(config), host="0.0.0.0", port=port, log_config=None, server_header=False)
+        uvicorn.run(create_app(config), host=host, port=port, log_config=None, server_header=False)
