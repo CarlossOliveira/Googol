@@ -3,10 +3,12 @@
 Run from app/:  shared/.venv/bin/python services/frontend/src/webserver.py [--config FILE] host:port
 The config is FILE, or frontend/resources/googol.properties without the flag.
 host:port is where the browsers reach it (it listens on that port on every interface). It talks to every Gateway in
-the config. With HTTPS_ENABLED=true it serves HTTPS, with the certificate and key of SSL_CERT and SSL_KEY.
+the config. With HTTPS_ENABLED=true it serves HTTPS, with the certificate and key of SSL_CERT and SSL_KEY, and
+a second plain-HTTP port (HTTP_REDIRECT_PORT, 0 = none) redirects to it.
 """
 
 import sys
+import threading
 from pathlib import Path
 
 import uvicorn
@@ -15,6 +17,7 @@ from services.common.config.config import Config
 from services.common.config.config_flag import split_config_flag
 from services.common.log.start_logging import start_logging
 from web.app import create_app
+from web.components.https_redirect import create_redirect_app
 
 #: The configuration file and the other arguments of the command line (``--config FILE`` is optional).
 config_path, args = split_config_flag(sys.argv[1:], Path(__file__).parent.parent / "resources" / "googol.properties")
@@ -42,8 +45,22 @@ if __name__ == "__main__":
             if not path.is_file():
                 print("HTTPS_ENABLED is true but %s does not exist (see googol.properties.example)" % path)
                 sys.exit(1)
+        redirect_port = int(config.get("HTTP_REDIRECT_PORT"))
+        if redirect_port != 0:
+            # ponytail: read at start only; a second uvicorn server in a daemon thread, no signal handling of its own
+            redirect_server = uvicorn.Server(
+                uvicorn.Config(
+                    create_redirect_app(port), host="0.0.0.0", port=redirect_port, log_config=None, server_header=False
+                )
+            )
+            threading.Thread(target=redirect_server.run, name="http-redirect", daemon=True).start()
         uvicorn.run(
-            create_app(config), host="0.0.0.0", port=port, log_config=None, ssl_certfile=certificate, ssl_keyfile=key,
+            create_app(config),
+            host="0.0.0.0",
+            port=port,
+            log_config=None,
+            ssl_certfile=certificate,
+            ssl_keyfile=key,
             server_header=False,
         )
     else:

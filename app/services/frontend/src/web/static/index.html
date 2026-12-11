@@ -4,25 +4,26 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:,">
-  <title>Indexar um URL · Googol</title>
+  <title>Googol</title>
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body class="home">
   <a class="skip" href="#content">Saltar para o conteúdo</a>
-  <header>
+  <main id="content" tabindex="-1" class="home">
+    <h1 class="logo" aria-label="Googol"><span>G</span><span>o</span><span>o</span><span>g</span><span>o</span><span>l</span></h1>
     <nav aria-label="Principal">
-      <a href="/" aria-current="page">Indexar</a>
+      <a href="/" aria-current="page">Indexar um URL</a>
       <a href="/search">Pesquisar</a>
       <a href="/stats">Estatísticas</a>
     </nav>
-  </header>
-  <main id="content" tabindex="-1" class="home">
-    <h1 class="logo" aria-label="Googol"><span>G</span><span>o</span><span>o</span><span>g</span><span>o</span><span>l</span></h1>
-    <form class="box" method="get" action="/search" role="search">
+    <form id="search-form" class="box" method="get" action="/search" role="search">
       <label class="visually-hidden" for="home-q">O que procura?</label>
       <input id="home-q" name="q" type="search" autocomplete="off" required>
       <input type="hidden" name="page" value="0">
-      <button type="submit" aria-label="Pesquisar">&#128269;</button>
+      <div class="buttons">
+        <button type="submit">Pesquisa Googol</button>
+        <button id="lucky" type="button">Estou com sorte</button>
+      </div>
     </form>
     <h2>Indexar um URL</h2>
     <p>O endereço é visitado e as ligações que tiver também são indexadas.</p>
@@ -32,8 +33,10 @@
       <button id="send" type="submit">Indexar</button>
     </form>
     <p id="message" class="message" hidden></p>
+    <p class="footer">&copy;2026 Googol</p>
   </main>
   <div id="status" class="visually-hidden" role="status" aria-live="polite"></div>
   <script type="module" src="/static/js/index.js"></script>
+  <script type="module" src="/static/js/lucky.js"></script>
 </body>
 </html>

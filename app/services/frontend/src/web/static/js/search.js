@@ -60,7 +60,9 @@ function draw(data, links, params) {
     for (const result of data.results) {
       list.append(drawResult(result));
     }
-    summary.textContent = "Resultados, página " + (params.page + 1);
+    const size = data.page_size || data.results.length;
+    const first = params.page * size + 1;
+    summary.textContent = "Web   Resultados " + first + " - " + (first + data.results.length - 1) + " para " + params.q + ".";
     summary.hidden = false;
     announce(data.results.length + " resultados na página " + (params.page + 1));
   }

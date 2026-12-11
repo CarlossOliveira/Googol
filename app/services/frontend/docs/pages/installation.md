@@ -31,7 +31,7 @@ O `host:port` é onde os browsers chegam ao servidor (ele escuta nessa porta, em
 
 ### HTTPS (opcional)
 
-Gera um certificado de teste (o comando está no `googol.properties.example`), põe `HTTPS_ENABLED=true` e reinicia. O servidor passa a servir HTTPS, as estatísticas usam `wss://` e o cookie da sessão ganha a marca `Secure`.
+Gera um certificado de teste (o comando está no `googol.properties.example`), põe `HTTPS_ENABLED=true` e reinicia. O servidor passa a servir HTTPS, as estatísticas usam `wss://` e o cookie da sessão ganha a marca `Secure`. Com `HTTP_REDIRECT_PORT` diferente de `0`, um pedido `http://` a essa porta é redirecionado para `https://`.
 
 ### Em duas máquinas
 
