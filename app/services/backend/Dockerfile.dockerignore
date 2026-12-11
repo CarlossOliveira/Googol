@@ -1,8 +1,0 @@
-# Build context is app/ (see the Dockerfile): send only what the image needs.
-*
-!services/backend/requirements.txt
-!services/backend/requirements.dev.txt
-!services/backend/src
-!shared/src
-**/__pycache__
-shared/src/stubs/proto/*_pb2*

@@ -89,20 +89,5 @@ Os scripts de `app/services/backend/resources/scripts/` (`build_docs.sh`, `deps.
 
 Configura o GitHub uma só vez: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 
----
-
-## Docker
-
-O `Dockerfile` está em `app/services/backend/` e o contexto do build é `app/` (junta o `src/` do backend com `app/shared/src/`). O `docker-compose.yaml` e o `Makefile` estão em `deployment/docker/`. Corre a partir dessa pasta:
-
-```bash
-make up       # gera o googol.properties do Docker, constrói a imagem e arranca 1 Gateway, 2 Barrels e 1 Downloader
-make client   # abre o menu de texto
-make logs     # segue os logs
-make down     # pára (os índices ficam nos volumes); make clean apaga também os volumes
-```
-
-O `make up` gera o `googol.properties` do Docker a partir do `.example`. Só `GATEWAYS` e `BARRELS` mudam, para os nomes dos serviços. O ficheiro não vai para o git. Para juntar uma instância, acrescenta o serviço ao compose e o seu `host:port` ao `Makefile`.
-
 <!-- navegação entre páginas -->
 [← Anterior: README](https://github.com/CarlossOliveira/Googol/blob/main/README.md) · [Seguinte: Visão geral →](overview.md)

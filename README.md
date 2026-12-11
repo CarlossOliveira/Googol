@@ -11,7 +11,7 @@ As páginas abaixo documentam o backend. O frontend tem a sua documentação à 
 
 | Página | O que tem |
 | ------ | --------- |
-| [Instalação e execução](app/services/backend/docs/pages/installation.md) | Requisitos, instalação, execução de cada processo, git hooks, Docker e geração da documentação |
+| [Instalação e execução](app/services/backend/docs/pages/installation.md) | Requisitos, instalação, execução de cada processo, git hooks e geração da documentação |
 | [Visão geral](app/services/backend/docs/pages/overview.md) | O resumo da arquitetura, o diagrama completo e o que cada parte faz |
 | [Fluxos e algoritmos](app/services/backend/docs/pages/flows.md) | Pesquisa, fila de URLs, reliable multicast, PeerSync, entrada e saída de Barrels e failover |
 | [Configuração](app/services/backend/docs/pages/configuration.md) | Todas as definições do `googol.properties` |
