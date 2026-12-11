@@ -7,7 +7,7 @@ already has, so a failed delivery can always be tried again from the start.
 
 A barrel that keeps failing is expelled from the pool after ``max_retries`` failures in a row, so that indexing goes
 on without it. Every ``probe_interval`` seconds the expelled barrel is asked its size, and the first time it answers
-it is back in the pool. The pages it missed meanwhile reach it through PeerSync (see Barrel), not from here.
+it is told to Resync and is back in the pool. The pages it missed meanwhile reach it through PeerSync (see Barrel).
 
 The buffer: a worker hands the Outbox a crawled page with ``submit`` and goes back to
 crawling; ``publishers`` threads deliver the buffered pages, up to ``batch_size`` (and ``batch_bytes``) of them in one call
@@ -331,7 +331,9 @@ class Outbox:
                 return False
             self.expelled[address] = now + self.probe_interval
         try:
-            self.stubs.get(address).Size(empty_pb2.Empty(), timeout=self.timeout)
+            stub = self.stubs.get(address)
+            stub.Size(empty_pb2.Empty(), timeout=self.timeout)
+            stub.Resync(empty_pb2.Empty(), timeout=self.timeout)  # it missed pages while out: PeerSync gets them
         except Exception:
             return False  # still down: the next probe is booked
         with self.lock:

@@ -69,6 +69,10 @@ service Barrel {
     rpc Fingerprints (google.protobuf.Empty) returns (FingerprintsResponse);
     rpc GroupUrls (GroupRequest) returns (UrlList);  // INVALID_ARGUMENT if the group is not in 0..255
     rpc GetPages (UrlList) returns (PageList);  // INVALID_ARGUMENT if more URLs than a batch; unknown URLs are skipped
+
+    // A Downloader calls it when it takes an expelled barrel back into its pool: the barrel runs a PeerSync round at
+    // once to get the pages it missed. It answers before the round ends.
+    rpc Resync (google.protobuf.Empty) returns (google.protobuf.Empty);
 }
 
 

@@ -1,7 +1,7 @@
 # Limitações conhecidas
 
 - **Um Barrel em baixo pára a indexação dos Downloaders** até eles o expulsarem, ao fim de `MAX_RETRIES` falhas. É uma escolha deliberada: consistência antes de disponibilidade. Depois o PeerSync dá consistência eventual. As pesquisas continuam.
-- Um Barrel atrasado só converge na ronda seguinte do PeerSync (até `SYNC_INTERVAL` s). Até lá, as pesquisas e as ligações usam os Barrels sincronizados. Se nenhum está sincronizado, são recusadas com "sistema a recuperar" e o cliente repete sozinho.
+- Um Barrel atrasado só converge quando corre uma ronda do PeerSync: no arranque ou quando um Downloader o readmite (`Resync`). Um Barrel que perdeu páginas sem ser expulso e sem reiniciar não as recupera sozinho. Até lá, as pesquisas e as ligações usam os Barrels sincronizados. Se nenhum está sincronizado, são recusadas com "sistema a recuperar" e o cliente repete sozinho.
 - A fila de URLs tem um limite (`MAX_QUEUE`). Com a fila cheia perdem-se links e o crawl pode ficar incompleto.
 - Os URLs aceites ficam num FIFO com teto (`MAX_SEEN`). A Gateway pergunta a um Barrel (`Known`) por um URL que esqueceu. Por isso só se descarrega outra vez um URL em trânsito (ainda sem commit) ou que falhou no download.
 - A fila de URLs e os URLs aceites vivem só na memória da Gateway e perdem-se se ela reiniciar. Cada Gateway tem a sua fila.

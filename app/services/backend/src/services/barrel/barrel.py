@@ -6,8 +6,9 @@ per barrel.
 Replication (reliable multicast): a Downloader worker sends each page to every barrel of its pool (IndexPage: stored
 as pending, the answer is the ACK) and only when ALL of them acked sends Commit, which makes it searchable there.
 A barrel outside that pool, added later, or expelled from the pool after failing, does not get those pages that way:
-PeerSync fetches them from the other barrels (every barrel in BARRELS), in a round at the start and every
-SYNC_INTERVAL seconds.
+PeerSync fetches them from the other barrels (every barrel in BARRELS). It only reintegrates a barrel: it runs at the
+start (until a round completes) and when a Downloader takes the barrel back into its pool and calls Resync. While
+all the barrels get every page by multicast, no sync round runs.
 
 Heartbeat: every HEARTBEAT_INTERVAL seconds, RegisterBarrel goes to every Gateway in the config (GATEWAYS), re-read at
 each round. None is sent until the first sync round has completed (right
@@ -48,7 +49,7 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
     """The Barrel service over one Index."""
 
     def __init__(self, address: str, path: str | Path, config: Config) -> None:
-        """Open the index and start the heartbeats and the sync rounds (the first round starts at once).
+        """Open the index and start the heartbeats and the sync thread (the first round starts at once).
 
         Args:
             config (Config): The configuration (BARREL_TIMEOUT, HEARTBEAT_INTERVAL, SYNC_INTERVAL, SYNC_BATCH,
@@ -82,6 +83,7 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
             reconnect_backoff,
         )
         self.ready = threading.Event()
+        self.resync = threading.Event()
         self.listed = True
         Periodic("heartbeat", float(config.get("HEARTBEAT_INTERVAL")), self._heartbeat).start()
         Periodic("save-stats", float(config.get("SEARCH_STATS_FLUSH")), self.save_search_stats).start()
@@ -107,7 +109,11 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
             return True
 
     def _sync_step(self) -> bool:
-        """Run one PeerSync round if this barrel is listed, then sleep until the next.
+        """Run a PeerSync round if this barrel is listed and needs one, then wait for the next reason to run.
+
+        A round is needed while the barrel is not ready (start, or listed again) and after a Resync request. With
+        neither, the thread only wakes every SYNC_INTERVAL seconds to check the membership. A round that does not
+        complete is tried again after SYNC_INTERVAL seconds.
 
         A barrel taken out of BARRELS disconnects: it stops syncing and stops being ready, even though its process
         keeps running. Listed again, it must complete a sync round before its heartbeats start again.
@@ -121,27 +127,40 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
                 log.info("listed in BARRELS: connected")
             else:
                 log.info("not in BARRELS: disconnected until it is listed again")
-        if listed:
-            self._sync_round()
-        else:
+        if not listed:
             self.ready.clear()
-        time.sleep(self.sync_interval)
+        elif self.resync.is_set() or not self.ready.is_set():
+            if not self._sync_round():
+                time.sleep(self.sync_interval)
+                return True
+        self.resync.wait(self.sync_interval)
         return True
 
-    def _sync_round(self) -> None:
+    def _sync_round(self) -> bool:
         """Run one PeerSync round. The first round that completes makes the barrel ready.
+
+        A Resync request that arrives during the round is kept for the next one; one that the round did not
+        satisfy (it did not complete) is kept too.
+
+        Returns:
+            bool: Whether the round completed.
 
         Never raises: a failed round is logged and tried again at the next step.
         """
+        requested = self.resync.is_set()
+        self.resync.clear()
         try:
             complete = self.peer_sync.run()
         except Exception:
             log.exception("sync round failed")
             complete = False
+        if requested and not complete:
+            self.resync.set()
         if complete and not self.ready.is_set():
             self.ready.set()
             log.info("synced: ready for searches")
             self._heartbeat()  # right away: no need to wait an interval before the Gateways use it
+        return complete
 
     def _heartbeat(self) -> None:
         """Send RegisterBarrel to every Gateway, once the first sync round has completed.
@@ -378,3 +397,12 @@ class Barrel(googol_pb2_grpc.BarrelServicer):
         for page in self.index.pages(list(request.urls)):
             pages.append(googol_pb2.Page(**page))
         return googol_pb2.PageList(pages=pages)
+
+    def Resync(self, request: empty_pb2.Empty, context: CallContext) -> empty_pb2.Empty:
+        """Ask for a PeerSync round at once: a Downloader took this barrel back into its pool after expelling it.
+
+        The call returns before the round ends.
+        """
+        log.info("resync requested")
+        self.resync.set()
+        return empty_pb2.Empty()

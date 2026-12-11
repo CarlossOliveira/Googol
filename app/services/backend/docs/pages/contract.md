@@ -60,13 +60,14 @@ gateway.Health(empty_pb2.Empty())  # estado de saúde
 | `IndexPages(PageList)` | passo 1 para várias páginas, numa só transação (o que os Downloaders usam)                                                                                           |
 | `CommitPages(urls)` | passo 2 para várias páginas, tudo ou nada: `NOT_FOUND` (e nada fica pesquisável) se o Barrel nunca recebeu uma delas                                                      |
 
-Entre Barrels (PeerSync, não são para os clientes):
+Entre Barrels (PeerSync, não são para os clientes) e o aviso dos Downloaders (`Resync`):
 
 | Método               | Descrição                                                                                                          |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `Fingerprints()`   | as 256 impressões digitais dos grupos de URLs confirmados (iguais = grupos iguais)                                 |
 | `GroupUrls(group)` | os URLs confirmados de um grupo; `INVALID_ARGUMENT` se o grupo não está entre 0 e 255                              |
 | `GetPages(urls)`   | as páginas inteiras desses URLs (as que não conhece são saltadas); `INVALID_ARGUMENT` se pedir mais de 10 de uma vez |
+| `Resync()`         | o Downloader chama-o quando readmite um Barrel expulso: o Barrel faz já uma ronda do PeerSync (responde antes de ela acabar) |
 
 ## Definição (`googol.proto`)
 

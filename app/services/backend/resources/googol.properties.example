@@ -34,7 +34,7 @@
 #
 # A dead Barrel stops the indexing of the Downloaders until MAX_RETRIES failures in a row expel it (or you remove it
 # from BARRELS); it comes back by itself when it answers again, and catches up with the pages it missed by fetching
-# them from the other Barrels (SYNC_INTERVAL).
+# them from the other Barrels when the Downloader readmits it (Resync) or when it restarts.
 
 GATEWAYS=localhost:10000
 BARRELS=localhost:8001,localhost:8002
@@ -224,8 +224,10 @@ BARREL_DATA=data
 # Most characters of a title or snippet a Barrel stores, whoever sent the page (a Downloader or another Barrel)
 MAX_TEXT=300
 
-# Seconds between the rounds in which a Barrel fetches from every other Barrel the pages it lacks (a new Barrel, or one
-# back after a failure). A Barrel only sends heartbeats once its first round has completed.
+# Seconds before a Barrel repeats a sync round that did not complete, and between its checks that it is still in
+# BARRELS. A round (the Barrel fetches from every other Barrel the pages it lacks) only runs at the start and when a
+# Downloader takes the Barrel back into its pool (Resync): there are no periodic rounds. A Barrel only sends
+# heartbeats once its first round has completed.
 SYNC_INTERVAL=30
 
 # Most pages a Barrel fetches from another in one request, and the most it answers in one. Every Barrel must use the

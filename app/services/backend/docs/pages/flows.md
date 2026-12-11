@@ -38,19 +38,19 @@ Um lote que falha repete-se inteiro. Repetir é seguro, porque o URL identifica 
 **Um Barrel em baixo pára a indexação dos Downloaders**, mas só durante algum tempo. As pesquisas continuam, sobre o que já tem commit.
 
 - Ao fim de `MAX_RETRIES` falhas seguidas, o Downloader **expulsa** o Barrel e a indexação continua com os outros. Conta-se no máximo uma falha por `ROUND_GAP`, porque os workers falham juntos.
-- A cada `PROBE_INTERVAL` segundos, o Downloader chama `Size` ao Barrel expulso. Quando ele responde, volta a receber páginas.
+- A cada `PROBE_INTERVAL` segundos, o Downloader chama `Size` ao Barrel expulso. Quando ele responde, o Downloader chama-lhe `Resync` (que lhe pede uma ronda do PeerSync) e ele volta a receber páginas.
 - Também podes tirar o endereço de `BARRELS` à mão, com o sistema a correr.
 - As páginas que o Barrel perdeu chegam-lhe pelo PeerSync.
 
 ## Recuperação e sincronização entre Barrels (PeerSync)
 
-Um Barrel novo, reposto de um ficheiro antigo ou expulso por um Downloader não tem as páginas que os outros têm. Por isso cada Barrel faz, no arranque e a cada `SYNC_INTERVAL` segundos, uma ronda com cada um dos outros Barrels (todos os de `BARRELS`):
+Um Barrel novo, reposto de um ficheiro antigo ou expulso por um Downloader não tem as páginas que os outros têm. O PeerSync só serve para **reintegrar** um Barrel: não há rondas periódicas, porque o reliable multicast já põe cada página em todos. Uma ronda corre no arranque (repete-se de `SYNC_INTERVAL` em `SYNC_INTERVAL` segundos até completar) e quando um Downloader readmite o Barrel e chama `Resync`. Em cada ronda, o Barrel fala com cada um dos outros (todos os de `BARRELS`):
 
 1. Os URLs confirmados dividem-se em 256 grupos (`hash64(url) % 256`, um hash de 64 bits igual em todas as máquinas, o `blake2b`). Cada grupo tem uma **impressão digital**, o XOR dos hashes dos seus URLs, guardada no ZODB na mesma transação do `commit`.
 2. O Barrel pede as 256 impressões do vizinho (`Fingerprints`) e só nos grupos diferentes pede os URLs (`GroupUrls`). Filtra os que lhe faltam e pede essas páginas, 10 de cada vez (`GetPages`). Cada página entra com `Index.add`, que também promove uma página que ficou só pendente (ACK dado, `Commit` nunca recebido).
 3. Como cada Barrel puxa dos outros o que lhe falta, todos convergem. O URL é a identidade da página e as páginas não mudam, por isso uma ronda pode ser repetida ou interrompida sem estragar nada. O que vem de outro Barrel é limpo como o que vem de um Downloader (URL seguro, texto sem caracteres de controlo, só links seguros).
 
-O heartbeat de um Barrel só começa depois da primeira ronda completa (um vizinho que não responde conta como saltado até à ronda seguinte; a primeira pergunta a cada vizinho, `Fingerprints`, só espera `SYNC_PROBE_TIMEOUT` segundos, por isso um vizinho em baixo atrasa pouco o primeiro heartbeat), por isso a Gateway não lhe manda pesquisas enquanto ele está a pôr-se em dia. Depois disso, se um Barrel vivo volta a ficar atrás dos outros (um que foi expulso e regressou, por exemplo), a Gateway **recusa as pesquisas e as ligações** com *"o sistema está a recuperar"* até os Barrels ficarem iguais (ver "Failover e heartbeats").
+O heartbeat de um Barrel só começa depois da primeira ronda completa (um vizinho que não responde conta como saltado até a ronda ser repetida; a primeira pergunta a cada vizinho, `Fingerprints`, só espera `SYNC_PROBE_TIMEOUT` segundos, por isso um vizinho em baixo atrasa pouco o primeiro heartbeat), por isso a Gateway não lhe manda pesquisas enquanto ele está a pôr-se em dia. Depois disso, se um Barrel vivo volta a ficar atrás dos outros (um que foi expulso e regressou, por exemplo), a Gateway **recusa as pesquisas e as ligações** com *"o sistema está a recuperar"* até os Barrels ficarem iguais (ver "Failover e heartbeats").
 
 ## Entrada e saída de Barrels
 

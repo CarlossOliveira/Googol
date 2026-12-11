@@ -195,6 +195,19 @@ class FlakyBarrel(googol_pb2_grpc.BarrelStub):
         self.answer("Size")
         return googol_pb2.SizeResponse(size=0)
 
+    def Resync(self, request: empty_pb2.Empty, timeout: float | None = None) -> empty_pb2.Empty:
+        """The request to catch up that a barrel gets when it is taken back into the pool.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            timeout (float | None): Ignored.
+
+        Returns:
+            google.protobuf.empty_pb2.Empty: Nothing.
+        """
+        self.answer("Resync")
+        return empty_pb2.Empty()
+
 
 class ExpulsionTest(unittest.TestCase):
     """A barrel that keeps failing leaves the pool so indexing goes on, and returns when it answers again."""
@@ -279,8 +292,8 @@ class ExpulsionTest(unittest.TestCase):
         self.assertEqual(self.b.calls, ["Size"])
         self.b.down = False
         self.b.calls.clear()
-        self.assertTrue(outbox.deliver(helpers.PAGE))  # probed (Size answers), back in the pool
-        self.assertEqual(self.b.calls, ["Size", "IndexPages", "CommitPages"])
+        self.assertTrue(outbox.deliver(helpers.PAGE))  # probed (Size answers), told to resync, back in the pool
+        self.assertEqual(self.b.calls, ["Size", "Resync", "IndexPages", "CommitPages"])
 
     def test_expelled_barrel_is_not_probed_before_the_interval(self) -> None:
         """Until probe_interval has passed, B is left alone even if it is back."""

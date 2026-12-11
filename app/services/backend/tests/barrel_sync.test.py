@@ -197,11 +197,20 @@ class NewBarrelTest(unittest.TestCase):
         self.assertEqual(self.b.index.size(), 5)
         self.assertEqual(self.b.index.fingerprints(), self.barrel_a.index.fingerprints())
 
-    def test_pages_that_arrive_later_are_fetched_in_a_later_round(self) -> None:
-        """A page A gets after B is ready reaches B at a following round, with nothing restarted."""
+    def test_no_round_runs_without_a_reason(self) -> None:
+        """Once ready, B does not sync by itself: a page A gets later stays missing until a Resync."""
         self.start_b()
         self.assertTrue(self.b.ready.wait(5))
         add_page(self.barrel_a, "http://site.test/late", "coimbra")
+        time.sleep(0.8)  # several SYNC_INTERVALs
+        self.assertEqual(self.b.index.size(), 5)
+
+    def test_resync_fetches_the_missed_pages(self) -> None:
+        """Resync (what a Downloader sends when it readmits B) makes B fetch what it missed, nothing restarted."""
+        self.start_b()
+        self.assertTrue(self.b.ready.wait(5))
+        add_page(self.barrel_a, "http://site.test/late", "coimbra")
+        self.b.Resync(empty_pb2.Empty(), CONTEXT)
         deadline = time.monotonic() + 5
         while self.b.index.size() < 6 and time.monotonic() < deadline:
             time.sleep(0.05)

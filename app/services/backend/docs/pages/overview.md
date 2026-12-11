@@ -138,7 +138,7 @@ flowchart LR
     CON -->|"Fingerprints de cada Barrel"| BR
 
     %% roxo: auto-recuperação
-    BR -->|"arranca uma ronda a cada SYNC_INTERVAL"| PS
+    BR -->|"arranca uma ronda no arranque e no Resync"| PS
     PS -->|"Fingerprints, GroupUrls, GetPages"| BR2
     PS -->|"add das páginas em falta"| IDX
 
