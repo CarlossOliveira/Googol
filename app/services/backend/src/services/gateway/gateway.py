@@ -41,7 +41,7 @@ from services.common.url.is_safe_url import MAX_URL_LENGTH, is_safe_url
 from services.common.url.site_of import site_of
 from services.gateway.components.barrel_info import BarrelInfo
 from services.gateway.components.consistency import Consistency
-from services.gateway.components.robots import MAX_ROBOTS_BYTES, ROBOTS_TTL, Robots
+from services.gateway.components.robots import MAX_ROBOTS_BYTES, MAX_SITES, ROBOTS_TTL, Robots
 from services.gateway.components.seen import Seen
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
@@ -81,6 +81,8 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         known_batch: int = 500,
         consistency_interval: float = 0,
         reconnect_backoff: float = RECONNECT_BACKOFF,
+        robots_max_sites: int = MAX_SITES,
+        max_search_page: int = 100000,
     ) -> None:
         """Start with an empty queue; the barrels listed now get one grace period before their first heartbeat.
 
@@ -100,7 +102,11 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
                 Search and Inlinks checks).
             reconnect_backoff (float): Seconds between two tries to reconnect to a barrel that is down, so one that
                 came back is reached at once.
+            robots_max_sites (int): Most sites whose robots.txt is kept (the oldest goes first).
+            max_search_page (int): Highest first page (from 0) a Search may ask for; a request past it gets no results,
+                the same answer as for a page after the last one, without making a barrel rank pages for nothing.
         """
+        self.max_search_page = max_search_page
         self.reconnect_backoff = reconnect_backoff
         self.barrel_timeout = barrel_timeout
         self.next_url_wait = next_url_wait
@@ -125,7 +131,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         for address in barrels():
             self._register(address)
         self.seen = Seen(max_seen)
-        self.robots = Robots(robots_ttl)
+        self.robots = Robots(robots_ttl, robots_max_sites)
         self.urls: queue.Queue[str] = queue.Queue(maxsize=max_queue)
 
     def _register(self, address: str) -> None:
@@ -436,7 +442,7 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         if len(request.query) > self.max_query_length:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "query too long")
         terms = words(request.query)
-        if not terms or request.page < 0:
+        if not terms or request.page < 0 or request.page > self.max_search_page:
             return googol_pb2.SearchResponse()
         if request.all:
             pages = self.max_search_pages
@@ -576,7 +582,14 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
     # --- barrels ---
 
     def RegisterBarrel(self, request: googol_pb2.RegisterBarrelRequest, context: CallContext) -> empty_pb2.Empty:
-        """Receive a barrel's heartbeat: the first one registers it, the next ones keep it alive (or bring it back)."""
+        """Receive a barrel's heartbeat: the first one registers it, the next ones keep it alive (or bring it back).
+
+        Raises:
+            grpc.RpcError: Through context.abort: INVALID_ARGUMENT if the address is not in BARRELS (each new address
+                would cost a channel and a thread, so a stranger could exhaust the Gateway).
+        """
+        if request.address not in self.assigned():
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "barrel not listed in BARRELS")
         self._register(request.address)
         return empty_pb2.Empty()
 

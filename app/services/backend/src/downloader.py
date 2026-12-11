@@ -85,6 +85,7 @@ if __name__ == "__main__":
         float(config.get("BARREL_TIMEOUT")),
         config.get("USER_AGENT"),
         float(config.get("ROBOTS_LOCAL_TTL")),
+        float(config.get("FETCH_DEADLINE")),
     )
     workers = []
     for i in range(worker_count):
@@ -106,6 +107,7 @@ if __name__ == "__main__":
             float(config.get("ROBOTS_LOCAL_TTL")),
             robots,
             float(config.get("RECONNECT_BACKOFF")),
+            float(config.get("FETCH_DEADLINE")),
         )
         worker.start()
         workers.append(worker)
@@ -120,7 +122,7 @@ if __name__ == "__main__":
             worker.stop()
         # a worker waiting for a URL, a robots.txt or a web server ends when that call does, at most this long
         wait = float(config.get("NEXT_URL_WAIT"))
-        wait += float(config.get("BARREL_TIMEOUT")) + 2 * float(config.get("FETCH_TIMEOUT"))
+        wait += float(config.get("BARREL_TIMEOUT")) + float(config.get("FETCH_DEADLINE"))
         for worker in workers:
             worker.join(timeout=wait)
         # no worker submits any more: the publishers deliver what is buffered once more and end

@@ -99,6 +99,14 @@ def one() -> int:
     return 1
 
 
+def two() -> int:
+    """Return 2, the default minimum of barrels.
+
+    Returns: 2.
+    """
+    return 2
+
+
 class FakeBarrel(googol_pb2_grpc.BarrelStub):
     """A BarrelStub that answers from memory, or fails.
 

@@ -18,7 +18,7 @@ import time
 from urllib.robotparser import RobotFileParser
 
 from services.common.url.site_of import site_of
-from services.downloader.components.web import USER_AGENT, fetch_robots
+from services.downloader.components.web import FETCH_DEADLINE, USER_AGENT, fetch_robots
 from stubs.proto import googol_pb2, googol_pb2_grpc
 
 #: This module's logger (the entry point decides where the logs go).
@@ -37,17 +37,20 @@ class RobotsCheck:
         rpc_timeout: float,
         user_agent: str = USER_AGENT,
         local_ttl: float = ROBOTS_LOCAL_TTL,
+        fetch_deadline: float = FETCH_DEADLINE,
     ) -> None:
         """Start with no rules.
 
         Args:
             fetch_timeout (float): Seconds a web server may take to send its robots.txt.
             local_ttl (float): Seconds the Downloader keeps the rules of a site.
+            fetch_deadline (float): Seconds the whole download of a robots.txt may take.
         """
         self.fetch_timeout = fetch_timeout
         self.rpc_timeout = rpc_timeout
         self.user_agent = user_agent
         self.local_ttl = local_ttl
+        self.fetch_deadline = fetch_deadline
         self.lock = threading.Lock()
         # ponytail: one entry per site, never evicted (rules are small); a size-limited cache for millions of sites
         self.rules: dict[str, tuple[RobotFileParser, float]] = {}
@@ -107,7 +110,7 @@ class RobotsCheck:
             text = answer.text
         else:
             try:
-                status, text = fetch_robots(site, self.fetch_timeout, self.user_agent)
+                status, text = fetch_robots(site, self.fetch_timeout, self.user_agent, self.fetch_deadline)
             except (OSError, ValueError) as e:  # URLError and timeouts are OSErrors
                 log.warning("robots.txt unavailable", extra={"site": site, "error": repr(e)})
                 return None

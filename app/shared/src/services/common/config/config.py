@@ -129,11 +129,18 @@ class Config:
                 line = line.strip()
                 if line and not line.startswith(("#", "!")):
                     key, _, value = line.partition("=")
-                    value = self._expand(value.strip(), key.strip(), path)
+                    value = self._expand(self._unquote(value.strip()), key.strip(), path)
                     if key.strip() == INCLUDE:
                         self._read_file((path.parent / value).resolve(), values, mtimes, [*chain, path])
                     else:
                         values[key.strip()] = value
+
+    @staticmethod
+    def _unquote(value: str) -> str:
+        """Remove one pair of matching ``"`` or ``'`` around a value; an unquoted value stays as it is."""
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            return value[1:-1]
+        return value
 
     @staticmethod
     def _expand(value: str, key: str, path: Path) -> str:

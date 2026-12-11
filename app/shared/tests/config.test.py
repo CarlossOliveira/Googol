@@ -41,6 +41,20 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(self.config.get("URL"), "http://host:80/a=b")
         self.assertFalse(self.config.has("# a comment"))
 
+    def test_matching_quotes_around_a_value_are_removed(self) -> None:
+        """One pair of "" or '' is removed (spaces inside stay); other quotes stay."""
+        shared_helpers.write_config(
+            self.path,
+            'Q1="Mozilla/5.0 (X11; Linux)"\nQ2=\'  a b  \'\nQ3="x\'\nQ4=it\'s\nQ5=""\nQ6="\n',
+        )
+        config = Config(self.path)
+        self.assertEqual(config.get("Q1"), "Mozilla/5.0 (X11; Linux)")
+        self.assertEqual(config.get("Q2"), "  a b  ")
+        self.assertEqual(config.get("Q3"), "\"x'")
+        self.assertEqual(config.get("Q4"), "it's")
+        self.assertEqual(config.get("Q5"), "")
+        self.assertEqual(config.get("Q6"), '"')
+
     def test_get_list_drops_empty_items(self) -> None:
         """A comma-separated value becomes a list of stripped, non-empty items."""
         self.assertEqual(self.config.get_list("B"), ["x", "y", "z"])

@@ -65,6 +65,10 @@ PAGE_SIZE=10
 # far from the 4 MB of gRPC (a result is about 3 KB at the very most)
 MAX_SEARCH_PAGES=50
 
+# Highest first page (from 0) a Search may ask for; past it the Gateway answers with no results (a page after the last
+# one gives the same), so a huge page number does not make a Barrel rank pages for nothing
+MAX_SEARCH_PAGE=100000
+
 # URLs a Gateway remembers having accepted (a FIFO: the oldest are forgotten first). A URL it forgot is asked of a Barrel,
 # which says if it is already indexed. Bounds the Gateway's memory (about 200 bytes per URL)
 MAX_SEEN=1000000
@@ -119,6 +123,10 @@ DISCONNECT_CHECK=1
 # (server error, timeout) is skipped until it can
 ROBOTS_TTL=3600
 
+# Most sites whose robots.txt a Gateway keeps; past it the one published longest ago is dropped, so nobody can fill the
+# Gateway's memory by publishing many sites (RPC PublishRobots)
+ROBOTS_MAX_SITES=10000
+
 # Seconds between two checks, by a Gateway, that its live Barrels hold the same pages (it compares their fingerprints).
 # While two checks in a row find them different, Search and Inlinks are refused with "system recovering" until the
 # Barrels catch up with each other (SYNC_INTERVAL). One difference alone is ignored: the Barrels differ for a few
@@ -151,9 +159,9 @@ GATEWAY_RETRY=1
 BARREL_WAIT_MAX=30
 
 # (Re-read at every delivery: change it with the system running.)
-# Fewest Barrels that must be listed in BARRELS for a Downloader to deliver pages. With fewer it keeps the pages in its
-# buffer and retries, so the system is never configured as a unicast. With enough listed, a delivery goes to the ones
-# that are not expelled, even if only one is left (its pages are searchable on the live Barrels until the others sync)
+# Fewest Barrels the pool must keep. With fewer listed in BARRELS, or fewer not expelled, a Downloader keeps the pages
+# in its buffer and retries. A failing Barrel is expelled only if at least this many stay: with 2 of 2, when one goes
+# down indexing stops and waits for it (no expulsion). With more Barrels than this, the extra ones can be expelled
 MIN_BARRELS=2
 
 # Failures in a row (at most one counted per ROUND_GAP) after which a Downloader stops writing to a Barrel (expels it)
@@ -175,6 +183,10 @@ PUBLISH_BATCH_BYTES=2000000
 
 # Seconds before a web server that does not answer counts as a dead link (also the wait for a robots.txt)
 FETCH_TIMEOUT=10
+
+# Seconds one whole download may take, body included (a page or a robots.txt). FETCH_TIMEOUT only limits each wait for
+# data, so a server sending one byte at a time would hold a worker for as long as it likes; past this the page is a dead link
+FETCH_DEADLINE=60
 
 # Seconds to pause between the tries of a download that got a temporary server error (502, 503, 504), one pause per
 # retry: "1,2" is two retries. Empty means no retries.

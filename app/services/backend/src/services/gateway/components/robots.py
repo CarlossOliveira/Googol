@@ -17,6 +17,9 @@ ROBOTS_TTL = 3600
 #: size the standard gives, and the same one the workers read.
 MAX_ROBOTS_BYTES = 500 * 1024
 
+#: Most sites kept when the caller does not say (``ROBOTS_MAX_SITES`` in googol.properties).
+MAX_SITES = 10000
+
 
 class Robots:
     """The robots.txt that the workers published, by site.
@@ -24,11 +27,16 @@ class Robots:
     Thread-safe: every call of the Gateway shares one.
     """
 
-    def __init__(self, ttl: float = ROBOTS_TTL) -> None:
-        """Start with nothing; the workers fill it in as they meet new sites."""
+    def __init__(self, ttl: float = ROBOTS_TTL, max_sites: int = MAX_SITES) -> None:
+        """Start with nothing; the workers fill it in as they meet new sites.
+
+        Args:
+            ttl (float): Seconds a site's robots.txt is kept.
+            max_sites (int): Most sites kept; past it the one published longest ago is dropped (anyone who can call
+                PublishRobots could otherwise fill the Gateway's memory with sites).
+        """
         self.ttl = ttl
-        # ponytail: one entry per site, never evicted (the body is at most 500 KiB, usually a few hundred bytes); a
-        # size-limited cache if a crawl reaches millions of sites
+        self.max_sites = max_sites
         self.files: dict[str, tuple[int, str, float]] = {}
         self.lock = threading.Lock()
 
@@ -61,5 +69,8 @@ class Robots:
         else:
             return False
         with self.lock:
+            self.files.pop(site, None)  # a dict keeps insertion order: the oldest publication is the first key
             self.files[site] = (status, body, time.monotonic() + self.ttl)
+            while len(self.files) > self.max_sites:
+                del self.files[next(iter(self.files))]
         return True

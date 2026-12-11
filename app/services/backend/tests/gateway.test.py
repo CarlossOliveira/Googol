@@ -32,6 +32,7 @@ class GatewayArgs(TypedDict, total=False):
     max_seen: int
     known_batch: int
     max_search_pages: int
+    max_search_page: int
     consistency_interval: float
     max_queue: int
 
@@ -494,6 +495,14 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(search(self.gateway, "coimbra", -1), [])
         self.assertEqual(self.barrel.searched, [])
 
+    def test_page_past_the_limit_asks_nobody(self) -> None:
+        """A first page above MAX_SEARCH_PAGE gives nothing and the Barrels do not rank pages for it."""
+        gateway = make_gateway({"a:1": self.barrel}, max_search_page=5)
+        self.assertEqual(search(gateway, "coimbra", 6), [])
+        self.assertEqual(self.barrel.searched, [])
+        search(gateway, "coimbra", 5)
+        self.assertEqual(len(self.barrel.searched), 1)
+
     def test_query_too_long_is_refused(self) -> None:
         """A query over MAX_QUERY_LENGTH is refused with INVALID_ARGUMENT."""
         with self.assertRaises(helpers.Aborted) as error:
@@ -580,9 +589,12 @@ class FailoverTest(unittest.TestCase):
         self.assertEqual(len(search(gateway, "x")), 1)
 
     def test_barrel_not_assigned_is_not_used(self) -> None:
-        """A Barrel that sends heartbeats but is not assigned to this Gateway is ignored."""
+        """A heartbeat from an address not in BARRELS is refused: no stub, no thread, no Barrel counted."""
         gateway = make_gateway({"a:1": helpers.FakeBarrel(helpers.results(1))})
-        gateway.RegisterBarrel(googol_pb2.RegisterBarrelRequest(address="c:3"), CONTEXT)
+        with self.assertRaises(helpers.Aborted) as error:
+            gateway.RegisterBarrel(googol_pb2.RegisterBarrelRequest(address="c:3"), CONTEXT)
+        self.assertEqual(error.exception.code, grpc.StatusCode.INVALID_ARGUMENT)
+        self.assertNotIn("c:3", gateway.barrels)
         self.assertEqual(gateway.Health(empty_pb2.Empty(), CONTEXT)["barrels"], 1)
 
     def test_barrel_added_while_running(self) -> None:

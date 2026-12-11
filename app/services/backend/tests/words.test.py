@@ -35,6 +35,11 @@ class WordsTest(unittest.TestCase):
         query = words("UNIVERSIDADE  de coimbra")
         self.assertEqual(page[1:4], query)
 
+    def test_accent_written_in_two_ways_is_one_word(self) -> None:
+        """One accented letter, as one character or as a letter plus a combining accent, is one word (NFC)."""
+        self.assertEqual(words("cafe\u0301"), words("caf\u00e9"))
+        self.assertEqual(words("cafe\u0301"), ["caf\u00e9"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -33,6 +33,10 @@ class CleanTextTest(unittest.TestCase):
         self.assertEqual(clean_text("", 10), "")
         self.assertEqual(clean_text(" \n\t ", 10), "")
 
+    def test_composed_form(self) -> None:
+        """The same text written with a combining accent is stored in the composed form."""
+        self.assertEqual(clean_text("cafe\u0301", 20), "caf\u00e9")
+
 
 if __name__ == "__main__":
     unittest.main()

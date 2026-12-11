@@ -60,6 +60,18 @@ class RobotsTest(unittest.TestCase):
         robots.store(SITE, 404, "")
         self.assertEqual(robots.get(SITE + "/page"), (404, ""))
 
+    def test_oldest_site_goes_when_the_cap_is_reached(self) -> None:
+        """Past ``max_sites`` the site published longest ago is dropped, so nobody can fill the memory."""
+        robots = Robots(max_sites=2)
+        robots.store("http://a.test", 200, RULES)
+        robots.store("http://b.test", 200, RULES)
+        robots.store("http://a.test", 200, RULES)  # published again: now the newest
+        robots.store("http://c.test", 200, RULES)
+        self.assertEqual(len(robots.files), 2)
+        self.assertIsNone(robots.get("http://b.test/x"))
+        self.assertIsNotNone(robots.get("http://a.test/x"))
+        self.assertIsNotNone(robots.get("http://c.test/x"))
+
 
 if __name__ == "__main__":
     unittest.main()

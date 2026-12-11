@@ -247,8 +247,8 @@ class Outbox:
         if len(listed) < self.min_barrels():
             return False  # fewer replicas configured than the minimum: never a unicast, the caller retries
         addresses = self._active(listed)
-        if not addresses:
-            return False  # every listed barrel is expelled: nowhere to keep the pages
+        if not addresses or len(addresses) < self.min_barrels():
+            return False  # too few barrels in the pool: the pages stay in the buffer until one is back
         messages = []
         urls: list[str] = []
         for page in pages:
@@ -344,8 +344,11 @@ class Outbox:
     def _failed(self, address: str) -> None:
         """Count a failure of a barrel, and expel it when it reaches max_retries in a row.
 
-        Failures less than ``round_gap`` seconds after the last counted one are not counted again.
+        Failures less than ``round_gap`` seconds after the last counted one are not counted again. A barrel is never
+        expelled if the barrels left would be fewer than ``min_barrels``: indexing then waits for it to come back.
         """
+        listed = self.addresses()
+        minimum = self.min_barrels()
         with self.lock:
             now = time.monotonic()
             last = self.last_failure.get(address)
@@ -355,6 +358,12 @@ class Outbox:
             count = self.failures.get(address, 0) + 1
             self.failures[address] = count
             if count < self.max_retries:
+                return
+            remaining = 0
+            for other in listed:
+                if other != address and other not in self.expelled:
+                    remaining += 1
+            if remaining < minimum:
                 return
             self.expelled[address] = now + self.probe_interval
         log.warning("barrel expelled from the pool", extra={"barrel": address, "failures": count})

@@ -292,16 +292,25 @@ class ExpulsionTest(unittest.TestCase):
         self.assertTrue(outbox.deliver(helpers.PAGE))
         self.assertEqual(self.b.calls, [])
 
-    def test_with_every_barrel_expelled_nothing_is_delivered(self) -> None:
-        """If all barrels are out the delivery is False and nobody is called (until a probe is due)."""
+    def test_the_last_barrels_are_never_expelled(self) -> None:
+        """With min_barrels 1 and both barrels down, only one is expelled: the other stays and is retried."""
         outbox = self.make(1, 1000)
         self.a.down = True
         self.b.down = True
-        self.assertFalse(outbox.deliver(helpers.PAGE))  # A fails first: expelled
-        self.assertFalse(outbox.deliver(helpers.PAGE))  # B fails: expelled
-        before = len(self.a.calls) + len(self.b.calls)
-        self.assertFalse(outbox.deliver(helpers.PAGE))
-        self.assertEqual(len(self.a.calls) + len(self.b.calls), before)
+        self.assertFalse(outbox.deliver(helpers.PAGE))  # A fails first: expelled (B stays)
+        self.assertFalse(outbox.deliver(helpers.PAGE))  # B fails: not expelled, it is the last one
+        self.assertEqual(list(outbox.expelled), ["a:1"])
+
+    def test_no_expulsion_below_min_barrels(self) -> None:
+        """With min_barrels 2 and two barrels, B going down stops indexing: B is never expelled, A is not served."""
+        outbox = self.make(1, 1000)
+        outbox.min_barrels = helpers.two
+        self.b.down = True
+        for _ in range(3):
+            self.assertFalse(outbox.deliver(helpers.PAGE))
+        self.assertEqual(outbox.expelled, {})
+        self.b.down = False
+        self.assertTrue(outbox.deliver(helpers.PAGE))  # B is back: indexing resumes by itself
 
 
 class BufferTest(unittest.TestCase):
@@ -538,7 +547,7 @@ class MinimumBarrelsTest(unittest.TestCase):
     def test_a_listed_barrel_that_is_expelled_does_not_stop_the_delivery(self) -> None:
         """With two barrels listed and one expelled, the pages go to the live one only."""
         events: list[tuple[str, str]] = []
-        outbox = Outbox(lambda: ["a:1", "b:2"], 1, 1000, 30)
+        outbox = Outbox(lambda: ["a:1", "b:2"], 1, 1000, 30, min_barrels=helpers.one)
         outbox.stubs = helpers.FakeStubs({"a:1": RecordingBarrel("a", events), "b:2": RecordingBarrel("b", events)})
         outbox.expelled["b:2"] = float("inf")
         self.assertTrue(outbox.deliver(helpers.PAGE))

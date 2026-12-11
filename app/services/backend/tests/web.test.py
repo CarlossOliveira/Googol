@@ -1,8 +1,16 @@
 """Tests of web: downloading a page (fetch) and extracting what the Barrels index (parse, BeautifulSoup)."""
 
+import io
+import socket
+import threading
+import time
 import unittest
+from http.client import HTTPResponse
+from typing import cast
 from unittest import mock
+from http.client import HTTPMessage
 from urllib.error import HTTPError, URLError
+from urllib.request import Request
 
 import helpers
 
@@ -172,6 +180,146 @@ class FetchTest(unittest.TestCase):
     def test_non_ascii_url_is_percent_encoded(self) -> None:
         """A URL with accents is requested percent-encoded."""
         self.assertEqual(fetch(self.base + "/Página", 5), "<html>accent</html>")
+
+
+class SlowServerTest(unittest.TestCase):
+    """A server that sends its body one byte at a time must not hold a worker: the whole download has a deadline."""
+
+    def setUp(self) -> None:
+        """Start a server that sends the headers at once and then one byte every 0.05 s."""
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(5)
+        self.base = "http://127.0.0.1:%d" % self.listener.getsockname()[1]
+        self.stop = threading.Event()
+        thread = threading.Thread(target=self.serve, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(self.listener.close)
+        self.addCleanup(self.stop.set)
+
+    def serve(self) -> None:
+        """Answer every connection with a 200 and a body that arrives very slowly."""
+        self.listener.settimeout(0.2)
+        while not self.stop.is_set():
+            try:
+                connection, _ = self.listener.accept()
+            except OSError:
+                continue
+            with connection:
+                try:
+                    connection.recv(4096)
+                    connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n")
+                    while not self.stop.is_set():
+                        connection.sendall(b"x")
+                        time.sleep(0.05)
+                except OSError:
+                    pass
+
+    def test_slow_body_is_cut_at_the_deadline(self) -> None:
+        """Every wait is far below ``timeout``, yet the download ends near ``deadline`` seconds (TimeoutError)."""
+        started = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            fetch(self.base + "/", 5, deadline=0.5)
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_slow_robots_is_cut_at_the_deadline(self) -> None:
+        """The same goes for a robots.txt."""
+        started = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            web.fetch_robots(self.base, 5, deadline=0.5)
+        self.assertLess(time.monotonic() - started, 2)
+
+
+class ReadWithinTest(unittest.TestCase):
+    """_read_within reads up to a limit and gives up at the deadline."""
+
+    class Fake:
+        """A response that gives ``size`` bytes, ``block`` at a time, each after ``pause`` seconds."""
+
+        def __init__(self, size: int, block: int = 10, pause: float = 0) -> None:
+            """Remember how much there is and how fast it comes."""
+            self.left = size
+            self.block = block
+            self.pause = pause
+
+        def read1(self, amount: int) -> bytes:
+            """Return the next piece."""
+            time.sleep(self.pause)
+            piece = min(self.left, self.block, amount)
+            self.left -= piece
+            return b"x" * piece
+
+    def read(self, fake: "ReadWithinTest.Fake", limit: int, deadline: float) -> bytes:
+        """Call _read_within on a fake response."""
+        return web._read_within(cast(HTTPResponse, fake), limit, deadline, time.monotonic())
+
+    def test_reads_everything_up_to_the_end(self) -> None:
+        """A fast body arrives complete."""
+        self.assertEqual(len(self.read(self.Fake(95), 1000, 5)), 95)
+
+    def test_stops_at_the_limit(self) -> None:
+        """No more than ``limit`` bytes are kept."""
+        self.assertEqual(len(self.read(self.Fake(1000), 100, 5)), 100)
+
+    def test_gives_up_at_the_deadline(self) -> None:
+        """A body that is still coming when the deadline passes raises TimeoutError."""
+        with self.assertRaises(TimeoutError):
+            self.read(self.Fake(1000, block=1, pause=0.02), 1000, 0.1)
+
+
+class RedirectTest(unittest.TestCase):
+    """SafeRedirect follows a redirect only to a safe URL and never from a public site to a private address."""
+
+    PRIVATE_HOSTS = ("internal.test", "localhost")
+
+    def setUp(self) -> None:
+        """Decide by host name which hosts count as private, so no DNS is needed."""
+        patcher = mock.patch.object(web, "_is_private", side_effect=self.is_private)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.handler = web.SafeRedirect()
+
+    def is_private(self, host: str) -> bool:
+        """Say whether a test host name is private."""
+        return host in self.PRIVATE_HOSTS
+
+    def redirect(self, origin: str, target: str) -> object:
+        """Ask the handler about a 302 from ``origin`` to ``target``."""
+        return self.handler.redirect_request(Request(origin), io.BytesIO(), 302, "Found", HTTPMessage(), target)
+
+    def test_public_to_private_is_refused(self) -> None:
+        """A public page that redirects to an internal address is a dead link (HTTPError 302)."""
+        for target in ("http://internal.test/admin", "http://localhost:8080/"):
+            with self.assertRaises(HTTPError, msg=target) as caught:
+                self.redirect("http://public.test/x", target)
+            self.assertEqual(caught.exception.code, 302)
+
+    def test_unsafe_target_is_refused(self) -> None:
+        """A redirect to another scheme (ftp, file) or with a user:password part is refused."""
+        for target in ("ftp://public.test/f", "file:///etc/passwd", "http://u:p@public.test/"):
+            with self.assertRaises(HTTPError, msg=target):
+                self.redirect("http://public.test/x", target)
+
+    def test_public_to_public_is_followed(self) -> None:
+        """A normal redirect gives the new request."""
+        self.assertIsNotNone(self.redirect("http://public.test/x", "http://other.test/y"))
+
+    def test_private_to_private_is_followed(self) -> None:
+        """A page already on a private host may redirect inside it (the local test pages do)."""
+        self.assertIsNotNone(self.redirect("http://localhost/x", "http://internal.test/y"))
+
+
+class IsPrivateTest(unittest.TestCase):
+    """_is_private recognises addresses that are not on the public Internet."""
+
+    def test_addresses(self) -> None:
+        """Loopback, private and link-local addresses are private; a public one is not; an unresolvable name is."""
+        for host in ("127.0.0.1", "10.1.2.3", "192.168.0.1", "169.254.169.254", "::1"):
+            self.assertTrue(web._is_private(host), host)
+        self.assertFalse(web._is_private("8.8.8.8"))
+        with mock.patch.object(socket, "getaddrinfo", side_effect=OSError):
+            self.assertTrue(web._is_private("no-such-host.invalid"))
 
 
 class FetchRobotsTest(unittest.TestCase):

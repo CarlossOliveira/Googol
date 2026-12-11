@@ -64,6 +64,23 @@ class IsSafeUrlTest(unittest.TestCase):
         for value in (None, 123, b"http://example.com", ["http://example.com"]):
             self.assertFalse(is_safe_url(value), repr(value))
 
+    def test_rejects_malformed_hosts(self) -> None:
+        """Empty or too long labels, percent escapes, backslashes and the like in the host are refused."""
+        for url in (
+            "http://a..b/",
+            "http://.example.com/",
+            "http://exa%2fmple.com/",
+            "http://exa\\mple.com/",
+            "http://" + "a" * 64 + ".com/",
+            "http://" + ".".join(["abcdefghi"] * 30) + "/",
+        ):
+            self.assertFalse(is_safe_url(url), url)
+
+    def test_accepts_ip_addresses_and_the_root_dot(self) -> None:
+        """IPv4, IPv6 and a name ending in a dot are valid hosts."""
+        for url in ("http://127.0.0.1:8080/", "http://[::1]/", "http://example.com./"):
+            self.assertTrue(is_safe_url(url), url)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -40,6 +40,7 @@ BARRELS=localhost:9101,localhost:9102,localhost:9105
 | `HEARTBEAT_INTERVAL`  | Segundos entre heartbeats dos Barrels; 3 em falta = morto                                                                                    | `5`    |
 | `BARREL_TIMEOUT`      | Segundos até uma chamada gRPC a um Barrel ou Gateway contar como falhada                                                                    | `5`    |
 | `FETCH_TIMEOUT`       | Segundos até um servidor Web que não responde contar como link morto                                                                       | `10`   |
+| `FETCH_DEADLINE`      | Segundos que um descarregamento inteiro (corpo incluído) pode demorar; passado o prazo a página é link morto (o `FETCH_TIMEOUT` só limita cada espera por dados) | `60` |
 
 Limites e pausas, lidos no arranque de cada processo. No código ficam só os valores que são o formato dos dados ou do protocolo, como os 256 grupos do PeerSync:
 
@@ -47,6 +48,7 @@ Limites e pausas, lidos no arranque de cada processo. No código ficam só os va
 | ---------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------- |
 | `PAGE_SIZE`          | Gateway, cliente    | Resultados por página de uma pesquisa (a Gateway e o cliente têm de usar o mesmo valor)                                  | `10`  |
 | `MAX_SEARCH_PAGES`   | Gateway             | Mais páginas que um `Search` devolve de uma vez (um pedido de mais páginas, ou de `all`, é cortado a este valor)         | `50`  |
+| `MAX_SEARCH_PAGE`    | Gateway             | Maior primeira página (a contar de 0) que uma `Search` pode pedir; acima dela a resposta é vazia, como para uma página depois da última | `100000` |
 | `MAX_SEEN`           | Gateway             | URLs que a Gateway se lembra de ter aceitado (FIFO: esquece os mais antigos). Um URL esquecido que volta é perguntado a um Barrel | `1000000` |
 | `KNOWN_BATCH`        | Gateway, Barrel     | Mais URLs numa chamada `Known` da Gateway a um Barrel (o Barrel recusa mais com `INVALID_ARGUMENT`)                      | `500` |
 | `SEARCH_FETCH_PAGES` | cliente             | Páginas que o cliente pede em cada chamada `Search` e guarda em memória (as setas só chamam a Gateway ao passar do que tem) | `5`   |
@@ -63,6 +65,7 @@ Limites e pausas, lidos no arranque de cada processo. No código ficam só os va
 | `FETCH_RETRY_CODES`  | Downloader          | Códigos de erro HTTP tratados como temporários (repetidos segundo `FETCH_RETRY_PAUSES`); os outros são link morto         | `502,503,504` |
 | `USER_AGENT`         | Downloader          | `User-Agent` enviado aos servidores Web (e o que as regras do `robots.txt` são lidas para)                               | `Mozilla/5.0 (...)` |
 | `ROBOTS_TTL`         | Gateway             | Segundos que a Gateway guarda o `robots.txt` de um site (publicado pelos Downloaders); passado o prazo, um worker descarrega-o e publica-o outra vez | `3600` |
+| `ROBOTS_MAX_SITES`   | Gateway             | Máximo de sites cujo `robots.txt` a Gateway guarda; ao passar, sai o publicado há mais tempo (ninguém consegue encher a memória publicando sites) | `10000` |
 | `ROBOTS_LOCAL_TTL`   | Downloader          | Segundos que o Downloader (todos os seus workers partilham a cache) guarda as regras do `robots.txt` de um site antes de voltar a perguntar à Gateway (menor que `ROBOTS_TTL`) | `300` |
 | `CONSISTENCY_INTERVAL` | Gateway           | Segundos entre duas verificações de que os Barrels vivos têm as mesmas páginas; duas seguidas com diferenças tiram o Barrel atrasado das pesquisas (só se nenhum está sincronizado é que `Search` e `Inlinks` são recusados com "sistema a recuperar"); 0 = verifica em cada pedido | `2` |
 | `SEARCH_STATS_TOP`   | Barrel              | Quantas das pesquisas mais comuns um Barrel devolve em `SearchStats` (a Gateway soma as de todos e mostra as 10 primeiras) | `100` |
@@ -82,7 +85,7 @@ Definições da recuperação de Barrels, lidas no arranque de cada processo:
 | `SYNC_BATCH`     | Páginas que um Barrel pede a outro de cada vez (e que responde de cada vez); todos os Barrels têm de usar o mesmo valor    | `10`  |
 | `SYNC_PROBE_TIMEOUT` | Segundos que um Barrel espera pela primeira pergunta de uma ronda (`Fingerprints`): um vizinho em baixo custa isto, não o `BARREL_TIMEOUT` | `2`   |
 | `RECONNECT_BACKOFF` | Segundos entre tentativas de religar a um processo em baixo (todos os tipos). Sem isto o gRPC espera cada vez mais, até 120 s | `1`   |
-| `MIN_BARRELS`    | Menos Barrels listados em `BARRELS` do que isto e o Downloader não entrega: guarda as páginas e repete. Com os suficientes listados, entrega aos não expulsos, mesmo que seja só um. Relido a cada entrega, sem reiniciar | `2`   |
+| `MIN_BARRELS`    | Mínimo de Barrels no conjunto. Menos listados em `BARRELS`, ou menos não expulsos, e o Downloader não entrega: guarda as páginas e repete. Um Barrel que falha só é expulso se ficarem pelo menos `MIN_BARRELS` (com 2 de 2, se um cai, a indexação pára e espera por ele). Relido a cada entrega | `2`   |
 | `MAX_RETRIES`    | Falhas seguidas (no máximo uma contada por `ROUND_GAP`) ao fim das quais um Downloader expulsa um Barrel                    | `5`   |
 | `ROUND_GAP`      | Segundos: falhas de um Barrel mais juntas do que isto contam como uma (os workers de um Downloader falham juntos)           | `1`   |
 | `PROBE_INTERVAL` | Segundos entre as sondagens com que um Downloader vê se um Barrel expulso já voltou                                         | `30`  |

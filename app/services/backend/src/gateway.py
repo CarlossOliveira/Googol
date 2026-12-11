@@ -66,6 +66,8 @@ if __name__ == "__main__":
         int(config.get("KNOWN_BATCH")),
         float(config.get("CONSISTENCY_INTERVAL")),
         float(config.get("RECONNECT_BACKOFF")),
+        int(config.get("ROBOTS_MAX_SITES")),
+        int(config.get("MAX_SEARCH_PAGE")),
     )
     limit = int(config.get("GATEWAY_MAX_THREADS"))
     server = grpc.server(

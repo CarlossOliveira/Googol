@@ -328,15 +328,6 @@ button[disabled],
   font: inherit;
 }
 
-.pages {
-  font-size: 1.4rem;
-}
-
-.pages a,
-.pages strong {
-  padding: 0 0.05em;
-}
-
 .pager [aria-disabled="true"] {
   color: var(--muted);
 }

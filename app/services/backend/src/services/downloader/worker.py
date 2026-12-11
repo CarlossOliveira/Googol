@@ -35,6 +35,7 @@ from services.downloader.components.web import (
     MAX_WORDS,
     RETRY_CODES,
     RETRY_PAUSES,
+    FETCH_DEADLINE,
     USER_AGENT,
     fetch,
     parse,
@@ -67,6 +68,7 @@ class Worker(Loop):
         robots_local_ttl: float = ROBOTS_LOCAL_TTL,
         robots: RobotsCheck | None = None,
         reconnect_backoff: float = RECONNECT_BACKOFF,
+        fetch_deadline: float = FETCH_DEADLINE,
     ) -> None:
         """Create the thread; start() runs it.
 
@@ -83,12 +85,14 @@ class Worker(Loop):
             robots (RobotsCheck | None): The robots.txt rules, shared with the other workers of the Downloader, so a
                 site costs one Gateway call for all of them. None: the worker makes its own.
             reconnect_backoff (float): Seconds between two tries to reconnect to a Gateway that is down.
+            fetch_deadline (float): Seconds a whole download may take, body included (``fetch_timeout`` is per wait).
         """
         super().__init__(name, self.step)
         self.gateways = gateways
         self.gateway_stubs = Stubs(googol_pb2_grpc.GatewayStub, reconnect_backoff)
         self.outbox = outbox
         self.fetch_timeout = fetch_timeout
+        self.fetch_deadline = fetch_deadline
         self.rpc_timeout = rpc_timeout
         self.next_url_wait = next_url_wait
         self.gateway_retry = gateway_retry
@@ -100,7 +104,7 @@ class Worker(Loop):
         self.max_snippet = max_snippet
         self.max_url_length = max_url_length
         if robots is None:
-            robots = RobotsCheck(fetch_timeout, rpc_timeout, user_agent, robots_local_ttl)
+            robots = RobotsCheck(fetch_timeout, rpc_timeout, user_agent, robots_local_ttl, fetch_deadline)
         self.robots = robots
         self.turn = 0
         self.stopping = threading.Event()
@@ -170,6 +174,7 @@ class Worker(Loop):
                 self.retry_codes,
                 self.user_agent,
                 self.max_url_length,
+                self.fetch_deadline,
             )
             if html is None:
                 return
