@@ -89,6 +89,7 @@ if __name__ == "__main__":
         print("HTTPS_ENABLED is false: --http ADDRESS is required")
         sys.exit(1)
     http_address, https_address = parsed
+    shutdown_timeout = int(config.get("SHUTDOWN_TIMEOUT"))
     start_logging(
         Path(__file__).parent.parent / config.get("LOG_DIR"),
         "web",
@@ -113,6 +114,7 @@ if __name__ == "__main__":
                     port=port_of(http_address),
                     log_config=None,
                     server_header=False,
+                    timeout_graceful_shutdown=shutdown_timeout,
                 )
             )
             threading.Thread(target=redirect_server.run, name="http-redirect", daemon=True).start()
@@ -124,6 +126,7 @@ if __name__ == "__main__":
             ssl_certfile=certificate,
             ssl_keyfile=key,
             server_header=False,
+            timeout_graceful_shutdown=shutdown_timeout,
         )
     else:
         uvicorn.run(
@@ -132,4 +135,5 @@ if __name__ == "__main__":
             port=port_of(http_address),
             log_config=None,
             server_header=False,
+            timeout_graceful_shutdown=shutdown_timeout,
         )
