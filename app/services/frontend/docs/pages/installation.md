@@ -24,14 +24,14 @@ Depois edita `app/services/frontend/resources/googol.properties`: pelo menos `GA
 A partir da pasta `app/`, com o backend a correr:
 
 ```bash
-shared/.venv/bin/python services/frontend/src/webserver.py 0.0.0.0:8000
+shared/.venv/bin/python services/frontend/src/webserver.py --http 0.0.0.0:8000
 ```
 
 O `host:port` é onde os browsers chegam ao servidor (ele escuta nesse `host`; só com a porta, como `8000`, escuta em todas as interfaces). Abre `http://<máquina>:8000/`. Podes arrancar vários servidores Web, mas cada um tem as suas sessões (ver [Limitações conhecidas](limitations.md)).
 
 ### HTTPS (opcional)
 
-Gera um certificado de teste (o comando está no `googol.properties.example`), põe `HTTPS_ENABLED=true` e reinicia. O servidor passa a servir HTTPS, as estatísticas usam `wss://` e o cookie da sessão ganha a marca `Secure`. Com HTTPS ligado o arranque usa `--http` e `--https` (`... src/webserver.py --http 8000 --https 172.20.10.4:8443`): o servidor serve o site na porta `https` e a porta `http` redireciona para ela (sem `--http` não há redirecionamento).
+Gera um certificado de teste (o comando está no `googol.properties.example`), põe `HTTPS_ENABLED=true` e reinicia. O servidor passa a servir HTTPS, as estatísticas usam `wss://` e o cookie da sessão ganha a marca `Secure`. Com HTTPS ligado o arranque usa `--http` e `--https` (`... src/webserver.py --http 8000 --https 172.20.10.4:8443`): o servidor serve o site na porta `https` e a porta `http` redireciona para ela (sem `--http` não há redirecionamento). Cada endereço leva sempre a sua flag; com `HTTPS_ENABLED=false`, `--https` é um erro.
 
 ### Em duas máquinas
 

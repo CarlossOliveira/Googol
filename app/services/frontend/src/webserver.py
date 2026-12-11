@@ -1,11 +1,11 @@
 """Entry point of the Googol Web server: the HTTP front end of the Gateways.
 
-Run from app/:  shared/.venv/bin/python services/frontend/src/webserver.py [--config FILE] ADDRESS
-                shared/.venv/bin/python services/frontend/src/webserver.py [--config FILE] --http ADDRESS --https ADDRESS
+Run from app/:  shared/.venv/bin/python services/frontend/src/webserver.py [--config FILE] [--http ADDRESS] [--https ADDRESS]
 The config is FILE, or frontend/resources/googol.properties without the flag.
-ADDRESS is ``host:port`` or only a port (every interface). With HTTPS_ENABLED=false give one ADDRESS (or ``--http``):
-it serves the site in plain HTTP. With HTTPS_ENABLED=true give ``--https`` (certificate and key of SSL_CERT and
-SSL_KEY) and, to redirect plain HTTP to it, ``--http`` too. It talks to every Gateway in the config.
+ADDRESS is ``host:port`` or only a port (every interface); an address always needs its flag. With HTTPS_ENABLED=false
+give only ``--http``: it serves the site in plain HTTP, and ``--https`` is an error. With HTTPS_ENABLED=true give
+``--https`` (certificate and key of SSL_CERT and SSL_KEY) and, to redirect plain HTTP to it, ``--http`` too. It talks
+to every Gateway in the config.
 """
 
 import sys
@@ -45,13 +45,12 @@ def is_address(text: str) -> bool:
 def parse_addresses(arguments: list[str]) -> tuple[str, str] | None:
     """Return the ``(http, https)`` addresses of the command line, ``""`` for the one not given.
 
-    Accepts one bare address (= ``--http``), or ``--http ADDRESS`` and ``--https ADDRESS`` (also ``--flag=ADDRESS``).
+    Accepts ``--http ADDRESS`` and ``--https ADDRESS`` (also ``--flag=ADDRESS``); a bare address is invalid.
 
     Returns:
         ``None`` if the arguments are not valid.
     """
     found: dict[str, str] = {}
-    bare: list[str] = []
     index = 0
     while index < len(arguments):
         argument = arguments[index]
@@ -65,15 +64,9 @@ def parse_addresses(arguments: list[str]) -> tuple[str, str] | None:
             if name in found or not is_address(value):
                 return None
             found[name] = value
-        elif argument.startswith("--") or not is_address(argument):
-            return None
         else:
-            bare.append(argument)
+            return None
         index += 1
-    if len(bare) > 1 or (bare and found):
-        return None
-    if bare:
-        return bare[0], ""
     if not found:
         return None
     return found.get("--http", ""), found.get("--https", "")
@@ -82,16 +75,18 @@ def parse_addresses(arguments: list[str]) -> tuple[str, str] | None:
 if __name__ == "__main__":
     https_enabled = config.get("HTTPS_ENABLED").lower() == "true"
     parsed = parse_addresses(args)
-    if (
-        parsed is None
-        or (https_enabled and parsed[1] == "")
-        or (not https_enabled and (parsed[0] == "" or parsed[1] != ""))
-    ):
-        if https_enabled:
-            print("HTTPS_ENABLED is true: python src/webserver.py [--config FILE] [--http ADDRESS] --https ADDRESS")
-        else:
-            print("HTTPS_ENABLED is false: python src/webserver.py [--config FILE] ADDRESS   (or --http ADDRESS)")
-        print("ADDRESS is host:port, or only a port (every interface)")
+    if parsed is None:
+        print("usage: python src/webserver.py [--config FILE] [--http ADDRESS] [--https ADDRESS]")
+        print("ADDRESS is host:port, or only a port (every interface); each needs its --http or --https")
+        sys.exit(1)
+    if https_enabled and parsed[1] == "":
+        print("HTTPS_ENABLED is true: --https ADDRESS is required (--http ADDRESS is optional, it redirects)")
+        sys.exit(1)
+    if not https_enabled and parsed[1] != "":
+        print("HTTPS_ENABLED is false: --https is not allowed, use only --http ADDRESS")
+        sys.exit(1)
+    if not https_enabled and parsed[0] == "":
+        print("HTTPS_ENABLED is false: --http ADDRESS is required")
         sys.exit(1)
     http_address, https_address = parsed
     start_logging(
