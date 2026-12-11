@@ -117,17 +117,23 @@ if __name__ == "__main__":
                     timeout_graceful_shutdown=shutdown_timeout,
                 )
             )
-            threading.Thread(target=redirect_server.run, name="http-redirect", daemon=True).start()
-        uvicorn.run(
-            create_app(config),
-            host=host_of(https_address),
-            port=port_of(https_address),
-            log_config=None,
-            ssl_certfile=certificate,
-            ssl_keyfile=key,
-            server_header=False,
-            timeout_graceful_shutdown=shutdown_timeout,
-        )
+            redirect_thread = threading.Thread(target=redirect_server.run, name="http-redirect", daemon=True)
+            redirect_thread.start()
+        try:
+            uvicorn.run(
+                create_app(config),
+                host=host_of(https_address),
+                port=port_of(https_address),
+                log_config=None,
+                ssl_certfile=certificate,
+                ssl_keyfile=key,
+                server_header=False,
+                timeout_graceful_shutdown=shutdown_timeout,
+            )
+        finally:
+            if http_address != "":
+                redirect_server.should_exit = True
+                redirect_thread.join(shutdown_timeout)
     else:
         uvicorn.run(
             create_app(config),
