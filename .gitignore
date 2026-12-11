@@ -12,7 +12,8 @@ __pycache__/
 *.pyd
 
 # Gitignore files
-*.gitignore*
+*.gitignore.*
+*.gitignore
 !/.gitignore
 
 # Environment files
