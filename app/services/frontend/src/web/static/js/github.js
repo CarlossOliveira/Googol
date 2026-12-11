@@ -3,10 +3,30 @@
 import { sendJson } from "./api.js";
 import { flowResult, githubMessage, loginPath, withoutFlowParam } from "./integrations.js";
 import { showMessage } from "./page.js";
+import { safeHref } from "./results.js";
 
 const section = document.getElementById("github");
 const button = document.getElementById("github-button");
 const message = document.getElementById("github-message");
+const files = document.getElementById("github-files");
+
+const STATUS_TEXT = { queued: "enviado", already_known: "já conhecido", failed: "falhou" };
+
+/** List the files that were asked for, each with what happened to it (text only, never HTML). */
+function drawFiles(list) {
+  files.replaceChildren();
+  for (const file of list) {
+    const item = document.createElement("li");
+    const link = document.createElement("a");
+    link.textContent = file.url;
+    link.href = safeHref(file.url) || "#";
+    link.rel = "noopener noreferrer";
+    const status = document.createElement("span");
+    status.textContent = " (" + (STATUS_TEXT[file.status] || file.status) + ")";
+    item.append(link, status);
+    files.append(item);
+  }
+}
 
 async function run(query) {
   button.disabled = true;
@@ -20,6 +40,9 @@ async function run(query) {
   }
   const shown = githubMessage(answer.status, answer.data, answer.error);
   showMessage(message, shown.text, shown.kind);
+  if (answer.status === 200 && answer.data !== null) {
+    drawFiles(answer.data.files);
+  }
 }
 
 /**

@@ -172,11 +172,11 @@ class IndexingTest(unittest.TestCase):
         self.assertIn("GATEWAYS", reply.json()["detail"])
 
     def test_index_page_has_the_form(self) -> None:
-        """RF-IDX-01: ``/`` is the static page with the labelled form and the live region."""
+        """RF-IDX-01: ``/`` is the static page with the labelled search box and Indexar button and the live region."""
         page: TestClient = self.client
         reply = page.get("/")
         self.assertEqual(reply.status_code, 200)
-        for part in ('id="index-form"', 'for="url"', 'id="message"', 'role="status"', "/static/js/index.js"):
+        for part in ('id="search-form"', 'for="q"', 'id="send"', 'id="message"', 'role="status"', "/static/js/index.js"):
             self.assertIn(part, reply.text)
 
 

@@ -359,3 +359,29 @@ th {
     order: 3;
   }
 }
+
+.layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.layout main {
+  flex: 1 1 30rem;
+  min-width: 0;
+}
+
+#github {
+  flex: 0 1 20rem;
+  margin: 0.5rem 1rem 0;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.github-files {
+  padding-left: 1.2rem;
+  font-size: 0.85rem;
+}

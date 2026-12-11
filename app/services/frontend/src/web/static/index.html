@@ -12,25 +12,18 @@
   <main id="content" tabindex="-1" class="home">
     <h1 class="logo" aria-label="Googol"><span>G</span><span>o</span><span>o</span><span>g</span><span>o</span><span>l</span></h1>
     <nav aria-label="Principal">
-      <a href="/" aria-current="page">Indexar um URL</a>
-      <a href="/search">Pesquisar</a>
+      <a href="/" aria-current="page">Pesquisar</a>
       <a href="/stats">Estatísticas</a>
     </nav>
     <form id="search-form" class="box" method="get" action="/search" role="search">
-      <label class="visually-hidden" for="home-q">O que procura?</label>
-      <input id="home-q" name="q" type="search" autocomplete="off" required>
+      <label class="visually-hidden" for="q">O que procura?</label>
+      <input id="q" name="q" type="search" autocomplete="off" required>
       <input type="hidden" name="page" value="0">
       <div class="buttons">
+        <button id="send" type="button">Indexar</button>
         <button type="submit">Pesquisa Googol</button>
         <button id="lucky" type="button">Estou com sorte</button>
       </div>
-    </form>
-    <h2>Indexar um URL</h2>
-    <p>O endereço é visitado e as ligações que tiver também são indexadas.</p>
-    <form id="index-form" class="box">
-      <label class="visually-hidden" for="url">URL a indexar</label>
-      <input id="url" name="url" type="text" inputmode="url" autocomplete="off" placeholder="https://exemplo.pt/" required>
-      <button id="send" type="submit">Indexar</button>
     </form>
     <p id="message" class="message" hidden></p>
     <p class="footer">&copy;2026 Googol</p>

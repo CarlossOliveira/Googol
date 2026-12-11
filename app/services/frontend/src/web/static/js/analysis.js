@@ -6,12 +6,19 @@ import { analysisState } from "./integrations.js";
 const section = document.getElementById("analysis");
 const text = document.getElementById("analysis-text");
 
-/** Ask for the analysis of a page of results and show it as plain text (never as HTML). */
-export async function initAnalysis(query, page) {
+/** Ask for the analysis of a query once (always from its first page) and show it as plain text (never as HTML). Other pages reuse it. */
+export async function initAnalysis(query) {
+  const key = "analysis:" + query;
+  const saved = sessionStorage.getItem(key);
+  if (saved !== null) {
+    text.textContent = saved;
+    section.hidden = false;
+    return;
+  }
   section.hidden = false;
   section.setAttribute("aria-busy", "true");
   text.textContent = "A gerar a análise…";
-  const path = "/api/analysis?" + new URLSearchParams({ q: query, page: String(page) }).toString();
+  const path = "/api/analysis?" + new URLSearchParams({ q: query, page: "0" }).toString();
   const answer = await sendJson("GET", path, undefined, 60000);
   section.removeAttribute("aria-busy");
   const state = analysisState(answer.status, answer.data, answer.error);
@@ -20,4 +27,7 @@ export async function initAnalysis(query, page) {
     return;
   }
   text.textContent = state.text;
+  if (state.kind === "text") {
+    sessionStorage.setItem(key, state.text);
+  }
 }

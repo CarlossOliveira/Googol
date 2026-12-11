@@ -1,16 +1,14 @@
-// The "index a URL" page: sends the form by AJAX, without reloading the page.
+// The "Indexar" button of the search box: sends the typed URL by AJAX, without reloading the page.
 
 import { sendJson } from "./api.js";
 import { checkUrl, messageFor } from "./indexing.js";
 import { showMessage } from "./page.js";
 
-const form = document.getElementById("index-form");
-const input = document.getElementById("url");
+const input = document.getElementById("q");
 const button = document.getElementById("send");
 const message = document.getElementById("message");
 
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
+button.addEventListener("click", async () => {
   const problem = checkUrl(input.value);
   if (problem !== null) {
     showMessage(message, problem, "error");

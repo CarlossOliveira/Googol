@@ -16,13 +16,14 @@
       <input id="q" name="q" type="search" autocomplete="off" required>
       <input type="hidden" name="page" value="0">
       <button type="submit">Pesquisa Googol</button>
+      <button id="send" type="button">Indexar</button>
     </form>
     <nav aria-label="Principal">
-      <a href="/">Indexar</a>
-      <a href="/search" aria-current="page">Pesquisar</a>
+      <a href="/" aria-current="page">Pesquisar</a>
       <a href="/stats">Estatísticas</a>
     </nav>
   </header>
+  <div class="layout">
   <main id="content" tabindex="-1">
     <h1 class="visually-hidden">Pesquisar</h1>
     <p id="message" class="message" hidden></p>
@@ -33,14 +34,17 @@
     <h2 id="summary" tabindex="-1" hidden></h2>
     <ol id="results" class="results" aria-live="polite"></ol>
     <nav id="pager" class="pager" aria-label="Páginas de resultados"></nav>
-    <section id="github" aria-labelledby="github-title" hidden>
-      <h2 id="github-title">Indexar ficheiros do GitHub</h2>
-      <p>Procura estes termos em ficheiros de repositórios do GitHub e indexa até 5. Pede sessão no GitHub (OAuth 2.0).</p>
-      <button id="github-button" type="button">Indexar ficheiros do GitHub</button>
-      <p id="github-message" class="message" hidden></p>
-    </section>
   </main>
+  <aside id="github" aria-labelledby="github-title" hidden>
+    <h2 id="github-title">Indexar ficheiros do GitHub</h2>
+    <p>Procura estes termos em ficheiros de repositórios do GitHub e indexa até 5. Pede sessão no GitHub (OAuth 2.0).</p>
+    <button id="github-button" type="button">Indexar ficheiros do GitHub</button>
+    <p id="github-message" class="message" hidden></p>
+    <ul id="github-files" class="github-files"></ul>
+  </aside>
+  </div>
   <div id="status" class="visually-hidden" role="status" aria-live="polite"></div>
   <script type="module" src="/static/js/search.js"></script>
+  <script type="module" src="/static/js/index.js"></script>
 </body>
 </html>

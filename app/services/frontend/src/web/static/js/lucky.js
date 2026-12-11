@@ -4,7 +4,7 @@ import { sendJson } from "./api.js";
 import { apiSearchPath, safeHref, searchPath } from "./results.js";
 
 const button = document.getElementById("lucky");
-const input = document.getElementById("home-q");
+const input = document.getElementById("q");
 
 async function feelLucky() {
   const q = input.value.trim();

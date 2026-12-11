@@ -94,7 +94,7 @@ async function load() {
   summary.focus();
   initGithub(params.q);
   if (answer.data.results.length > 0) {
-    initAnalysis(params.q, params.page);
+    initAnalysis(params.q);
   }
 }
 
