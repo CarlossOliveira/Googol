@@ -5,7 +5,7 @@ import { sendJson } from "./api.js";
 import { initAnalysis } from "./analysis.js";
 import { initGithub } from "./github.js";
 import { announce, showMessage } from "./page.js";
-import { apiSearchPath, errorText, inlinksPath, pagerTargets, readParams, safeHref } from "./results.js";
+import { apiSearchPath, errorText, inlinksPath, pagerTargets, readParams, searchPath, safeHref } from "./results.js";
 
 const input = document.getElementById("q");
 const message = document.getElementById("message");
@@ -50,6 +50,33 @@ function drawPagerLink(text, target) {
   return link;
 }
 
+/** The "Goooogol" of the pages: one "o" per page known so far (the Barrels do not count the total). */
+function drawPageNumbers(params, hasNext) {
+  const wrap = document.createElement("span");
+  wrap.className = "pages";
+  wrap.append("G");
+  const last = hasNext ? params.page + 1 : params.page;
+  for (let page = 0; page <= last; page++) {
+    const label = String(page + 1);
+    if (page === params.page) {
+      const here = document.createElement("strong");
+      here.textContent = "o";
+      here.title = "Página " + label;
+      here.setAttribute("aria-current", "page");
+      wrap.append(here);
+    } else {
+      const link = document.createElement("a");
+      link.href = searchPath(params.q, page);
+      link.textContent = "o";
+      link.title = "Página " + label;
+      link.setAttribute("aria-label", "Página " + label);
+      wrap.append(link);
+    }
+  }
+  wrap.append("gol");
+  return wrap;
+}
+
 function draw(data, links, params) {
   list.replaceChildren();
   pager.replaceChildren();
@@ -70,7 +97,11 @@ function draw(data, links, params) {
   const hasNext = links.next !== undefined;
   const targets = pagerTargets(params.q, params.page, hasPrevious, hasNext);
   if (hasPrevious || hasNext) {
-    pager.append(drawPagerLink("← Anterior", targets.previous), drawPagerLink("Seguinte →", targets.next));
+    pager.append(
+      drawPagerLink("← Anterior", targets.previous),
+      drawPageNumbers(params, hasNext),
+      drawPagerLink("Seguinte →", targets.next),
+    );
   }
 }
 

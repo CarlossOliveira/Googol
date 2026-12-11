@@ -120,7 +120,7 @@ def github_router(
 
     @router.post("/api/github/index")
     def index(request: Request, body: GithubIndexRequest) -> dict[str, object]:
-        """Index up to ``GITHUB_FILES`` files of GitHub that contain the terms (401 if the user must sign in)."""
+        """Index up to ``GITHUB_FILES`` new files of GitHub that contain the terms (401 if the user must sign in)."""
         if not github.enabled:
             raise ApiError(
                 503,
@@ -143,10 +143,14 @@ def github_router(
                 data.pop("github_token", None)
             raise
         results: list[dict[str, str]] = []
+        queued = 0
         for url in urls:
+            if queued == files.settings.files:
+                break
             try:
                 api.index_url(url)
                 results.append({"url": url, "status": "queued"})
+                queued += 1
             except ApiError as error:
                 if error.code in STOP_CODES:
                     raise

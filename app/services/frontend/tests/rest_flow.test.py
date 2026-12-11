@@ -82,12 +82,12 @@ class RestFlowTest(unittest.TestCase):
         self.assertEqual(sorted(self.stack.search("gitword")), expected)
         self.assertEqual(len(self.client.get("/api/search", params={"q": "gitword"}).json()["results"]), 5)
 
-    def test_asking_again_finds_them_already_known(self) -> None:
-        """I-GH-02: the same request again counts the five as already known and queues nothing."""
+    def test_asking_again_queues_only_new_files(self) -> None:
+        """I-GH-02: the same request again counts the five as already known and queues the two that are left."""
         self.sign_in(self.client)
         self.assertEqual(self.client.post("/api/github/index", json={"q": "gitword"}).json()["queued"], 5)
         again = self.client.post("/api/github/index", json={"q": "gitword"}).json()
-        self.assertEqual((again["queued"], again["already_known"], again["failed"]), (0, 5, 0))
+        self.assertEqual((again["queued"], again["already_known"], again["failed"]), (2, 5, 0))
 
     def test_the_analysis_reads_what_the_system_found(self) -> None:
         """I-AI-01: the AI is asked about the real results of a search, and its text comes back."""

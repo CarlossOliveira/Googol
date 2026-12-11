@@ -78,9 +78,9 @@ class GithubFilesTest(unittest.TestCase):
         self.assertEqual(call.headers["x-github-api-version"], "2026-03-10")
         self.assertEqual(call.query["q"], ["universidade coimbra"])
 
-    def test_at_most_five_files_and_they_are_page_addresses(self) -> None:
-        """R-GH-05: 30 items give 5, 3 give 3, none give none; each address is the file's page on GitHub (HTML)."""
-        for count, expected in ((30, 5), (3, 3), (0, 0)):
+    def test_every_file_is_a_candidate_and_they_are_page_addresses(self) -> None:
+        """R-GH-05: every item is a candidate (the controller stops at 5 new); each address is the file's page (HTML)."""
+        for count, expected in ((30, 30), (3, 3), (0, 0)):
             self.server.script("GET", "/search/code", Reply(200, items(count)))
             self.assertEqual(len(self.search()), expected, count)
         self.server.script("GET", "/search/code", Reply(200, items(2)))
@@ -291,12 +291,12 @@ class IndexFilesTest(FakeGithubSite):
         self.assertEqual(call.headers["authorization"], "Bearer " + TOKEN)
 
     def test_known_files_are_counted_not_failed(self) -> None:
-        """I-GH-02: a file the Gateway already knows does not fail the flow."""
+        """I-GH-02: files the Gateway already knows are counted, not failed, and five new ones are still queued."""
         self.sign_in()
         self.gateway.known = {"https://github.com/o/r/blob/sha/f1.txt", "https://github.com/o/r/blob/sha/f3.txt"}
         status, body = self.index()
         self.assertEqual(status, 200)
-        self.assertEqual((body["queued"], body["already_known"], body["failed"]), (3, 2, 0))
+        self.assertEqual((body["queued"], body["already_known"], body["failed"]), (5, 2, 0))
 
     def test_no_files_is_not_an_error(self) -> None:
         """R-GH-05: GitHub finding nothing is an answer with an empty list."""

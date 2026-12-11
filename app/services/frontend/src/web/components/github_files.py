@@ -38,7 +38,7 @@ class GithubFiles:
         return html_url
 
     def search(self, token: str, terms: str) -> list[str]:
-        """Return the addresses of the pages of up to ``files`` files that contain the terms.
+        """Return the addresses of the pages of the files that contain the terms (the caller takes what it needs).
 
         Args:
             token (str): The user's OAuth access token (it goes in the ``Authorization`` header only).
@@ -53,7 +53,7 @@ class GithubFiles:
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": self.settings.api_version,
         }
-        params = {"q": terms, "per_page": str(min(100, self.settings.files * 4))}
+        params = {"q": terms, "per_page": "100"}
         try:
             answer = self.rest.request("GET", self.settings.api_url + "/search/code", headers=headers, params=params)
         except RestError as error:
@@ -88,7 +88,7 @@ class GithubFiles:
         return self.pick(answer.text)
 
     def pick(self, text: str) -> list[str]:
-        """Return the first ``files`` safe page addresses of a search answer (items that are not files are skipped)."""
+        """Return the safe page addresses of a search answer (items that are not files are skipped)."""
         try:
             data = json.loads(text)
         except ValueError as error:
@@ -109,6 +109,4 @@ class GithubFiles:
             page = self.page_url(item.get("html_url")) if isinstance(item, dict) else None
             if page is not None and is_safe_url(page) and page not in urls:
                 urls.append(page)
-            if len(urls) == self.settings.files:
-                break
         return urls
