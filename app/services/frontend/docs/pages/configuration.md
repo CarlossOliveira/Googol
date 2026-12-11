@@ -39,7 +39,6 @@ GATEWAYS=localhost:9090,localhost:9091
 | `HTTPS_ENABLED` | `true` serve HTTPS (as estatísticas usam `wss://` e o cookie é `Secure`); `false` serve HTTP | `false` |
 | `SSL_CERT` | Caminho do certificado PEM, relativo a `app/services/frontend/`. Só se lê com `HTTPS_ENABLED=true` | `data/secrets/cert.pem` |
 | `SSL_KEY` | Caminho da chave privada PEM, igual ao anterior. `data/` está fora do git, por isso a chave nunca vai para o repositório | `data/secrets/key.pem` |
-| `HTTP_REDIRECT_PORT` | Porta HTTP simples que responde a todos os pedidos com um redirecionamento (308) para o HTTPS. `0` = sem redirecionamento. Só se usa com `HTTPS_ENABLED=true` e lê-se no arranque | `0` |
 
 ## Sessões
 

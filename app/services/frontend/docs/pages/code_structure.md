@@ -16,7 +16,7 @@ app/services/frontend/   (dentro de app/services/; reutiliza o código do backen
 ├── tests/                                 # *.test.py (unittest), js/ (node --test), e2e/ (Playwright, à mão) e run_all.sh
 ├── data/                                  # logs em data/logs e certificados em data/secrets (fora do git)
 └── src/
-    ├── webserver.py                       # arranque do servidor: python src/webserver.py host:port
+    ├── webserver.py                       # arranque do servidor: python src/webserver.py ADDRESS | --http A --https A
     └── web/                               # o pacote (um web.py colidiria com ele)
         ├── app.py                         # camada 3: create_app liga controladores e peças
         ├── controllers/                   # camada 3: uma rota (ou um par) por ficheiro

@@ -1,10 +1,11 @@
 """Entry point of the Googol Web server: the HTTP front end of the Gateways.
 
-Run from app/:  shared/.venv/bin/python services/frontend/src/webserver.py [--config FILE] host:port
+Run from app/:  shared/.venv/bin/python services/frontend/src/webserver.py [--config FILE] ADDRESS
+                shared/.venv/bin/python services/frontend/src/webserver.py [--config FILE] --http ADDRESS --https ADDRESS
 The config is FILE, or frontend/resources/googol.properties without the flag.
-host:port is where the browsers reach it: it listens on that host (only a port, like 8080, = every interface).
-It talks to every Gateway in the config. With HTTPS_ENABLED=true it serves HTTPS, with the certificate and key of SSL_CERT and SSL_KEY, and
-a second plain-HTTP port (HTTP_REDIRECT_PORT, 0 = none) redirects to it.
+ADDRESS is ``host:port`` or only a port (every interface). With HTTPS_ENABLED=false give one ADDRESS (or ``--http``):
+it serves the site in plain HTTP. With HTTPS_ENABLED=true give ``--https`` (certificate and key of SSL_CERT and
+SSL_KEY) and, to redirect plain HTTP to it, ``--http`` too. It talks to every Gateway in the config.
 """
 
 import sys
@@ -24,21 +25,83 @@ config_path, args = split_config_flag(sys.argv[1:], Path(__file__).parent.parent
 #: The configuration, re-read when the file changes.
 config = Config(config_path)
 
+
+def host_of(address: str) -> str:
+    """Return the host of ``host:port``, or ``0.0.0.0`` (every interface) if there is only a port."""
+    return address.rpartition(":")[0] or "0.0.0.0"
+
+
+def port_of(address: str) -> int:
+    """Return the port of ``host:port``."""
+    return int(address.rpartition(":")[2])
+
+
+def is_address(text: str) -> bool:
+    """Tell whether ``text`` is ``host:port`` or a port, with the port in 1..65535."""
+    port = text.rpartition(":")[2]
+    return port.isdigit() and 1 <= int(port) <= 65535
+
+
+def parse_addresses(arguments: list[str]) -> tuple[str, str] | None:
+    """Return the ``(http, https)`` addresses of the command line, ``""`` for the one not given.
+
+    Accepts one bare address (= ``--http``), or ``--http ADDRESS`` and ``--https ADDRESS`` (also ``--flag=ADDRESS``).
+
+    Returns:
+        ``None`` if the arguments are not valid.
+    """
+    found: dict[str, str] = {}
+    bare: list[str] = []
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        name, equals, value = argument.partition("=")
+        if name in ("--http", "--https"):
+            if equals == "":
+                if index + 1 >= len(arguments):
+                    return None
+                value = arguments[index + 1]
+                index += 1
+            if name in found or not is_address(value):
+                return None
+            found[name] = value
+        elif argument.startswith("--") or not is_address(argument):
+            return None
+        else:
+            bare.append(argument)
+        index += 1
+    if len(bare) > 1 or (bare and found):
+        return None
+    if bare:
+        return bare[0], ""
+    if not found:
+        return None
+    return found.get("--http", ""), found.get("--https", "")
+
+
 if __name__ == "__main__":
-    if len(args) != 1:
-        print("usage: python src/webserver.py [--config FILE] host:port")
+    https_enabled = config.get("HTTPS_ENABLED").lower() == "true"
+    parsed = parse_addresses(args)
+    if (
+        parsed is None
+        or (https_enabled and parsed[1] == "")
+        or (not https_enabled and (parsed[0] == "" or parsed[1] != ""))
+    ):
+        if https_enabled:
+            print("HTTPS_ENABLED is true: python src/webserver.py [--config FILE] [--http ADDRESS] --https ADDRESS")
+        else:
+            print("HTTPS_ENABLED is false: python src/webserver.py [--config FILE] ADDRESS   (or --http ADDRESS)")
+        print("ADDRESS is host:port, or only a port (every interface)")
         sys.exit(1)
-    me = args[0]
+    http_address, https_address = parsed
     start_logging(
         Path(__file__).parent.parent / config.get("LOG_DIR"),
         "web",
-        me,
+        https_address or http_address,
         int(config.get("LOG_MAX_BYTES")),
         int(config.get("LOG_BACKUPS")),
     )
-    port = int(me.rpartition(":")[2])
-    host = me.rpartition(":")[0] or "0.0.0.0"
-    if config.get("HTTPS_ENABLED").lower() == "true":
+    if https_enabled:
         # HTTPS: the browser then also uses wss:// for the statistics and the session cookie gets the Secure flag
         certificate = Path(__file__).parent.parent / config.get("SSL_CERT")
         key = Path(__file__).parent.parent / config.get("SSL_KEY")
@@ -46,23 +109,32 @@ if __name__ == "__main__":
             if not path.is_file():
                 print("HTTPS_ENABLED is true but %s does not exist (see googol.properties.example)" % path)
                 sys.exit(1)
-        redirect_port = int(config.get("HTTP_REDIRECT_PORT"))
-        if redirect_port != 0:
-            # ponytail: read at start only; a second uvicorn server in a daemon thread, no signal handling of its own
+        if http_address != "":
+            # ponytail: a second uvicorn server in a daemon thread, no signal handling of its own
             redirect_server = uvicorn.Server(
                 uvicorn.Config(
-                    create_redirect_app(port), host=host, port=redirect_port, log_config=None, server_header=False
+                    create_redirect_app(port_of(https_address)),
+                    host=host_of(http_address),
+                    port=port_of(http_address),
+                    log_config=None,
+                    server_header=False,
                 )
             )
             threading.Thread(target=redirect_server.run, name="http-redirect", daemon=True).start()
         uvicorn.run(
             create_app(config),
-            host=host,
-            port=port,
+            host=host_of(https_address),
+            port=port_of(https_address),
             log_config=None,
             ssl_certfile=certificate,
             ssl_keyfile=key,
             server_header=False,
         )
     else:
-        uvicorn.run(create_app(config), host=host, port=port, log_config=None, server_header=False)
+        uvicorn.run(
+            create_app(config),
+            host=host_of(http_address),
+            port=port_of(http_address),
+            log_config=None,
+            server_header=False,
+        )

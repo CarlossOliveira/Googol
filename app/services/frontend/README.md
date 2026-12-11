@@ -49,7 +49,7 @@ $EDITOR app/services/frontend/resources/googol.properties           # pelo menos
 shared/.venv/bin/python services/frontend/src/webserver.py 0.0.0.0:8000
 ```
 
-Para usar outro ficheiro de configuração: `... src/webserver.py --config CAMINHO 0.0.0.0:8000`. Abrir `http://<máquina>:8000/`. Para HTTPS, gerar o certificado de teste indicado no modelo, pôr `HTTPS_ENABLED=true` e reiniciar.
+Para usar outro ficheiro de configuração: `... src/webserver.py --config CAMINHO 0.0.0.0:8000`; com `HTTPS_ENABLED=true` usa `--http ENDEREÇO` (redireciona, opcional) e `--https ENDEREÇO`; ENDEREÇO é `ip:porta` ou só a porta. Abrir `http://<máquina>:8000/`. Para HTTPS, gerar o certificado de teste indicado no modelo, pôr `HTTPS_ENABLED=true` e reiniciar.
 
 ### Em duas máquinas (defesa)
 
