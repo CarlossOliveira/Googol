@@ -121,6 +121,7 @@ class FakeBarrel(googol_pb2_grpc.BarrelStub):
         search_seconds (float): Total time of those Searches; each one counts ``seconds_per_search``.
         seconds_per_search (float): The time each answered Search is said to have taken.
         prints (list[int]): The fingerprints Fingerprints answers (equal lists on two fakes: the same pages).
+        resyncs (int): How many Resync requests it received.
     """
 
     def __init__(
@@ -146,6 +147,7 @@ class FakeBarrel(googol_pb2_grpc.BarrelStub):
         self.search_seconds = 0.0
         self.seconds_per_search = 0.002
         self.prints = [0, 0, 0]
+        self.resyncs = 0
         self.changed = threading.Condition()
         self.version = 0
 
@@ -237,6 +239,19 @@ class FakeBarrel(googol_pb2_grpc.BarrelStub):
         if self.error is not None:
             raise self.error
         return googol_pb2.SizeResponse(size=len(self.results))
+
+    def Resync(self, request: empty_pb2.Empty, timeout: float | None = None) -> empty_pb2.Empty:
+        """Count a request to catch up.
+
+        Args:
+            request (google.protobuf.empty_pb2.Empty): Nothing.
+            timeout (float | None): Ignored.
+
+        Returns:
+            google.protobuf.empty_pb2.Empty: Nothing.
+        """
+        self.resyncs += 1
+        return empty_pb2.Empty()
 
     def Fingerprints(self, request: empty_pb2.Empty, timeout: float | None = None) -> googol_pb2.FingerprintsResponse:
         """Answer the fingerprints of the groups of pages.

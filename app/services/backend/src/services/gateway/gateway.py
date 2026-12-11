@@ -114,6 +114,8 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         self.max_search_pages = max_search_pages
         self.known_batch = known_batch
         self.consistency = Consistency(consistency_interval)
+        self.consistency_interval = consistency_interval
+        self.resync_sent: dict[str, float] = {}
         self.prints: dict[str, list[int]] = {}
         self.max_query_length = max_query_length
         self.disconnect_check = disconnect_check
@@ -343,10 +345,35 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
             prints = self.prints
         synced = self.consistency.in_sync(prints, sizes)
         kept = []
+        lagging = []
         for address in addresses:
             if address in synced:
                 kept.append(address)
+            else:
+                lagging.append(address)
+        self._resync(lagging)
         return kept
+
+    def _resync(self, lagging: list[str]) -> None:
+        """Ask the barrels that lag behind to run a PeerSync round, at most once per CONSISTENCY_INTERVAL each.
+
+        Nothing else makes a barrel catch up that was left behind without being expelled (for example a Downloader
+        that died between the commit on one barrel and the commit on another). Never raises: a barrel that does not
+        answer is asked again later.
+        """
+        now = time.monotonic()
+        for address in lagging:
+            with self.lock:
+                last = self.resync_sent.get(address)
+                if last is not None and now - last < self.consistency_interval:
+                    continue
+                self.resync_sent[address] = now
+                info = self.barrels[address]
+            try:
+                info.stub.Resync(empty_pb2.Empty(), timeout=self.barrel_timeout)
+                log.info("barrel lags: resync asked", extra={"barrel": address})
+            except grpc.RpcError as e:
+                log.warning("resync not delivered", extra={"barrel": address, "error": repr(e)})
 
     @overload
     def _call(
@@ -500,6 +527,11 @@ class Gateway(googol_pb2_grpc.GatewayServicer):
         with self.lock:
             prints = self.prints
         synced = self.consistency.in_sync(prints, sizes)
+        lagging = []
+        for address in sizes:
+            if address not in synced:
+                lagging.append(address)
+        self._resync(lagging)
         barrels = []
         for address, size in sizes.items():
             state = SYNCING

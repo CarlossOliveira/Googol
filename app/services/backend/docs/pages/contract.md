@@ -67,7 +67,7 @@ Entre Barrels (PeerSync, não são para os clientes) e o aviso dos Downloaders (
 | `Fingerprints()`   | as 256 impressões digitais dos grupos de URLs confirmados (iguais = grupos iguais)                                 |
 | `GroupUrls(group)` | os URLs confirmados de um grupo; `INVALID_ARGUMENT` se o grupo não está entre 0 e 255                              |
 | `GetPages(urls)`   | as páginas inteiras desses URLs (as que não conhece são saltadas); `INVALID_ARGUMENT` se pedir mais de 10 de uma vez |
-| `Resync()`         | o Downloader chama-o quando readmite um Barrel expulso: o Barrel faz já uma ronda do PeerSync (responde antes de ela acabar) |
+| `Resync()`         | o Downloader chama-o quando readmite um Barrel expulso, e a Gateway quando o vê atrasado: o Barrel faz já uma ronda do PeerSync (responde antes de ela acabar) |
 
 ## Definição (`googol.proto`)
 

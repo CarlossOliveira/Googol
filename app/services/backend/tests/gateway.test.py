@@ -857,6 +857,25 @@ class RecoveringTest(unittest.TestCase):
             self.assertEqual(len(search(self.gateway, "coimbra")), 3)
         self.assertEqual(self.b.searched, [])
 
+    def test_the_lagging_barrel_is_asked_to_resync(self) -> None:
+        """From the second check on, the Gateway asks the lagging Barrel (and only it) to run a PeerSync round."""
+        self.b.prints = [0, 5, 0]
+        search(self.gateway, "coimbra")  # the grace period: nothing is asked yet
+        self.assertEqual((self.a.resyncs, self.b.resyncs), (0, 0))
+        search(self.gateway, "coimbra")
+        self.assertEqual((self.a.resyncs, self.b.resyncs), (0, 1))
+
+    def test_resync_is_not_asked_again_within_the_interval(self) -> None:
+        """With a CONSISTENCY_INTERVAL the same Barrel is asked once, not at every search."""
+        self.gateway.consistency_interval = 1000
+        self.b.prints = [0, 5, 0]
+        self.gateway.consistency.recovering_now = True
+        self.gateway.consistency.checked_at = float("inf")
+        self.gateway.prints = {"a:1": self.a.prints, "b:2": self.b.prints}
+        for _ in range(3):
+            search(self.gateway, "coimbra")
+        self.assertEqual(self.b.resyncs, 1)
+
     def test_the_search_is_refused_when_no_barrel_is_in_sync(self) -> None:
         """With no Barrel to take as the reference (none answered Fingerprints) the search waits for the recovery."""
         self.gateway.consistency.recovering_now = True
