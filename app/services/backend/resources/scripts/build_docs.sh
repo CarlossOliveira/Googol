@@ -16,8 +16,9 @@ mkdir -p docs/_diagrams
 # The backend and the shared code (app/shared/src) are documented as one tree, so the tools below read one source root
 src=docs/_build/src
 mkdir -p "$src"
-cp -R src/. "$src"
-cp -R ../../shared/src/. "$src"
+# without __pycache__: stale or unreadable .pyc files made cp fail and are useless to the tools
+(cd src && tar -cf - --exclude=__pycache__ .) | tar -xf - -C "$src"
+(cd ../../shared/src && tar -cf - --exclude=__pycache__ .) | tar -xf - -C "$src"
 
 # The import graph, grouped by layer (deps.py: full module names), then the class diagrams (pyreverse, as Mermaid):
 # every class, then one diagram per service
