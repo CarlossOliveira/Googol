@@ -31,6 +31,7 @@ GATEWAYS=localhost:9090,localhost:9091
 | `STATS_RETRY` | Segundos que as estatísticas esperam antes de seguir a Gateway outra vez, depois de o stream acabar | `2` |
 | `MAX_BODY_BYTES` | Maior corpo de pedido aceite, em bytes; um pedido que declare mais recebe 413 sem ser lido | `65536` |
 | `WS_MAX_CLIENTS` | Máximo de browsers com o WebSocket das estatísticas aberto; os seguintes recebem "tente mais tarde" (1013) | `100` |
+| `SHUTDOWN_TIMEOUT` | Segundos que o Ctrl+C espera pelas ligações abertas (como o WebSocket das estatísticas) antes de as cortar; lido no arranque | `3` |
 
 ## HTTPS
 
