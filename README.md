@@ -19,7 +19,6 @@ As páginas abaixo documentam o backend. O frontend tem a sua documentação à 
 | [Estrutura do código](app/services/backend/docs/pages/code_structure.md) | As pastas, as camadas de abstração e quem depende de quem |
 | [Arquitetura e dependências](app/services/backend/docs/pages/architecture.md) | Os diagramas de dependências e de classes, gerados do código |
 | [Pontos de entrada](app/services/backend/docs/pages/entry_points.md) | Os quatro executáveis, a partir das docstrings |
-| [Limitações conhecidas](app/services/backend/docs/pages/limitations.md) | O que o sistema não faz, ou faz com um limite conhecido |
 | [Frontend Web](app/services/frontend/README.md) | Arquitetura, configuração, deploy em duas máquinas, operação e troubleshooting do servidor Web (Meta 2) |
 
 Todas as páginas são escritas à mão, exceto a arquitetura, os pontos de entrada e a API de cada módulo. Estas três são geradas do código a cada push para `main`.
