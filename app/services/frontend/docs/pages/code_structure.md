@@ -6,7 +6,6 @@ app/services/frontend/   (dentro de app/services/; reutiliza o código do backen
 │   ├── googol.properties                  # configuração (local, fora do git)
 │   ├── googol.properties.example          # o modelo versionado
 │   └── scripts/                           # build_docs.sh, deps.py, api_pages.py: geram a documentação
-├── scripts/                               # preflight.sh (verificação antes da demonstração)
 ├── mkdocs.yml                             # site da documentação (MkDocs)
 ├── docs/
 │   └── pages/                             # as páginas que estás a ler

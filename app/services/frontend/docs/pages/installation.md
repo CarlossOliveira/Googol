@@ -40,8 +40,6 @@ Gera um certificado de teste (o comando está no `googol.properties.example`), p
 | #1 | Gateway, 1 Barrel, 1 Downloader, cliente de texto | `GATEWAYS` e `BARRELS` do backend com o IP da #1 e o da #2 (nunca `localhost`) |
 | #2 | 1 Barrel, servidor Web, browser | `BARRELS` do backend igual ao da #1; `GATEWAYS` do frontend com o IP da #1 |
 
-Antes da demonstração, corre `sh services/frontend/scripts/preflight.sh <host:porta do servidor Web>`. Verifica o servidor, as páginas, uma pesquisa pelas Gateways e as integrações, e diz `READY` ou `NOT READY`. Uma integração desligada é um aviso, não uma falha.
-
 ## Testes
 
 ```bash
