@@ -1,0 +1,40 @@
+# Line endings (the disk can be NTFS)
+* text=auto eol=lf
+*.sh text eol=lf
+*.ps1 text eol=crlf
+.githooks/* text eol=lf
+
+# Diff drivers
+*.py diff=python
+*.js diff=javascript
+*.mjs diff=javascript
+*.html diff=html
+*.css diff=css
+*.md diff=markdown
+
+# Binary files
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pyc binary
+
+# Generated files: none tracked (gRPC code, docs build and lockfiles are git-ignored)
+
+# Third-party code: none vendored
+
+# Documentation and files that are not the product
+app/services/*/docs/** linguist-documentation
+README.md linguist-documentation
+
+# Left out of `git archive`
+.github/ export-ignore
+.githooks/ export-ignore
+.claude/ export-ignore
+.gitattributes export-ignore
+.gitignore export-ignore
+automation.config.yml export-ignore
+app/services/*/tests/ export-ignore
+app/shared/tests/ export-ignore
