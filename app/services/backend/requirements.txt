@@ -5,7 +5,7 @@ grpcio==1.84.0
 persistent==6.8
 protobuf==7.36.2
 pycparser==3.12
-soupsieve==3.0.3
+soupsieve==4.0
 transaction==5.1
 typing_extensions==4.16.0
 zc.lockfile==4.0
