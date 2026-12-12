@@ -3,7 +3,7 @@
 Needs Playwright and a Chromium:  pip install playwright   (then ``playwright install chromium``, or give the browser
 with CHROME=/path/to/chrome). Start ``server.py`` first, then:
     python tests/e2e/run.py <address of the test pages printed by server.py> [site, default http://localhost:18100]
-Prints one PASS or FAIL line per check (the ids are those of docs/specs) and exits 1 if one fails.
+Prints one PASS or FAIL line per check and exits 1 if one fails.
 """
 
 import glob

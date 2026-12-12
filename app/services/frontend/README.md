@@ -22,7 +22,7 @@ flowchart LR
     W -- "REST chat completions" --> AI[Serviço de IA]
 ```
 
-O código está em `src/web/`, por camadas (dependências só para baixo): `common/` (REST, OAuth, sessões) → `types/` e `components/` (peças do domínio) → `controllers/` (rotas) e `app.py`. A *view* é `src/web/static/` (HTML, CSS, módulos JavaScript). Reutiliza do backend `Config`, `Resources`, `Stubs`, `GatewayClient` e `is_safe_url`. Os specs e os testes estão em [docs/specs/](docs/specs/README.md).
+O código está em `src/web/`, por camadas (dependências só para baixo): `common/` (REST, OAuth, sessões) → `types/` e `components/` (peças do domínio) → `controllers/` (rotas) e `app.py`. A *view* é `src/web/static/` (HTML, CSS, módulos JavaScript). Reutiliza do backend `Config`, `Resources`, `Stubs`, `GatewayClient` e `is_safe_url`.
 
 ## Requisitos
 
@@ -58,7 +58,7 @@ Para usar outro ficheiro de configuração: `... src/webserver.py --config CAMIN
 | #1 | Gateway, 1 Barrel, 1 Downloader, cliente RPC | `GATEWAYS` e `BARRELS` do backend com o IP da #1 e o da #2 (nunca `localhost`) |
 | #2 | 1 Barrel, servidor Web, browser | `BARRELS` do backend igual ao da #1; `GATEWAYS` do frontend com o IP da #1 |
 
-Antes da demonstração: `sh scripts/preflight.sh <host:porta do servidor Web>` verifica o servidor, a pesquisa e as integrações. O roteiro está em [docs/specs/06-defesa.md](docs/specs/06-defesa.md).
+Antes da demonstração: `sh scripts/preflight.sh <host:porta do servidor Web>` verifica o servidor, a pesquisa e as integrações.
 
 ## Operação
 

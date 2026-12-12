@@ -9,8 +9,7 @@ app/services/frontend/   (dentro de app/services/; reutiliza o código do backen
 ├── scripts/                               # preflight.sh (verificação antes da demonstração)
 ├── mkdocs.yml                             # site da documentação (MkDocs)
 ├── docs/
-│   ├── pages/                             # as páginas que estás a ler
-│   └── specs/                             # specs 00 a 06 (requisitos, desenho e resultados dos testes)
+│   └── pages/                             # as páginas que estás a ler
 ├── requirements.txt
 ├── requirements.dev.txt
 ├── tests/                                 # *.test.py (unittest), js/ (node --test), e2e/ (Playwright, à mão) e run_all.sh

@@ -2,7 +2,7 @@
 
 Googol é um motor de pesquisa com crawler e índice invertido (Sistemas Distribuídos 2026/27). Os componentes comunicam por gRPC, com redundância e failover.
 
-- **Meta 1, backend:** Gateway, Downloaders, Barrels e cliente de texto. O enunciado está em [Enunciado_Meta_1.pdf](app/services/backend/docs/entrega/Enunciado_Meta_1.pdf).
+- **Meta 1, backend:** Gateway, Downloaders, Barrels e cliente de texto. O enunciado está em [Enunciado_Meta_1.pdf](app/services/backend/docs/enunciado/Enunciado_Meta_1.pdf).
 - **Meta 2, frontend Web:** um servidor FastAPI que é cliente da Gateway. Tem a sua própria documentação em [app/services/frontend/README.md](app/services/frontend/README.md).
 
 ## Índice
@@ -20,7 +20,7 @@ As páginas abaixo documentam o backend. O frontend tem a sua documentação à 
 | [Arquitetura e dependências](app/services/backend/docs/pages/architecture.md) | Os diagramas de dependências e de classes, gerados do código |
 | [Pontos de entrada](app/services/backend/docs/pages/entry_points.md) | Os quatro executáveis, a partir das docstrings |
 | [Limitações conhecidas](app/services/backend/docs/pages/limitations.md) | O que o sistema não faz, ou faz com um limite conhecido |
-| [Frontend Web](app/services/frontend/README.md) | Arquitetura, configuração, deploy em duas máquinas, operação e troubleshooting do servidor Web (Meta 2); os specs estão em `app/services/frontend/docs/specs/` |
+| [Frontend Web](app/services/frontend/README.md) | Arquitetura, configuração, deploy em duas máquinas, operação e troubleshooting do servidor Web (Meta 2) |
 
 Todas as páginas são escritas à mão, exceto a arquitetura, os pontos de entrada e a API de cada módulo. Estas três são geradas do código a cada push para `main`.
 

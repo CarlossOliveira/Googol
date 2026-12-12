@@ -176,7 +176,14 @@ class IndexingTest(unittest.TestCase):
         page: TestClient = self.client
         reply = page.get("/")
         self.assertEqual(reply.status_code, 200)
-        for part in ('id="search-form"', 'for="q"', 'id="send"', 'id="message"', 'role="status"', "/static/js/index.js"):
+        for part in (
+            'id="search-form"',
+            'for="q"',
+            'id="send"',
+            'id="message"',
+            'role="status"',
+            "/static/js/index.js",
+        ):
             self.assertIn(part, reply.text)
 
 

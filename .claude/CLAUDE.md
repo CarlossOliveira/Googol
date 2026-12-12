@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guia para agentes e sessões futuras. Para instalação e execução ver [installation.md](../app/services/backend/docs/pages/installation.md) (o [README.md](../README.md) é só a introdução e o índice das páginas); o enunciado está em [Enunciado_Meta_1.pdf](../app/services/backend/docs/entrega/Enunciado_Meta_1.pdf).
+Guia para agentes e sessões futuras. Para instalação e execução ver [installation.md](../app/services/backend/docs/pages/installation.md) (o [README.md](../README.md) é só a introdução e o índice das páginas); o enunciado está em [Enunciado_Meta_1.pdf](../app/services/backend/docs/enunciado/Enunciado_Meta_1.pdf).
 
 ## O que é
 
@@ -60,7 +60,7 @@ app/services/backend/                (o resto do repo: app/services/frontend/, a
   src/services/downloader/worker.py        CAMADA 3: Worker (uma thread: pede URL, vê o robots.txt, descarrega, entrega a página à Outbox)
   src/services/barrel/barrel.py            CAMADA 3: Barrel (servicer gRPC: liga Index e o heartbeat)
   src/services/client/client.py            CAMADA 3: Client (o menu: indexar, pesquisar com páginas, stats, ligações; texto em português)
-  docs/entrega/                enunciado, checklist e relatório (PDF)
+  docs/enunciado/, docs/relatorio/               enunciado, checklist e relatório (PDF)
 ```
 
 Não há `__init__.py`: `services`, `stubs` e as pastas dentro deles são *namespace packages* e `src/` é a raiz dos imports (`from services.gateway.gateway import Gateway`): arranca-se com `shared/.venv/bin/python services/backend/src/<gateway|downloader|barrel>.py` a partir da pasta `app/` (os caminhos do código são relativos ao ficheiro, não à pasta atual) (o Python põe `src/` no `sys.path`; o `googol.properties` fica em `app/services/backend/resources/`).

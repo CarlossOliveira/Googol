@@ -1,6 +1,6 @@
 """Entry point of the Googol Web server: the HTTP front end of the Gateways.
 
-Run from app/:  shared/.venv/bin/python services/frontend/src/webserver.py [--config FILE] [--http ADDRESS] [--https ADDRESS]
+Run from app/:  shared/.venv/bin/python services/frontend/src/webserver.py ``[--config FILE] [--http ADDRESS] [--https ADDRESS]``
 The config is FILE, or frontend/resources/googol.properties without the flag.
 ADDRESS is ``host:port`` or only a port (every interface); an address always needs its flag. With HTTPS_ENABLED=false
 give only ``--http``: it serves the site in plain HTTP, and ``--https`` is an error. With HTTPS_ENABLED=true give

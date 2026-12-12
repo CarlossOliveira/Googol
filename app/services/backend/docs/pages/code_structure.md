@@ -7,7 +7,7 @@ app/services/backend/   (dentro de app/services/; ver o README para o resto do r
 │   └── scripts/                           # build_docs.sh, deps.py, api_pages.py: geram a documentação (o CI chama-os)
 ├── mkdocs.yml                             # site da documentação (MkDocs)
 ├── docs/                                  # as páginas (pages/); as ferramentas que as geram estão em resources/scripts/
-├── docs/entrega/                          # enunciado, checklist e relatório (PDF)
+├── docs/enunciado/, docs/relatorio/           # enunciado, checklist e relatório (PDF)
 ├── requirements.txt
 ├── requirements.dev.txt
 ├── tests/                                 # *.test.py (unittest) e run_all.sh
