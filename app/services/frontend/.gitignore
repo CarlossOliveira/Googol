@@ -2,3 +2,7 @@
 data/logs/
 data/secrets/*
 !data/secrets/.gitkeep
+
+# Ruff cache directory
+.ruff_cache/
+.mypy_cache/

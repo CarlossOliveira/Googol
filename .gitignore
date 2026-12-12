@@ -2,6 +2,10 @@
 DS_Store
 MACOSX/
 
+# Python Virtual Environments
+.venv/
+venv/
+
 # Python Bytecode and Cache
 __pycache__/
 *.pyc
