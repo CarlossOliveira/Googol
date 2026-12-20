@@ -47,6 +47,12 @@ SHAPE: Shape = {
                 "frontend": {"enabled": bool},
             },
         },
+        "PR": {
+            "enabled": bool,
+            "jobs": {
+                "issue-link": {"enabled": bool},
+            },
+        },
         "docs": {
             "enabled": bool,
             "jobs": {

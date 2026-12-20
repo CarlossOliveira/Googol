@@ -23,6 +23,10 @@ workflows:
       types: { enabled: true }
       tests: { enabled: true }
       frontend: { enabled: true }
+  PR:
+    enabled: true
+    jobs:
+      issue-link: { enabled: true }
   docs:
     enabled: true
     jobs:

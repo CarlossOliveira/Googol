@@ -1,3 +1,5 @@
+Closes #<número do issue>
+
 ## O que muda e porquê
 
 <!-- Uma ou duas frases. Se a mudança não é trivial, diz a decisão tomada. -->

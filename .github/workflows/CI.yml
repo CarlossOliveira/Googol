@@ -3,6 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+  # the ruleset requires these jobs on every pull request (.github/rulesets/main.json)
+  pull_request:
+    branches: [main]
 
 jobs:
   # Reads automation.config.yml (the only place that switches workflows and jobs on and off).

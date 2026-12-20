@@ -1,0 +1,54 @@
+name: PR
+
+# Every pull request must close an issue. GitHub cannot require that by itself, so the ruleset
+# (.github/rulesets/main.json) requires this check. Linking an issue in the sidebar fires no event: re-run the check after it.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+    branches: [main]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  # Reads automation.config.yml (the only place that switches workflows and jobs on and off).
+  config:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.read.outputs.enabled }}
+      jobs: ${{ steps.read.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -r app/tooling/scripts/requirements.txt
+      - id: read
+        run: python app/tooling/scripts/automation_config.py github PR >> "$GITHUB_OUTPUT"
+
+  issue-link:
+    needs: config
+    if: needs.config.outputs.enabled == 'true' && fromJSON(needs.config.outputs.jobs).issue-link
+    runs-on: ubuntu-latest
+    steps:
+      # closingIssuesReferences holds the issues linked by "Closes #n" in the description or by the sidebar.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          query='query($owner: String!, $repo: String!, $number: Int!) {
+            repository(owner: $owner, name: $repo) {
+              pullRequest(number: $number) { closingIssuesReferences(first: 1) { totalCount } }
+            }
+          }'
+          count=$(gh api graphql -f query="$query" -f owner="$OWNER" -f repo="$REPO" -F number="$NUMBER" \
+            --jq '.data.repository.pullRequest.closingIssuesReferences.totalCount')
+          if [ "$count" -lt 1 ]; then
+            echo "::error::This pull request has no related issue. Open an issue and write 'Closes #<number>' in the description."
+            exit 1
+          fi
