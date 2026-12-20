@@ -35,7 +35,7 @@ BARRELS=localhost:9101,localhost:9102,localhost:9105
 | `BUFFER_SIZE`         | Páginas por worker que o Downloader guarda no buffer da `Outbox` (partilhado: `BUFFER_SIZE` × `WORKERS`) à espera de entrega; cheio, os workers deixam de pedir URLs | `20`   |
 | `PUBLISHERS`          | Threads Publisher por Downloader que entregam as páginas da Outbox aos Barrels (a espera pelos ACKs não pára o crawl)                              | `4`    |
 | `GATEWAY_MAX_THREADS` | Máximo de chamadas que uma Gateway atende ao mesmo tempo (uma thread cada); acima disso recusa e o cliente/worker passa à Gateway seguinte | `200`  |
-| `MAX_QUEUE`           | Máximo de URLs à espera na fila de uma Gateway (limite rígido de memória); cheia, os links encontrados são descartados e o `IndexUrl` responde `RESOURCE_EXHAUSTED` | `100000` |
+| `MAX_QUEUE`           | Máximo de URLs à espera na fila de uma Gateway (limite rígido de memória); cheia, os links encontrados são descartados e o `IndexUrl` responde `RESOURCE_EXHAUSTED` | `1000000` |
 | `NEXT_URL_WAIT`       | Segundos que a Gateway segura um pedido de URL com a fila vazia                                                                              | `10`   |
 | `HEARTBEAT_INTERVAL`  | Segundos entre heartbeats dos Barrels; 3 em falta = morto                                                                                    | `5`    |
 | `BARREL_TIMEOUT`      | Segundos até uma chamada gRPC a um Barrel ou Gateway contar como falhada                                                                    | `5`    |

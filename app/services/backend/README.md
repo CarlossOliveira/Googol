@@ -1,6 +1,6 @@
-# Googol · Backend (Meta 1)
+# Googol · Backend
 
-Backend do Googol, o motor de pesquisa de páginas Web de Sistemas Distribuídos 2026/27. Quatro tipos de processo (Gateway, Downloader, Barrel e cliente de texto) falam por gRPC, cada um com quantas instâncias se quiser. Um crawler descarrega as páginas, os Barrels guardam o índice invertido e a pesquisa ordena os resultados pelo número de ligações recebidas.
+Backend do Googol, o motor de pesquisa de páginas Web. Quatro tipos de processo (Gateway, Downloader, Barrel e cliente de texto) falam por gRPC, cada um com quantas instâncias se quiser. Um crawler descarrega as páginas, os Barrels guardam o índice invertido e a pesquisa ordena os resultados pelo número de ligações recebidas.
 
 A documentação completa (visão geral, fluxos, configuração, contrato gRPC, estrutura do código e limitações) está em `docs/pages/`. Gera-se com `sh resources/scripts/build_docs.sh` e publica-se em https://carlossoliveira.github.io/Googol/.
 
@@ -55,7 +55,7 @@ shared/.venv/bin/python services/backend/src/client.py
 
 Corre cada comando num terminal. A ordem não importa. O `host:porta` é a localização do processo e tem de estar em `GATEWAYS`/`BARRELS` (Gateways e Barrels). O Downloader não escuta: o endereço só o identifica nos logs. Para usar outro ficheiro de configuração: `... --config CAMINHO host:porta`. Para juntar uma instância com o sistema a correr, acrescenta o `host:porta` dela ao `googol.properties`.
 
-### Em duas máquinas (defesa)
+### Em duas máquinas
 
 | Máquina | Corre | Configuração |
 | --- | --- | --- |

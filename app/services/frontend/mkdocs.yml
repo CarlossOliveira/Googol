@@ -1,7 +1,7 @@
 # MkDocs site of the Googol Web server documentation: built by app/services/frontend/resources/scripts/build_docs.sh.
 # The pages are in docs/pages; the API pages and the diagrams are generated at build time.
 site_name: Googol Web
-site_description: Servidor Web do Googol (Sistemas Distribuídos 2026/27, Meta 2)
+site_description: Servidor Web do Googol
 site_url: https://carlossoliveira.github.io/Googol/frontend/
 repo_url: https://github.com/CarlossOliveira/Googol
 edit_uri: ""

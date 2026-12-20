@@ -55,7 +55,7 @@ A integração fica desligada enquanto `GITHUB_CLIENT_ID` ou `GITHUB_CLIENT_SECR
 | Definição | Significado | Exemplo |
 | --------- | ----------- | ------- |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | A *OAuth App* registada em https://github.com/settings/developers | |
-| `GITHUB_REDIRECT_URI` | Para onde o GitHub devolve o utilizador. Tem de ser igual ao registado na *OAuth App* | `http://localhost:8000/auth/github/callback` |
+| `GITHUB_REDIRECT_URI` | Para onde o GitHub devolve o utilizador. Tem de ser igual ao registado na *OAuth App* | `http://googol.local/auth/github/callback` |
 | `GITHUB_AUTH_URL`, `GITHUB_TOKEN_URL` | Os dois endereços do fluxo OAuth 2.0 | `https://github.com/login/oauth/authorize` |
 | `GITHUB_API_URL` | Endereço base da API REST | `https://api.github.com` |
 | `GITHUB_API_VERSION` | Valor do cabeçalho `X-GitHub-Api-Version` | `2026-03-10` |

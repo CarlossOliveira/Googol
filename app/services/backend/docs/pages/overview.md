@@ -5,7 +5,7 @@
 ```mermaid
 flowchart LR
     C["Cliente<br/>src/client.py<br/>menu de texto"]
-    WS["Servidor Web (Meta 2)<br/>app/services/frontend<br/>documentado à parte"]
+    WS["Servidor Web<br/>app/services/frontend<br/>documentado à parte"]
     subgraph GW["Gateways · src/gateway.py"]
         G["Gateway<br/>fila única de URLs + Seen (FIFO com teto)<br/>cache de robots.txt (não descarrega nada)<br/>uma thread por chamada"]
     end

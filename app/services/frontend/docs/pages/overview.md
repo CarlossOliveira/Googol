@@ -61,7 +61,7 @@ Legenda:
 | **`GithubFiles`** e **`OAuthClient`** | Autenticam o utilizador no GitHub (OAuth 2.0, fluxo do código de autorização) e procuram ficheiros com os termos (`/search/code`). |
 | **`AiAnalysis`** | Pede a uma API *chat completions* uma análise curta dos resultados de uma pesquisa. |
 | **`SessionStore`** | Guarda o estado do início de sessão e o token do GitHub no servidor. O browser só tem um cookie opaco. |
-| **`RestClient`** | Faz os pedidos REST com a biblioteca padrão (`urllib`), para cada passo ficar à vista, como o enunciado pede. |
+| **`RestClient`** | Faz os pedidos REST com a biblioteca padrão (`urllib`), para cada passo ficar à vista. |
 
 ## Funcionalidades e o caminho de cada uma
 

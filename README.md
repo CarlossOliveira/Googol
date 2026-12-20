@@ -1,9 +1,9 @@
 # Googol: motor de pesquisa de páginas Web
 
-Googol é um motor de pesquisa com crawler e índice invertido (Sistemas Distribuídos 2026/27). Os componentes comunicam por gRPC, com redundância e failover.
+Googol é um motor de pesquisa com crawler e índice invertido de páginas Web. Os componentes comunicam por gRPC, com redundância e failover.
 
-- **Meta 1, backend:** Gateway, Downloaders, Barrels e cliente de texto. O enunciado está em [Enunciado_Meta_1.pdf](app/services/backend/docs/enunciado/Enunciado_Meta_1.pdf).
-- **Meta 2, frontend Web:** um servidor FastAPI que é cliente da Gateway. Tem a sua própria documentação em [app/services/frontend/README.md](app/services/frontend/README.md).
+- **Backend:** Gateway, Downloaders, Barrels e cliente de texto. A documentação está em [app/services/backend/README.md](app/services/backend/README.md).
+- **Frontend Web:** um servidor FastAPI que é cliente da Gateway. Tem a sua própria documentação em [app/services/frontend/README.md](app/services/frontend/README.md).
 
 ## Índice
 
@@ -19,9 +19,17 @@ As páginas abaixo documentam o backend. O frontend tem a sua documentação à 
 | [Estrutura do código](app/services/backend/docs/pages/code_structure.md) | As pastas, as camadas de abstração e quem depende de quem |
 | [Arquitetura e dependências](app/services/backend/docs/pages/architecture.md) | Os diagramas de dependências e de classes, gerados do código |
 | [Pontos de entrada](app/services/backend/docs/pages/entry_points.md) | Os quatro executáveis, a partir das docstrings |
-| [Frontend Web](app/services/frontend/README.md) | Arquitetura, configuração, deploy em duas máquinas, operação e troubleshooting do servidor Web (Meta 2) |
+| [Frontend Web](app/services/frontend/README.md) | Arquitetura, configuração, deploy em duas máquinas, operação e troubleshooting do servidor Web |
 
 Todas as páginas são escritas à mão, exceto a arquitetura, os pontos de entrada e a API de cada módulo. Estas três são geradas do código a cada push para `main`.
+
+## Contribuir, segurança e licença
+
+- [Como contribuir](.github/CONTRIBUTING.md): ambiente, verificações, regras do código, documentação e commits.
+- [Política de segurança](SECURITY.md): como reportar uma vulnerabilidade e o que são limites conhecidos.
+- [Licença MIT](LICENSE).
+
+Autores: Carlos Miguel Almeida de Oliveira e Francisca César.
 
 ---
 

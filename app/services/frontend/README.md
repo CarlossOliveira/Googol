@@ -1,6 +1,6 @@
-# Googol · Frontend Web (Meta 2)
+# Googol · Frontend Web
 
-Interface Web do Googol, o motor de pesquisa de páginas Web de Sistemas Distribuídos 2026/27. Um servidor FastAPI serve páginas HTML estáticas com JavaScript e uma API JSON. O servidor é cliente da Gateway do backend por gRPC e empurra as estatísticas para o browser por WebSocket. Integra o GitHub (OAuth 2.0) e uma API de IA por REST.
+Interface Web do Googol, o motor de pesquisa de páginas Web. Um servidor FastAPI serve páginas HTML estáticas com JavaScript e uma API JSON. O servidor é cliente da Gateway do backend por gRPC e empurra as estatísticas para o browser por WebSocket. Integra o GitHub (OAuth 2.0) e uma API de IA por REST.
 
 A documentação completa (visão geral, fluxos, configuração, contrato da API, estrutura do código e limitações) está em `docs/pages/`, no mesmo formato da do backend. Gera-se com `sh services/frontend/resources/scripts/build_docs.sh`.
 
@@ -43,15 +43,17 @@ Tudo está em `resources/googol.properties` (local, fora do git). O modelo versi
 
 ## Deploy
 
+A partir da pasta `app/`:
+
 ```sh
 sh tooling/scripts/setup.sh               # .venv partilhado (app/shared/.venv), dependências, código gRPC e googol.properties
-$EDITOR app/services/frontend/resources/googol.properties           # pelo menos GATEWAYS (as mesmas Gateways do backend)
+$EDITOR services/frontend/resources/googol.properties           # pelo menos GATEWAYS (as mesmas Gateways do backend)
 shared/.venv/bin/python services/frontend/src/webserver.py --http 0.0.0.0:8000
 ```
 
 Para usar outro ficheiro de configuração: `... src/webserver.py --config CAMINHO --http 0.0.0.0:8000`; sem HTTPS só `--http` (`--https` dá erro); com `HTTPS_ENABLED=true` usa `--http ENDEREÇO` (redireciona, opcional) e `--https ENDEREÇO`; ENDEREÇO é `ip:porta` ou só a porta. Abrir `http://<máquina>:8000/`. Para HTTPS, gerar o certificado de teste indicado no modelo, pôr `HTTPS_ENABLED=true` e reiniciar.
 
-### Em duas máquinas (defesa)
+### Em duas máquinas
 
 | Máquina | Corre | Configuração |
 | --- | --- | --- |
