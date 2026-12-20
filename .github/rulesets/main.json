@@ -61,12 +61,12 @@
     {
       "actor_id": 78096813,
       "actor_type": "User",
-      "bypass_mode": "pull_request"
+      "bypass_mode": "always"
     },
     {
       "actor_id": 219834223,
       "actor_type": "User",
-      "bypass_mode": "pull_request"
+      "bypass_mode": "always"
     }
   ]
 }

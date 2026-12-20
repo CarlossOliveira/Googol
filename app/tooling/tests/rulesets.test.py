@@ -90,7 +90,7 @@ class RulesetsTest(unittest.TestCase):
         self.assertIn("/.github/rulesets/ @", text)
 
     def test_only_the_two_code_owners_bypass(self) -> None:
-        """Every ruleset lets the same two users bypass it, and no role or team; main only through a pull request."""
+        """Every ruleset lets the same two users bypass it, always, and no role or team."""
         owners = None
         for path in sorted(RULESETS.glob("*.json")):
             content = json.loads(path.read_text(encoding="utf-8"))
@@ -98,8 +98,7 @@ class RulesetsTest(unittest.TestCase):
             for actor in content["bypass_actors"]:
                 with self.subTest(file=path.name):
                     self.assertEqual(actor["actor_type"], "User")
-                    if content["target"] == "branch":
-                        self.assertEqual(actor["bypass_mode"], "pull_request")
+                    self.assertEqual(actor["bypass_mode"], "always")
                 ids.append(actor["actor_id"])
             self.assertEqual(len(ids), 2)
             if owners is None:

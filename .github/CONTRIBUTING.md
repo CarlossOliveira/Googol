@@ -60,7 +60,7 @@ Este repositório não tem *commitlint*: o formato verifica-se à mão. Nunca us
 
 ## Branches e rulesets
 
-Qualquer pessoa pode abrir uma pull request, desde que ela feche um issue. A `main` não pode ser apagada, reescrita à força nem recebe commits diretos: só se junta por pull request, com uma aprovação dos donos do código e os checks `lint`, `types`, `tests`, `frontend` e `issue-link` a verde. Só os donos do código conseguem juntar, e só eles têm bypass dos rulesets: o da `main` só por pull request, o das tags sempre. Os utilizadores estão em `bypass_actors` pelo número de conta (`gh api users/<login> --jq .id`). As tags não mudam depois de criadas. As regras vivem em [`.github/rulesets/`](rulesets) (um JSON por ruleset) e esses ficheiros são a fonte de verdade. Para mudar uma regra, edita o JSON e aplica-o:
+Qualquer pessoa pode abrir uma pull request, desde que ela feche um issue. A `main` não pode ser apagada, reescrita à força nem recebe commits diretos: só se junta por pull request, com uma aprovação dos donos do código e os checks `lint`, `types`, `tests`, `frontend` e `issue-link` a verde. Só os donos do código conseguem juntar, e só eles têm bypass dos rulesets, sempre: podem fazer push direto para a `main` e mexer nas tags. Os utilizadores estão em `bypass_actors` pelo número de conta (`gh api users/<login> --jq .id`). As tags não mudam depois de criadas. As regras vivem em [`.github/rulesets/`](rulesets) (um JSON por ruleset) e esses ficheiros são a fonte de verdade. Para mudar uma regra, edita o JSON e aplica-o:
 
 ```sh
 gh api -X PUT repos/CarlossOliveira/Googol/rulesets/<id> --input .github/rulesets/main.json
