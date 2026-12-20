@@ -1,0 +1,8 @@
+# Everything has the two authors as owners; the last matching line wins.
+* @CarlossOliveira @FranciscaCesar-Haupper
+
+# Rulesets, the owners list and the workflows they require: only the owners change them.
+/.github/rulesets/ @CarlossOliveira @FranciscaCesar-Haupper
+/.github/CODEOWNERS @CarlossOliveira @FranciscaCesar-Haupper
+/.github/workflows/ @CarlossOliveira @FranciscaCesar-Haupper
+/automation.config.yml @CarlossOliveira @FranciscaCesar-Haupper

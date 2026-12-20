@@ -27,7 +27,7 @@ Exceção deliberada ao princípio 2 (decisão do autor): **consistência antes 
 ## Estrutura
 
 ```text
-app/services/backend/                (o resto do repo: app/services/frontend/, app/tooling/scripts/ (leitor do automation.config.yml) e app/tooling/tests/ (valida os rulesets), .githooks/, .github/ (workflows/, rulesets/ com um JSON por ruleset, a fonte de verdade, CONTRIBUTING.md, pull_request_template.md, ISSUE_TEMPLATE/), automation.config.yml, LICENSE (MIT) e SECURITY.md na raiz; as linhas abaixo são relativas a esta pasta)
+app/services/backend/                (o resto do repo: app/services/frontend/, app/tooling/scripts/ (leitor do automation.config.yml) e app/tooling/tests/ (valida os rulesets), .githooks/, .github/ (workflows/, rulesets/ com um JSON por ruleset, a fonte de verdade, CODEOWNERS (os dois autores; o ruleset da `main` exige PR, revisão dos donos, os checks do CI e o `issue-link` do workflow `PR.yml`, que falha se a PR não fechar um issue), CONTRIBUTING.md, pull_request_template.md, ISSUE_TEMPLATE/), automation.config.yml, LICENSE (MIT) e SECURITY.md na raiz; as linhas abaixo são relativas a esta pasta)
   resources/googol.properties  configuração de tudo, local e no .gitignore (copiada de googol.properties.example, versionado; o setup.sh copia-a se faltar; relida em runtime, ver "Configuração")
   data/                        índices ZODB dos Barrels e, em data/logs/, os logs (criada em execução, no .gitignore)
   (o setup é global: `sh tooling/scripts/setup.sh` cria `app/shared/.venv`, instala os requirements do backend, do frontend e do tooling, escreve o `googol.pth`, gera o código gRPC, copia os `googol.properties` em falta e liga os git hooks; idempotente; sem .git salta os hooks)

@@ -12,6 +12,10 @@ sh tooling/scripts/setup.sh
 
 O Python tem de ser a versão 3.14. O Node 20 ou superior só é preciso para os testes de JavaScript do frontend.
 
+## Issue primeiro
+
+Todo o trabalho começa num issue. Uma pull request só se pode juntar à `main` se estiver ligada a um issue: escreve `Closes #<número>` na descrição. O check `issue-link` falha sem isso. Se ligares o issue depois, volta a correr o check.
+
 ## Antes de abrir uma pull request
 
 Corre estas verificações. O CI repete-as e uma falha parte o build.
@@ -56,13 +60,17 @@ Este repositório não tem *commitlint*: o formato verifica-se à mão. Nunca us
 
 ## Branches e rulesets
 
-A `main` não pode ser apagada nem reescrita à força, e as tags não mudam depois de criadas. As regras vivem em [`.github/rulesets/`](rulesets) (um JSON por ruleset) e esses ficheiros são a fonte de verdade. Para mudar uma regra, edita o JSON e aplica-o:
+Qualquer pessoa pode abrir uma pull request, desde que ela feche um issue. A `main` não pode ser apagada, reescrita à força nem recebe commits diretos: só se junta por pull request, com uma aprovação dos donos do código e os checks `lint`, `types`, `tests`, `frontend` e `issue-link` a verde. Só os donos do código e os administradores do repositório conseguem juntar (os administradores também sem aprovação, mas sempre por pull request). As tags não mudam depois de criadas. As regras vivem em [`.github/rulesets/`](rulesets) (um JSON por ruleset) e esses ficheiros são a fonte de verdade. Para mudar uma regra, edita o JSON e aplica-o:
 
 ```sh
 gh api -X PUT repos/CarlossOliveira/Googol/rulesets/<id> --input .github/rulesets/main.json
 ```
 
 Para criar um ruleset novo usa `-X POST repos/CarlossOliveira/Googol/rulesets`. O `<id>` vem de `gh api repos/CarlossOliveira/Googol/rulesets`. O teste `app/tooling/tests/rulesets.test.py` valida a forma dos ficheiros.
+
+## Donos do código
+
+O [`CODEOWNERS`](CODEOWNERS) põe os dois autores como donos de todo o repositório. O ruleset da `main` exige a aprovação de um dono, por isso cada pull request precisa da aprovação do outro autor. Só os donos mudam o que está em `.github/rulesets/`, `.github/workflows/`, `.github/CODEOWNERS` e `automation.config.yml`: o `CODEOWNERS` tem uma linha para cada um.
 
 ## Segurança e licença
 
