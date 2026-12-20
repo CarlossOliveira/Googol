@@ -24,7 +24,7 @@ workflows:
       tests: { enabled: true }
       frontend: { enabled: true }
   docs:
-    enabled: false
+    enabled: true
     jobs:
       build: { enabled: true }
       deploy: { enabled: true }
