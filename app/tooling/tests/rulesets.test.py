@@ -89,13 +89,22 @@ class RulesetsTest(unittest.TestCase):
         text = (RULESETS.parent / "CODEOWNERS").read_text(encoding="utf-8")
         self.assertIn("/.github/rulesets/ @", text)
 
-    def test_only_repository_admins_bypass_and_only_through_a_pull_request(self) -> None:
-        """The only bypass is the admin role, and it still has to go through a pull request."""
-        content = json.loads((RULESETS / "main.json").read_text(encoding="utf-8"))
-        for actor in content["bypass_actors"]:
-            self.assertEqual(actor["actor_type"], "RepositoryRole")
-            self.assertEqual(actor["actor_id"], 5)
-            self.assertEqual(actor["bypass_mode"], "pull_request")
+    def test_only_the_two_code_owners_bypass(self) -> None:
+        """Every ruleset lets the same two users bypass it, and no role or team; main only through a pull request."""
+        owners = None
+        for path in sorted(RULESETS.glob("*.json")):
+            content = json.loads(path.read_text(encoding="utf-8"))
+            ids = []
+            for actor in content["bypass_actors"]:
+                with self.subTest(file=path.name):
+                    self.assertEqual(actor["actor_type"], "User")
+                    if content["target"] == "branch":
+                        self.assertEqual(actor["bypass_mode"], "pull_request")
+                ids.append(actor["actor_id"])
+            self.assertEqual(len(ids), 2)
+            if owners is None:
+                owners = sorted(ids)
+            self.assertEqual(sorted(ids), owners)
 
 
 if __name__ == "__main__":

@@ -4,14 +4,33 @@
   "enforcement": "active",
   "conditions": {
     "ref_name": {
-      "include": ["~ALL"],
+      "include": [
+        "~ALL"
+      ],
       "exclude": []
     }
   },
   "rules": [
-    { "type": "deletion" },
-    { "type": "non_fast_forward" },
-    { "type": "update" }
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "type": "update"
+    }
   ],
-  "bypass_actors": []
+  "bypass_actors": [
+    {
+      "actor_id": 78096813,
+      "actor_type": "User",
+      "bypass_mode": "always"
+    },
+    {
+      "actor_id": 219834223,
+      "actor_type": "User",
+      "bypass_mode": "always"
+    }
+  ]
 }
