@@ -10,8 +10,13 @@ export PYTHON
 export NO_MKDOCS_2_WARNING=1  # Material's notice that MkDocs 1.x is unmaintained (Zensical is its successor)
 
 ../../shared/src/stubs/proto/generate.sh
-rm -rf docs/_build docs/_diagrams docs/pages/api
+rm -rf docs/_build docs/_diagrams docs/pages/api docs/pages/index.md
 mkdir -p docs/_diagrams
+
+# The root README is the home page: links to the other pages become relative, the rest point to GitHub
+sed -e 's#](app/services/backend/docs/pages/#](#g' \
+    -e 's#](\(app/\|\.github/\|SECURITY\.md\|LICENSE\)#](https://github.com/CarlossOliveira/Googol/blob/main/\1#g' \
+    ../../../README.md > docs/pages/index.md
 
 # The backend and the shared code (app/shared/src) are documented as one tree, so the tools below read one source root
 src=docs/_build/src

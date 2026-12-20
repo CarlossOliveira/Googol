@@ -90,4 +90,4 @@ Os scripts de `app/services/backend/resources/scripts/` (`build_docs.sh`, `deps.
 Configura o GitHub uma só vez: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 
 <!-- navegação entre páginas -->
-[← Anterior: README](https://github.com/CarlossOliveira/Googol/blob/main/README.md) · [Seguinte: Visão geral →](overview.md)
+[← Anterior: Início](index.md) · [Seguinte: Visão geral →](overview.md)
